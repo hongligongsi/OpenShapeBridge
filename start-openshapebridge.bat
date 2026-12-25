@@ -1,6 +1,6 @@
 @echo off
 rem ============================================================
-rem  OpenShapeBridge / OpenShapeBridge STP launcher (ASCII-only wrapper)
+rem  OpenShapeBridge launcher (ASCII-only wrapper)
 rem  Usage: start-openshapebridge.bat [port]
 rem  All real logic lives in scripts\start-openshapebridge.ps1 (UTF-8).
 rem ============================================================
