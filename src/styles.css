@@ -758,43 +758,113 @@ svg { flex: none; }
 }
 .setup-strip__link:hover { text-decoration: underline; }
 
+/* 上传卡片：白底圆角，整卡可点击；中央「点击此处 或拖拽上传」+ 规格说明 + 保底样例 */
 .dropzone {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 34px 28px 30px;
-  border-radius: 26px;
-  border: 1.5px dashed rgba(47, 107, 240, 0.34);
-  background: rgba(255, 255, 255, 0.74);
+  padding: 44px 28px 26px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
   transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
-.dropzone:hover { border-color: rgba(47, 107, 240, 0.55); background: rgba(255, 255, 255, 0.9); }
+.dropzone:hover { border-color: rgba(47, 107, 240, 0.4); box-shadow: var(--shadow-md); }
+.dropzone:hover .dropzone__icon { transform: translateY(-2px); }
 .dropzone.is-dragging {
-  border-style: solid;
+  border-style: dashed;
   border-color: var(--accent);
-  background: #edf3ff;
+  background: var(--accent-tint);
   box-shadow: 0 0 0 6px rgba(47, 107, 240, 0.1), var(--shadow-md);
   transform: scale(1.004);
 }
+.dropzone.is-dragging .dropzone__icon { transform: translateY(-4px) scale(1.04); }
+
 .dropzone__icon {
-  width: 58px;
-  height: 58px;
-  border-radius: 19px;
-  background: var(--accent-soft);
-  color: var(--accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 15px;
-  box-shadow: inset 0 0 0 1px rgba(47, 107, 240, 0.1);
+  width: 76px;
+  height: 76px;
+  margin-bottom: 14px;
+  transition: transform 0.2s ease;
 }
-.dropzone__title { font-family: var(--font-display); font-size: 19px; font-weight: 660; letter-spacing: -0.02em; color: var(--ink); }
-.dropzone__sub { margin-top: 7px; font-size: 12.5px; color: var(--muted); line-height: 1.6; max-width: 560px; }
-.dropzone__actions { margin-top: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 9px; }
-.dropzone__hint { margin-top: 18px; display: inline-flex; align-items: flex-start; justify-content: center; gap: 6px; font-size: 12px; color: var(--faint); line-height: 1.55; max-width: 560px; }
+.dz-doc { fill: var(--accent); }
+.dz-fold { fill: #8fb2ff; }
+.dz-cube-top { fill: #ffffff; }
+.dz-cube-left { fill: #cfe0ff; }
+.dz-cube-right { fill: #e8f0ff; }
+.dz-badge { fill: var(--surface); }
+.dz-arrow { stroke: var(--accent-deep); stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
+
+.dropzone__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.28em;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+/* 标题里的「点击此处」做成真按钮：键盘可达，外观仍是蓝色链接文字 */
+.dropzone__cta {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.dropzone__cta:hover { color: var(--accent-deep); text-decoration: underline; text-underline-offset: 4px; }
+
+.dropzone__meta { margin-top: 10px; max-width: 640px; font-size: 12.5px; line-height: 1.65; color: var(--muted); }
+.dropzone__meta + .dropzone__meta { margin-top: 2px; }
+.dropzone__meta--fine { margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+
+.dropzone__samples {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 20px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.dropzone__samples-label { margin-right: 2px; }
+.dropzone__sample {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.dropzone__sample svg { color: var(--accent); }
+.dropzone__sample:hover:not(:disabled) { border-color: rgba(47, 107, 240, 0.45); background: var(--accent-tint); color: var(--accent-deep); }
+.dropzone__sample:disabled { opacity: 0.55; cursor: default; }
+
+.dropzone__hint { margin-top: 20px; display: inline-flex; align-items: flex-start; justify-content: center; gap: 6px; font-size: 12px; color: var(--faint); line-height: 1.55; max-width: 580px; }
 .dropzone__hint svg { margin-top: 2px; }
+
+.dropzone__privacy { margin-top: 10px; display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--faint); line-height: 1.55; }
+.dropzone__privacy svg { color: var(--accent); }
 
 /* 队列面板 */
 .queue-panel .panel__head { margin-bottom: 6px; }
@@ -1101,7 +1171,8 @@ svg { flex: none; }
   .hero__art { display: none; }
   .main__inner { padding: 20px 16px 72px; }
   .page-head { flex-direction: column; align-items: flex-start; gap: 12px; }
-  .dropzone { padding: 26px 16px 22px; }
+  .dropzone { padding: 28px 18px 22px; }
+  .dropzone__title { font-size: 19px; }
   .panel { padding: 18px 16px; border-radius: 20px; }
   .file-row, .history-row { grid-template-columns: 44px minmax(0, 1fr); }
   .file-row__actions, .history-row__actions { grid-column: 2; justify-content: flex-start; padding-top: 4px; }
@@ -1126,8 +1197,8 @@ svg { flex: none; }
 
 @media (max-width: 460px) {
   .hero__title { font-size: 28px; }
-  .dropzone__actions { flex-direction: column; align-items: stretch; width: 100%; }
-  .dropzone__actions .button { width: 100%; }
+  .dropzone__samples { flex-direction: column; align-items: stretch; }
+  .dropzone__sample { justify-content: center; }
   .stat-grid { grid-template-columns: minmax(0, 1fr); }
   .segmented { width: 100%; }
   .segmented__item { flex: 1; }

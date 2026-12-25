@@ -65,6 +65,24 @@ interface Candidate {
 const SAMPLE_GEAR = { path: '/samples/spur_gear.stl', name: 'spur_gear.stl', label: '直齿轮 STL' };
 const SAMPLE_BLOCK = { path: '/samples/mounting_block.igs', name: 'mounting_block.igs', label: '安装块 IGES' };
 
+/** 首屏「支持转换的文件格式」展示顺序：优先对齐需求清单，未知的新格式自动追加到末尾。 */
+const FORMAT_SUMMARY_ORDER: FormatKey[] = ['STEP', 'SLDPRT', 'SLDASM', 'PRT', 'IGES', 'X_T', 'JT', '3DM', 'SAT', 'STL'];
+/** 同一格式的常见别名合并展示，避免列表里出现两个含义相同的名字。 */
+const FORMAT_SUMMARY_ALIAS: Partial<Record<FormatKey, string>> = {
+  STEP: 'STEP / STP',
+  IGES: 'IGES / IGS',
+};
+
+/** 把能力接口返回的格式表压成一行可读清单，内容完全由后端驱动。 */
+function summarizeFormats(formats: FormatInfo[]): string {
+  const byKey = new Map(formats.map((item) => [item.key, item]));
+  const ordered = [
+    ...FORMAT_SUMMARY_ORDER.filter((key) => byKey.has(key)),
+    ...formats.map((item) => item.key).filter((key) => !FORMAT_SUMMARY_ORDER.includes(key)),
+  ];
+  return ordered.map((key) => FORMAT_SUMMARY_ALIAS[key] || byKey.get(key)?.label || key).join('、');
+}
+
 /** 把后端 Job 的实时状态投射到列表行上（SSE 推送的 jobs 始终是最新数据源）。 */
 function resolveView(item: WorkItem, jobs: Job[]): WorkItem {
   const job = item.jobId ? jobs.find((entry) => entry.id === item.jobId) : undefined;
@@ -690,6 +708,9 @@ export function Workbench() {
   if (stats.failed) summaryParts.push(`失败 ${stats.failed}`);
   if (stats.waitingBridge) summaryParts.push(`待桥接 ${stats.waitingBridge}`);
   const smallCount = pendingLarge ? pendingLarge.candidates.length - pendingLarge.large.length : 0;
+  const formatSummary = summarizeFormats(caps.formats);
+  /** 打开系统文件选择框（卡片空白处、中央「点击此处」以及拖拽都走同一入口）。 */
+  const openPicker = () => inputRef.current?.click();
 
   return (
     <div className="page workbench">
@@ -744,6 +765,11 @@ export function Workbench() {
             onDragOver={onDragOver}
             onDragLeave={onDragLeave}
             onDrop={onDrop}
+            onClick={(event) => {
+              // 点击卡片空白处等同点击「点击此处」；样例按钮等交互控件由自己处理，避免重复弹窗
+              if ((event.target as HTMLElement).closest('button, a, input')) return;
+              openPicker();
+            }}
             data-testid="dropzone"
           >
             <input
@@ -755,26 +781,47 @@ export function Workbench() {
               hidden
               data-testid="file-input"
             />
-            <span className="dropzone__icon"><UploadCloud size={26} strokeWidth={1.9} /></span>
-            <h2 className="dropzone__title">{dragActive ? '松开鼠标，添加到队列' : '拖入模型文件，或点击选择'}</h2>
-            <p className="dropzone__sub">
-              支持 {caps.allowedExts.map((ext) => ext.toUpperCase()).join(' · ')} 及 {caps.archiveExts.map((ext) => ext.toUpperCase()).join(' / ')} 压缩包
-              <br />单文件 / 压缩包不超过 {limits.maxFileMB} MB · 直接选择一次最多 {limits.maxBatchFiles} 个 · 压缩包内不超过 {limits.maxArchiveFiles} 个文件
+            {/* 文件 + 立体块 + 上传箭头：对应当前任务的「上传模型转 STEP」 */}
+            <span className="dropzone__icon" aria-hidden="true">
+              <svg viewBox="0 0 72 72" width="72" height="72" fill="none">
+                <path d="M16 6h25l15 15v39a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6V12a6 6 0 0 1 6-6Z" className="dz-doc" />
+                <path d="M41 6v11a4 4 0 0 0 4 4h11" className="dz-fold" />
+                <path d="m38 28 10 5.4L38 38.8 28 33.4 38 28Z" className="dz-cube-top" />
+                <path d="m28 33.4 10 5.4V50l-10-5.4V33.4Z" className="dz-cube-left" />
+                <path d="m48 33.4-10 5.4V50l10-5.4V33.4Z" className="dz-cube-right" />
+                <circle cx="52" cy="54" r="12" className="dz-badge" />
+                <path d="M52 60V48m-4.8 4.6L52 47.8l4.8 4.8" className="dz-arrow" />
+              </svg>
+            </span>
+            <h2 className="dropzone__title">
+              {dragActive ? '松开鼠标，添加到队列' : (
+                <>
+                  <button type="button" className="dropzone__cta" onClick={openPicker}>点击此处</button>
+                  <span>或拖拽上传</span>
+                </>
+              )}
+            </h2>
+            <p className="dropzone__meta">文件大小：≤ {limits.maxFileMB} MB（文件越大耗时越长）</p>
+            <p className="dropzone__meta">支持转换的文件格式：{formatSummary}</p>
+            <p className="dropzone__meta dropzone__meta--fine">
+              也可拖入 {caps.archiveExts.map((ext) => ext.toUpperCase()).join(' / ')} 压缩包：单次最多 {limits.maxBatchFiles} 个文件，包内不超过 {limits.maxArchiveFiles} 个
             </p>
-            <div className="dropzone__actions">
-              <button type="button" className="button button--primary" onClick={() => inputRef.current?.click()}>
-                <FolderOpen size={16} /> 选择文件
+            <div className="dropzone__samples">
+              <span className="dropzone__samples-label">没有现成文件？</span>
+              <button type="button" className="dropzone__sample" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_GEAR)}>
+                {sampleBusy === SAMPLE_GEAR.path ? <span className="spinner spinner--sm" /> : <Sparkles size={13} />} 试试：{SAMPLE_GEAR.label}
               </button>
-              <button type="button" className="button button--ghost" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_GEAR)}>
-                {sampleBusy === SAMPLE_GEAR.path ? <span className="spinner spinner--sm" /> : <Sparkles size={15} />} 试试：{SAMPLE_GEAR.label}
-              </button>
-              <button type="button" className="button button--ghost" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_BLOCK)}>
-                {sampleBusy === SAMPLE_BLOCK.path ? <span className="spinner spinner--sm" /> : <Sparkles size={15} />} 试试：{SAMPLE_BLOCK.label}
+              <button type="button" className="dropzone__sample" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_BLOCK)}>
+                {sampleBusy === SAMPLE_BLOCK.path ? <span className="spinner spinner--sm" /> : <Sparkles size={13} />} 试试：{SAMPLE_BLOCK.label}
               </button>
             </div>
             <p className="dropzone__hint">
               <Info size={13} />
               STL 输出为三角面组成的「网格型 STEP」，不会恢复原始参数化曲面、尺寸约束或特征历史；文件越大、三角面越多耗时越长，达到 {limits.largeFileMB} MB 时会先请你确认。
+            </p>
+            <p className="dropzone__privacy">
+              <ShieldCheck size={14} />
+              文件只在本机转换、不上传云端；转换成功即删除输入副本，其余临时文件最多保留 {limits.retentionHours} 小时。
             </p>
           </div>
 
