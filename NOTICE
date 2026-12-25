@@ -1,5 +1,5 @@
-澄形 STP（chengxing-stp）
-Copyright 2026 澄形 STP 贡献者
+OpenShapeBridge（openshapebridge）
+Copyright 2026 OpenShapeBridge 贡献者
 
 本产品依据 Apache License, Version 2.0 授权（见 LICENSE 文件）。
 本产品包含第三方组件，其版权与许可声明见 docs/third-party-notices.md。
@@ -27,7 +27,7 @@ Open CASCADE Technology 声明
 
 商标与认证声明
 ---------------
-"澄形 STP" 为本项目名称；SolidWorks、Creo、NX、Parasolid、JT、ACIS、
+"OpenShapeBridge" 为本项目名称；SolidWorks、Creo、NX、Parasolid、JT、ACIS、
 DATKIT CrossManager 等均为各自权利人的商标或产品名称，本软件与之无隶属关系。
 本软件当前未取得 ISO/IEC 27001 或 ISO/IEC 27701 认证，详见
 compliance/certificate.json 与 docs/compliance-self-assessment.md。

@@ -1,5 +1,5 @@
 /**
- * 澄形 STP 本地服务入口。
+ * OpenShapeBridge 本地服务入口。
  * 只监听 127.0.0.1；如果默认端口被占用，会自动顺延到下一个端口。
  */
 import http from 'node:http';

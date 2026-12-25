@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-// 前端构建产物内嵌进二进制，分发时只需 chengxing.exe 与 OpenCascade 运行库。
+// 前端构建产物内嵌进二进制，分发时只需 OpenShapeBridge.exe 与 OpenCascade 运行库。
 //
 //go:embed all:webdist
 var embeddedWeb embed.FS

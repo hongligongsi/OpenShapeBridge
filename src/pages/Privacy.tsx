@@ -77,7 +77,7 @@ export function Privacy() {
           <div className="eyebrow">隐私与安全</div>
           <h1 className="page-title">模型不离开这台电脑，是唯一的设计前提。</h1>
           <p className="page-lede">
-            澄形不设云端服务，也没有遥测。下面的每一项状态都来自本机服务此刻的真实配置，而不是宣传文案。
+            OpenShapeBridge 不设云端服务，也没有遥测。下面的每一项状态都来自本机服务此刻的真实配置，而不是宣传文案。
           </p>
         </div>
         <button type="button" className="button button--ghost" onClick={() => void handleRefresh()} disabled={refreshing}>
@@ -227,7 +227,7 @@ export function Privacy() {
           <header className="panel__head">
             <div>
               <h2 className="panel__title"><Database size={17} /> 本机数据概览</h2>
-              <p className="panel__sub">位于应用目录下的 <code>.chengxing/</code>，可随时一键清空。</p>
+              <p className="panel__sub">位于应用目录下的 <code>.openshapebridge/</code>，可随时一键清空。</p>
             </div>
           </header>
           <div className="data-total">

@@ -1,3 +1,3 @@
-module chengxing-stp
+module openshapebridge
 
 go 1.24

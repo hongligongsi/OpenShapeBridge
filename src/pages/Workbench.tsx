@@ -644,7 +644,7 @@ export function Workbench() {
     try {
       await downloadOutputsAsZip(
         downloadable.map((item) => ({ name: `${stripExt(item.name)}.stp`, url: item.downloadUrl as string })),
-        'chengxing-step.zip',
+        'openshapebridge-step.zip',
       );
       notify('success', `已打包 ${downloadable.length} 个 STP 文件`);
     } catch (error) {

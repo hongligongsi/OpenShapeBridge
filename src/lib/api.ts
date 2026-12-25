@@ -20,7 +20,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   try {
     response = await fetch(url, init);
   } catch {
-    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '重新启动澄形 STP 后重试。', 0);
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '重新启动 OpenShapeBridge 后重试。', 0);
   }
   let data: any = null;
   try {
@@ -70,7 +70,7 @@ export function uploadFileWithProgress(
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };
     xhr.onerror = () => {
-      reject(new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '重新启动澄形 STP 后重试。', 0));
+      reject(new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '重新启动 OpenShapeBridge 后重试。', 0));
     };
     xhr.onabort = () => reject(new ApiError('E_UPLOAD_ABORTED', '上传已取消。', '', 0));
     xhr.onload = () => {

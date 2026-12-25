@@ -1,4 +1,4 @@
-# OpenShapeBridge · 澄形 STP
+# OpenShapeBridge
 
 **把三维模型，留在你本机变成 STEP。**
 
@@ -48,7 +48,7 @@
 
 **方式一：直接运行**
 
-下载发行包并解压，保持可执行文件与依赖库在同一目录，双击 `chengxing.exe`。控制台会打印访问地址，默认 **http://127.0.0.1:5178**；端口被占用时会自动顺延。
+下载发行包并解压，保持可执行文件与依赖库在同一目录，双击 `OpenShapeBridge.exe`。控制台会打印访问地址，默认 **http://127.0.0.1:5178**；端口被占用时会自动顺延。
 
 **方式二：从源码启动**
 
@@ -64,7 +64,7 @@ npm start          # 打开 http://127.0.0.1:5178
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
 | `PORT` | 服务端口 | `5178` |
-| `CX_DATA_DIR` | 本地数据目录（输入副本、输出与历史） | 可执行文件同级 `.chengxing/` |
+| `CX_DATA_DIR` | 本地数据目录（输入副本、输出与历史） | 可执行文件同级 `.openshapebridge/` |
 | `CX_RETENTION_HOURS` | 文件保留时长 | `24` |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `300000` |
 | `CX_BRIDGE_CMD` / `CX_CROSSMANAGER_CMD` | 原生 CAD 桥接引擎 | 未配置 |

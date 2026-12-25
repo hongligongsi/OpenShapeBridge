@@ -73,7 +73,7 @@ test('STL 解析：ASCII 与二进制都能得到正确的三角面数量', () =
   assert.equal(binary.kind, 'binary');
   assert.equal(binary.triangleCount, 576);
   assert.equal(binary.triangles.length, 576 * 9);
-  assert.match(binary.header, /ChengXing sample/);
+  assert.match(binary.header, /OpenShapeBridge sample/);
 });
 
 test('STL 解析：损坏文件与超密网格会给出稳定错误码', () => {

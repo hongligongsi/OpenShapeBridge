@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"chengxing-stp/internal/config"
-	"chengxing-stp/internal/engine"
+	"openshapebridge/internal/config"
+	"openshapebridge/internal/engine"
 )
 
 // 单二进制内嵌默认认证登记；外部 compliance/certificate.json 优先，确保更新证书无需重编译。

@@ -90,8 +90,8 @@ async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-e2e-data-'));
   const bigStlPath = path.join(os.tmpdir(), `cx-e2e-large-${Date.now()}.stl`);
 
-  // 默认优先使用 Go 单二进制（go-backend/dist/chengxing.exe）；E2E_SERVER=node 可切回旧版对照
-  const goBin = path.join(ROOT, 'go-backend', 'dist', 'chengxing.exe');
+  // 默认优先使用 Go 单二进制（go-backend/dist/OpenShapeBridge.exe）；E2E_SERVER=node 可切回旧版对照
+  const goBin = path.join(ROOT, 'go-backend', 'dist', 'OpenShapeBridge.exe');
   const useGo = process.env.E2E_SERVER !== 'node' && fs.existsSync(goBin);
   const serverEnv = { ...process.env, PORT: String(PORT), CX_DATA_DIR: dataDir, CX_OPEN: '0' };
   const server = useGo

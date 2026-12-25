@@ -1,8 +1,8 @@
 # Go 后端说明（默认入口）
 
-从 v1.0 起，澄形 STP 的默认后端是 **`go-backend/` 下的纯 Go 单二进制**：
+从 v1.0 起，OpenShapeBridge 的默认后端是 **`go-backend/` 下的纯 Go 单二进制**：
 HTTP 服务、串行队列、SSE、STL/STEP 转换内核、压缩包导入、历史与清理全部在同一个
-`chengxing.exe` 中；IGES/STEP 读写通过 CGO 直接调用 OpenCascade（OCCT 7.9）动态库。
+`OpenShapeBridge.exe` 中；IGES/STEP 读写通过 CGO 直接调用 OpenCascade（OCCT 7.9）动态库。
 前端构建产物（`internal/server/webdist`）在编译期内嵌，运行期不再需要 Node.js。
 
 旧 Node.js 后端（`server/`）完整保留，用于对照与回退（`npm run start:node`）。
@@ -18,7 +18,7 @@ HTTP 服务、串行队列、SSE、STL/STEP 转换内核、压缩包导入、历
 
 ```text
 go-backend/
-├── cmd/chengxing/main.go        入口：默认启动 HTTP 服务；--worker 进入单任务子进程模式
+├── cmd/openshapebridge/main.go        入口：默认启动 HTTP 服务；--worker 进入单任务子进程模式
 ├── internal/config/             上限常量、环境变量与数据目录（与 server/config.mjs 对齐）
 ├── internal/engine/
 │   ├── stl.go                   ASCII / 二进制 STL 解析与单位换算
@@ -37,12 +37,12 @@ go-backend/
 │   ├── security.go              隐私姿态与 ISO/IEC 控制域映射
 │   ├── webassets.go             内嵌前端资源（webdist）
 │   └── api_test.go              HTTP 接口回归（全链路走真实子进程转换）
-└── dist/                        产物目录：chengxing.exe + OpenCascade 运行库 DLL（同目录即可运行）
+└── dist/                        产物目录：OpenShapeBridge.exe + OpenCascade 运行库 DLL（同目录即可运行）
 ```
 
 ## 2. 关键设计
 
-- **一进程一任务**：主服务把作业写成一行 JSON 通过 stdin 交给 `chengxing.exe --worker`，
+- **一进程一任务**：主服务把作业写成一行 JSON 通过 stdin 交给 `OpenShapeBridge.exe --worker`，
   子进程按行输出进度与结果；超时或取消直接 `Kill` 子进程，崩溃不会波及队列。
 - **OCCT 日志静默**：worker 的 stdout 是协议通道，进入 CGO 前先清空 OCCT 默认消息打印器
   （`Message::DefaultMessenger()->ChangePrinters().Clear()`），避免内核统计文字污染协议。
@@ -55,7 +55,7 @@ go-backend/
 
 ```powershell
 npm run build      # 先构建前端（生成根目录 dist/）
-npm run build:go   # 镜像 webdist 并编译 go-backend\dist\chengxing.exe
+npm run build:go   # 镜像 webdist 并编译 go-backend\dist\OpenShapeBridge.exe
 ```
 
 `scripts/build-go.ps1` 需要的工具链（可用环境变量覆盖路径）：
@@ -70,7 +70,7 @@ npm run build:go   # 镜像 webdist 并编译 go-backend\dist\chengxing.exe
 
 ### 运行期 DLL
 
-`go-backend/dist/` 下除 `chengxing.exe` 外的 `*.dll` 是 OpenCascade 及其依赖的动态库。
+`go-backend/dist/` 下除 `OpenShapeBridge.exe` 外的 `*.dll` 是 OpenCascade 及其依赖的动态库。
 它们由 `scripts/assemble-runtime.py` 自动装配：从可执行文件导入表出发逐层补齐缺失 DLL，
 按 MSYS2 `ucrt64.files` 数据库反查所属包并只解压目标 DLL，
 因此只包含运行真正用到的库（约 139 个 DLL、约 200 MB），而不是整包安装体积。

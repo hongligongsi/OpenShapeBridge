@@ -1,7 +1,7 @@
 // Go 版 HTTP 接口回归测试：覆盖上传限额、STL/IGES 转换、桥接姿态、单位换算、
 // 取消任务、压缩包导入与彻底清除，行为对齐 Node 版 tests/api.test.mjs。
 //
-// 说明：转换在子进程执行，测试通过 CX_WORKER_BIN 指向编译好的 dist/chengxing.exe，
+// 说明：转换在子进程执行，测试通过 CX_WORKER_BIN 指向编译好的 dist/OpenShapeBridge.exe，
 // 因此运行前需先执行构建脚本（见 scripts/build-go.ps1）。
 package server
 
@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"chengxing-stp/internal/config"
+	"openshapebridge/internal/config"
 )
 
 var (
@@ -40,9 +40,9 @@ func workspaceRoot() string {
 
 func TestMain(m *testing.M) {
 	root := workspaceRoot()
-	exe := filepath.Join(root, "go-backend", "dist", "chengxing.exe")
+	exe := filepath.Join(root, "go-backend", "dist", "OpenShapeBridge.exe")
 	if _, err := os.Stat(exe); err != nil {
-		fmt.Println("跳过 API 测试：未找到 dist/chengxing.exe，请先运行 scripts/build-go.ps1")
+		fmt.Println("跳过 API 测试：未找到 dist/OpenShapeBridge.exe，请先运行 scripts/build-go.ps1")
 		os.Exit(0)
 	}
 	_ = os.Setenv("CX_WORKER_BIN", exe)

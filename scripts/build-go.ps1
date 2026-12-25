@@ -1,4 +1,4 @@
-﻿# 构建「澄形 STP」Go 版单二进制（CGO 链接 OpenCascade）。
+﻿# 构建「OpenShapeBridge」Go 版单二进制（CGO 链接 OpenCascade）。
 #
 # 依赖（均可通过环境变量覆盖）：
 #   GO_EXE      Go 1.22+ 可执行文件，默认取 PATH 中的 go
@@ -8,7 +8,7 @@
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts/build-go.ps1
 # 产物：
-#   go-backend/dist/chengxing.exe（前端已内嵌；运行期 DLL 见 go-backend/dist/*.dll）
+#   go-backend/dist/OpenShapeBridge.exe（前端已内嵌；运行期 DLL 见 go-backend/dist/*.dll）
 param(
   [string]$OutFile = ""
 )
@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $goDir = Join-Path $root "go-backend"
-if (-not $OutFile) { $OutFile = Join-Path $goDir "dist\chengxing.exe" }
+if (-not $OutFile) { $OutFile = Join-Path $goDir "dist\OpenShapeBridge.exe" }
 
 $go = if ($env:GO_EXE) { $env:GO_EXE } else { (Get-Command go -ErrorAction SilentlyContinue).Source }
 if (-not $go) { $go = Join-Path $env:USERPROFILE ".workbuddy\binaries\go\go\bin\go.exe" }
@@ -51,7 +51,7 @@ if (Test-Path -LiteralPath (Join-Path $webSrc "index.html")) {
 # 前端需先构建：npm run build；缺省时沿用仓库内已有的 webdist
 Push-Location $goDir
 try {
-  & $go build -trimpath -ldflags="-s -w" -o $OutFile ./cmd/chengxing
+  & $go build -trimpath -ldflags="-s -w" -o $OutFile ./cmd/openshapebridge
   if ($LASTEXITCODE -ne 0) { throw "go build 失败（退出码 $LASTEXITCODE）" }
   Write-Output ("BUILT " + $OutFile + " " + [math]::Round((Get-Item $OutFile).Length / 1MB, 2) + "MB")
 } finally {

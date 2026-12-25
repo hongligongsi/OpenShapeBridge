@@ -24,7 +24,7 @@ export function BridgeGuideDialog({ open, onClose }: { open: boolean; onClose: (
             <p>
               STL 与 IGES 由内置引擎直接处理。SLDPRT、SLDASM、PRT、X_T、JT、SAT 属于厂商专有格式，
               需要已获合法授权的本机转换引擎（例如 DATKIT CrossManager Advanced）才能读取。
-              澄形不捆绑、不绕过任何商业许可，也不会把文件发送到云端转换。
+              OpenShapeBridge 不捆绑、不绕过任何商业许可，也不会把文件发送到云端转换。
             </p>
           </div>
         </div>
@@ -36,7 +36,7 @@ export function BridgeGuideDialog({ open, onClose }: { open: boolean; onClose: (
           </div>
           <p>
             请从官方渠道获取并安装 Advanced 版（免费入门版仅提供图形界面，不含 CLI 批处理）。
-            然后在启动澄形前设置以下环境变量：
+            然后在启动 OpenShapeBridge 前设置以下环境变量：
           </p>
           <pre className="code-block"><code>{`set CX_CROSSMANAGER_CMD=C:\\Program Files\\DATKIT\\CrossManager\\dtk_CrossManagerCmd_x64.exe
 set CX_CROSSMANAGER_CONFIG=C:\\Program Files\\DATKIT\\CrossManager\\dtkConfig.dtk
@@ -54,7 +54,7 @@ npm start`}</code></pre>
             <h3>接入任意本机命令行转换器</h3>
           </div>
           <p>
-            如果已有其他离线转换工具，只需提供一条命令模板。澄形会把文件复制到纯英文短路径的临时目录，
+            如果已有其他离线转换工具，只需提供一条命令模板。OpenShapeBridge 会把文件复制到纯英文短路径的临时目录，
             以独立参数方式调用（不经过 shell），并在结束后清理临时文件。
           </p>
           <pre className="code-block"><code>{`set CX_BRIDGE_CMD="C:\\Tools\\cadconv.exe" --in {input} --out {output} --format {format}

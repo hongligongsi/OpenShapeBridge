@@ -257,7 +257,7 @@ export function PreviewSheet({ target, onClose }: { target: PreviewTarget | null
               <p>
                 {target.formatKey === 'STL'
                   ? '源 STL 不在浏览器内存中（可能来自压缩包或页面刷新），无法重新绘制预览；已生成的 STP 仍可正常下载。'
-                  : 'STL 以外的格式由本机 CAD 内核转换，澄形不会把模型上传到任何在线查看器。'}
+                  : 'STL 以外的格式由本机 CAD 内核转换，OpenShapeBridge 不会把模型上传到任何在线查看器。'}
               </p>
             </div>
           )}

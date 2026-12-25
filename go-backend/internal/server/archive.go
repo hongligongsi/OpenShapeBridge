@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"chengxing-stp/internal/config"
-	"chengxing-stp/internal/engine"
+	"openshapebridge/internal/config"
+	"openshapebridge/internal/engine"
 )
 
 var nestedArchiveExts = map[string]bool{

@@ -25,7 +25,7 @@ const OUTPUT_JSON = path.join(ROOT, 'docs', 'acceptance-results.json');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-acceptance-'));
 
 /** 二进制 STL 写出器：triangles 为 [x1,y1,z1, x2,y2,z2, x3,y3,z3, ...]。 */
-function makeBinaryStl(triangles, header = 'ChengXing acceptance sample') {
+function makeBinaryStl(triangles, header = 'OpenShapeBridge acceptance sample') {
   const count = triangles.length / 9;
   const buf = Buffer.alloc(84 + count * 50);
   buf.write(header.slice(0, 80), 0, 'latin1');

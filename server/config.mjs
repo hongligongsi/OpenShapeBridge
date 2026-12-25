@@ -7,7 +7,7 @@ const num = (value, fallback) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-export const APP_NAME = '澄形 STP';
+export const APP_NAME = 'OpenShapeBridge';
 export const APP_VERSION = '1.0.0';
 
 /** 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。 */
@@ -36,9 +36,9 @@ export const MAX_HISTORY = 200;
 export const HOST = '127.0.0.1';
 export const DEFAULT_PORT = num(process.env.PORT, 5178);
 
-/** 本地数据目录：默认位于项目内 .chengxing/，不写入用户文档目录。 */
+/** 本地数据目录：默认位于项目内 .openshapebridge/，不写入用户文档目录。 */
 import { fileURLToPath } from 'node:url';
 
 export const DATA_DIR = process.env.CX_DATA_DIR
   ? process.env.CX_DATA_DIR
-  : fileURLToPath(new URL('../.chengxing/', import.meta.url));
+  : fileURLToPath(new URL('../.openshapebridge/', import.meta.url));

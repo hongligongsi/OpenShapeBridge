@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"chengxing-stp/internal/config"
+	"openshapebridge/internal/config"
 )
 
 // WorkerJob 是父进程通过 stdin 传递给独立 worker 子进程的作业描述。
@@ -133,7 +133,7 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 			sourceUnit = DefaultUnit
 		}
 		return map[string]any{
-			"engine":       "ChengXing Mesh→B-Rep",
+			"engine":       "OpenShapeBridge Mesh→B-Rep",
 			"engineDetail": "内置流式 STEP AP214 写出器（已验证可被 OpenCascade 回读为实体）",
 			"sourceFormat": "STL",
 			"sourceUnit":   sourceUnit,

@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"chengxing-stp/internal/config"
-	"chengxing-stp/internal/engine"
+	"openshapebridge/internal/config"
+	"openshapebridge/internal/engine"
 )
 
 // App 是 HTTP 服务与 SSE 广播的容器。

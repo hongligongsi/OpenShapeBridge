@@ -1,4 +1,4 @@
-# 澄形 STP · 本地三维模型转 STEP 工具
+# OpenShapeBridge · 本地三维模型转 STEP 工具
 
 一个**本地优先、无上传**的 STL / CAD → STEP（AP214）转换软件。解析、拓扑重建、写出与预览全部在运行它的电脑上完成，模型文件不会离开本机。
 
@@ -42,7 +42,7 @@
 
 ## 3. 快速开始
 
-**默认后端是纯 Go 单二进制**（`go-backend/dist/chengxing.exe`）：转换引擎、HTTP 服务、串行队列与 SSE 全部在同一个可执行文件里，前端页面已内嵌其中；运行期只需同目录的 OpenCascade 运行库 DLL，**不再需要 Node.js**。旧的 Node 版后端仍保留在 `server/`，可随时回退。
+**默认后端是纯 Go 单二进制**（`go-backend/dist/OpenShapeBridge.exe`）：转换引擎、HTTP 服务、串行队列与 SSE 全部在同一个可执行文件里，前端页面已内嵌其中；运行期只需同目录的 OpenCascade 运行库 DLL，**不再需要 Node.js**。旧的 Node 版后端仍保留在 `server/`，可随时回退。
 
 要求：Node.js 18+（推荐 22）仅用于前端构建与测试脚本；运行 Go 版只需现有的 `dist/`。
 
@@ -53,7 +53,7 @@ npm run build:go   # 同步前端进 webdist 并编译 Go 二进制（详见下�
 npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 ```
 
-也可以直接双击或运行 `go-backend/dist/chengxing.exe`；`npm run start:node` 可切回旧 Node 后端对照。
+也可以直接双击或运行 `go-backend/dist/OpenShapeBridge.exe`；`npm run start:node` 可切回旧 Node 后端对照。
 
 编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN` 覆盖，详见 `go-backend/README.md` 与 `scripts/build-go.ps1`。
 
@@ -68,7 +68,7 @@ npm run dev
 | 变量 | 说明 |
 | --- | --- |
 | `PORT` | 端口，默认 `5178` |
-| `CX_DATA_DIR` | 本地数据目录，默认项目内 `.chengxing/` |
+| `CX_DATA_DIR` | 本地数据目录，默认项目内 `.openshapebridge/` |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限，默认 `300000` |
 | `CX_RETENTION_HOURS` | 数据保留小时数，默认 `24` |
 | `CX_OPEN` | 设为 `1` 时启动后自动打开浏览器 |
@@ -80,10 +80,10 @@ npm run dev
 
 ```text
 ├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade
-│   ├── cmd/chengxing/      主入口：默认启动 HTTP 服务，--worker 进入单任务子进程模式
+│   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker 进入单任务子进程模式
 │   ├── internal/engine/    STL 解析、焊点与边拓扑、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、压缩包、桥接
 │   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理
-│   └── dist/               产物：chengxing.exe + OpenCascade 运行库 DLL
+│   └── dist/               产物：OpenShapeBridge.exe + OpenCascade 运行库 DLL
 ├── server/                 旧 Node.js 后端（可回退，npm run start:node）
 ├── src/                    React + TypeScript 前端
 ├── compliance/

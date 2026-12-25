@@ -29,7 +29,7 @@ export function App() {
             <span className="boot-error__icon"><AlertTriangle size={22} /></span>
             <h1>无法连接本机服务</h1>
             <p>{capsError}</p>
-            <p className="boot-error__hint">请确认已通过 <code>npm start</code> 启动澄形 STP，然后重试。</p>
+            <p className="boot-error__hint">请确认已通过 <code>npm start</code> 启动 OpenShapeBridge，然后重试。</p>
             <button type="button" className="button button--primary" onClick={() => window.location.reload()}>重新加载</button>
           </div>
         ) : (

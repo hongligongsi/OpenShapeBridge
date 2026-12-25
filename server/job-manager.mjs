@@ -31,7 +31,7 @@ function safeDownloadName(name) {
  * 设计目标：
  *  - 严格串行执行：大文件转换不会互相抢内存，队列状态清晰；
  *  - 每个任务一个子进程：崩溃 / 超时只影响当前文件，符合“稳定不中断”的批量转换原则；
- *  - 元数据落盘（history.json），模型内容只放在 .chengxing 下并按保留期自动清理；
+ *  - 元数据落盘（history.json），模型内容只放在 .openshapebridge 下并按保留期自动清理；
  *  - 成功转换后立即删除输入副本，失败时保留输入以便用户重试，到期后统一清除。
  */
 export class JobManager {
@@ -108,7 +108,7 @@ export class JobManager {
       needsBridge: !(format?.builtin ?? false),
       bridgeConfigured: (format?.builtin ?? false) || bridge.configured,
       engine: (format?.builtin ?? false)
-        ? (record.formatKey === 'STL' ? 'ChengXing Mesh→B-Rep' : 'OpenCascade 7.4 (WASM)')
+        ? (record.formatKey === 'STL' ? 'OpenShapeBridge Mesh→B-Rep' : 'OpenCascade 7.4 (WASM)')
         : (bridge.configured ? bridge.label : '未接入桥接引擎'),
     };
   }

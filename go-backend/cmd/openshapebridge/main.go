@@ -1,4 +1,4 @@
-// 澄形 STP —— 本地三维模型转换服务（纯 Go 单二进制 + CGO OpenCascade）。
+// OpenShapeBridge —— 本地三维模型转换服务（纯 Go 单二进制 + CGO OpenCascade）。
 // 以 --worker 参数启动时进入单任务子进程模式；默认启动本机 HTTP 服务。
 package main
 
@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"chengxing-stp/internal/config"
-	"chengxing-stp/internal/engine"
-	"chengxing-stp/internal/server"
+	"openshapebridge/internal/config"
+	"openshapebridge/internal/engine"
+	"openshapebridge/internal/server"
 )
 
 func main() {
@@ -53,7 +53,7 @@ func main() {
 		// 不做全局 WriteTimeout，避免大文件下载被提前截断。
 	}
 	bridge := engine.ResolveBridge()
-	fmt.Printf("\n  澄形 STP %s 已就绪\n", config.AppVersion)
+	fmt.Printf("\n  OpenShapeBridge %s 已就绪\n", config.AppVersion)
 	fmt.Printf("  地址:        http://%s:%d\n", config.Host, port)
 	fmt.Printf("  数据目录:    %s\n", config.DataDir())
 	fmt.Printf("  保留策略:    %.0f 小时（成功即删除输入副本）\n", config.RetentionHours)

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"chengxing-stp/internal/config"
-	"chengxing-stp/internal/engine"
+	"openshapebridge/internal/config"
+	"openshapebridge/internal/engine"
 )
 
 // FileRecord 是尚未转换的上传文件记录。

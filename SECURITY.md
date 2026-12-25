@@ -1,6 +1,6 @@
 # 安全与隐私架构（SECURITY.md）
 
-本文档说明「澄形 STP」的数据流、隐私承诺、已落实的技术控制、威胁模型与认证边界。它是一份**技术与设计说明**，不是第三方认证证书。
+本文档说明「OpenShapeBridge」的数据流、隐私承诺、已落实的技术控制、威胁模型与认证边界。它是一份**技术与设计说明**，不是第三方认证证书。
 
 ---
 
@@ -20,9 +20,9 @@
 用户选择文件
   → 浏览器本地校验（扩展名 / 100 MB / 大文件提醒）
   → POST /api/files?name=... （回环 HTTP）
-  → 服务端流式落盘到 .chengxing/uploads/，计算 SHA-256
+  → 服务端流式落盘到 .openshapebridge/uploads/，计算 SHA-256
   → 串行队列 → 独立子进程解析与写出 STEP
-  → 成功即删除输入副本；输出留在 .chengxing/outputs/
+  → 成功即删除输入副本；输出留在 .openshapebridge/outputs/
   → 用户点击下载（回环 HTTP，浏览器保存到本地）
   → 最长 24 小时后自动清理，或随时一键彻底清除
 ```
@@ -64,10 +64,10 @@
 
 ## 4. 本地数据存储与清除
 
-默认数据目录为应用内 `.chengxing/`（可通过 `CX_DATA_DIR` 指定）：
+默认数据目录为应用内 `.openshapebridge/`（可通过 `CX_DATA_DIR` 指定）：
 
 ```text
-.chengxing/
+.openshapebridge/
 ├── uploads/      待转换或转换失败的上传暂存（成功后即删除）
 ├── outputs/      已生成的 STEP 文件
 ├── tmp/          写入中的临时文件
@@ -76,7 +76,7 @@
 
 - **自动清理**：服务启动与运行期间按 `CX_RETENTION_HOURS`（默认 24）清理到期文件。
 - **手动清除**：在「隐私与安全」页点击「彻底清除本机数据」，调用 `POST /api/maintenance/clear`，`reset` 事件会同步刷新所有已打开页面的工作台与记录。
-- **卸载**：直接删除应用目录（连同 `.chengxing/`）即可。
+- **卸载**：直接删除应用目录（连同 `.openshapebridge/`）即可。
 
 ---
 

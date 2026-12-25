@@ -71,7 +71,7 @@
 
 | 项目 | 实测值 |
 | --- | --- |
-| 后端形态 | 纯 Go 单二进制 `go-backend/dist/chengxing.exe`（8.44 MB，前端已内嵌） |
+| 后端形态 | 纯 Go 单二进制 `go-backend/dist/OpenShapeBridge.exe`（8.44 MB，前端已内嵌） |
 | 工具链 | Go 1.27.5 + MinGW-w64 (UCRT) g++ 16.2.0，CGO 链接 OpenCascade 7.9.3（MSYS2 UCRT 构建） |
 | 运行期依赖 | `go-backend/dist/` 同级 139 个 DLL（约 200 MB），由 `scripts/assemble-runtime.py` 按导入闭包裁剪 |
 | 引擎单测 | `go test ./internal/engine` 全部通过：STL 解析/单位、封闭与开放网格写出、OCCT 回读 Go 写出的实体、OCCT 读取 IGES 并写出 STEP |

@@ -213,9 +213,9 @@ export function writeFacetedStep(rawTriangles, options) {
     // —— HEADER：明确 AP214 与毫米单位 ——
     line('ISO-10303-21;');
     line('HEADER;');
-    line("FILE_DESCRIPTION(('STEP AP214 faceted B-rep exported by ChengXing STP'),'2;1');");
+    line("FILE_DESCRIPTION(('STEP AP214 faceted B-rep exported by OpenShapeBridge STP'),'2;1');");
     const stamp = new Date().toISOString().replace(/\.\d+Z$/, '');
-    line(`FILE_NAME('${escStepString(productName)}.stp','${stamp}',('ChengXing STP'),('Local user'),'ChengXing STP 1.0','ChengXing STP','');`);
+    line(`FILE_NAME('${escStepString(productName)}.stp','${stamp}',('OpenShapeBridge STP'),('Local user'),'OpenShapeBridge STP 1.0','OpenShapeBridge STP','');`);
     line("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));");
     line('ENDSEC;');
     line('DATA;');

@@ -59,7 +59,7 @@ function normal(a, b, c) {
 }
 
 const buffer = Buffer.alloc(84 + triangles.length * 50);
-buffer.write('ChengXing sample · spur gear 18T (units: mm)', 0, 'utf8');
+buffer.write('OpenShapeBridge sample · spur gear 18T (units: mm)', 0, 'utf8');
 buffer.writeUInt32LE(triangles.length, 80);
 let offset = 84;
 for (const [a, b, c] of triangles) {

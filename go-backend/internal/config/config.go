@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	AppName    = "澄形 STP"
+	AppName    = "OpenShapeBridge"
 	AppVersion = "1.0.0"
 
 	// 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。
@@ -56,17 +56,17 @@ func envPositiveFloat(key string, fallback float64) float64 {
 	return v
 }
 
-// DataDir 返回本地数据目录：默认位于可执行文件同级 .chengxing/，可用 CX_DATA_DIR 覆盖。
+// DataDir 返回本地数据目录：默认位于可执行文件同级 .openshapebridge/，可用 CX_DATA_DIR 覆盖。
 func DataDir() string {
 	if dir := os.Getenv("CX_DATA_DIR"); dir != "" {
 		return dir
 	}
 	exe, err := os.Executable()
 	if err == nil {
-		return filepath.Join(filepath.Dir(exe), ".chengxing")
+		return filepath.Join(filepath.Dir(exe), ".openshapebridge")
 	}
 	wd, _ := os.Getwd()
-	return filepath.Join(wd, ".chengxing")
+	return filepath.Join(wd, ".openshapebridge")
 }
 
 func Port() int {

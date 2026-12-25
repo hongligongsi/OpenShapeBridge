@@ -1,8 +1,8 @@
 {
-  "name": "chengxing-stp",
+  "name": "openshapebridge",
   "version": "1.0.0",
   "private": true,
-  "description": "澄形 STP — 本地优先的 STL / CAD 模型转 STEP 工具",
+  "description": "OpenShapeBridge — 本地优先的 STL / CAD 模型转 STEP 工具",
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,client -c blue,green \"npm:dev:server\" \"npm:dev:client\"",

@@ -77,7 +77,7 @@ async function runJob(job) {
       warnings.push('退化面比例超过 2%，建议检查源模型质量。');
     }
     return {
-      engine: 'ChengXing Mesh→B-Rep',
+      engine: 'OpenShapeBridge Mesh→B-Rep',
       engineDetail: '内置流式 STEP AP214 写出器（已验证可被 OpenCascade 回读为实体）',
       sourceFormat: 'STL',
       sourceUnit: job.sourceUnit || 'mm',

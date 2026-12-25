@@ -11,10 +11,10 @@ export function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <NavLink to="/" className="brand" aria-label="澄形 STP 首页">
+      <NavLink to="/" className="brand" aria-label="OpenShapeBridge 首页">
         <BrandMark size={36} />
         <span className="brand__text">
-          <span className="brand__name">澄形</span>
+          <span className="brand__name">OpenShapeBridge</span>
           <span className="brand__sub">STP CONVERTER</span>
         </span>
       </NavLink>
