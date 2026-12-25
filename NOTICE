@@ -1,0 +1,33 @@
+澄形 STP（chengxing-stp）
+Copyright 2026 澄形 STP 贡献者
+
+本产品依据 Apache License, Version 2.0 授权（见 LICENSE 文件）。
+本产品包含第三方组件，其版权与许可声明见 docs/third-party-notices.md。
+
+Open CASCADE Technology 声明
+-----------------------------
+本软件的 IGES 读取能力由 Open CASCADE Technology 提供，存在两种后端形态：
+
+1) Go 版（默认）：通过 CGO 直接链接 OpenCascade 7.9.3 动态库（MSYS2 UCRT 构建），
+   随发布包附带 go-backend/dist 下同目录的 libTK*.dll 及其运行期依赖 DLL；
+   本项目未修改这些动态库，仅按依赖闭包裁剪后原样再分发。
+2) Node 版（回退）：使用 opencascade.js 1.1.1（基于 OCCT 7.4），附带：
+   - server/engine/vendor/opencascade.wasm.wasm（约 63 MB，未纳入 Git 仓库，
+     本地发布包/构建产物中附带；获取方式见 docs/go-backend.md）
+   - server/engine/vendor/opencascade.cjs（仅将 ESM 导出语法改写为 CommonJS，
+     未修改内核逻辑）
+   - server/engine/vendor/OPEN_CASCADE_JS_LICENSE.txt（GNU LGPL 2.1 全文）
+   - server/engine/vendor/OPEN_CASCADE_EXCEPTION.txt（Open CASCADE Exception 1.0）
+
+本软件使用了 Open CASCADE Technology 提供的设施，并遵守 GNU LGPL 2.1
+及其附加 Open CASCADE Exception（version 1.0）。如需获取对应 LGPL 组件
+的源码与再链接信息，请参照上述许可文件与 docs/third-party-notices.md。
+随包附带的其它第三方运行期 DLL（freeimage、freetype、ffmpeg 等）的许可证
+与分发义务见 docs/third-party-notices.md。
+
+商标与认证声明
+---------------
+"澄形 STP" 为本项目名称；SolidWorks、Creo、NX、Parasolid、JT、ACIS、
+DATKIT CrossManager 等均为各自权利人的商标或产品名称，本软件与之无隶属关系。
+本软件当前未取得 ISO/IEC 27001 或 ISO/IEC 27701 认证，详见
+compliance/certificate.json 与 docs/compliance-self-assessment.md。

@@ -1,0 +1,1058 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ChangeEvent, DragEvent } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Ban,
+  BookOpen,
+  CheckCircle2,
+  Cpu,
+  Download,
+  Eye,
+  FileWarning,
+  FolderArchive,
+  FolderOpen,
+  FolderUp,
+  Gauge,
+  HelpCircle,
+  Info,
+  Layers3,
+  Link2,
+  LockKeyhole,
+  RotateCw,
+  Ruler,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import { useApp } from '../state/AppContext';
+import { FormatBadge } from '../components/FormatBadge';
+import { MeshToSolidArt } from '../components/MeshToSolidArt';
+import type { PreviewTarget } from '../components/PreviewSheet';
+
+// Three.js（约 600 KB）只在真正打开预览时才加载，首屏不为它付出代价。
+const PreviewSheet = lazy(() => import('../components/PreviewSheet').then((module) => ({ default: module.PreviewSheet })));
+import { Modal } from '../components/Modal';
+import { BridgeGuideDialog } from '../components/BridgeGuideDialog';
+import {
+  ApiError,
+  cancelAllJobs,
+  cancelJob,
+  createJobs,
+  deleteUploadedFile,
+  revealOutput,
+  uploadArchiveWithProgress,
+  uploadFileWithProgress,
+} from '../lib/api';
+import { extOf, formatBytes, formatDuration, quickBinaryStlTriangles, stripExt, triggerDownload } from '../lib/format';
+import { downloadOutputsAsZip } from '../lib/zip';
+import type { FormatInfo, FormatKey, Job, JobError, RejectedFile, WorkbenchItem as WorkItem } from '../types';
+
+/** 一次添加里通过本机校验、等待上传的候选文件。 */
+interface Candidate {
+  key: string;
+  file: File;
+  ext: string;
+  formatKey: FormatKey;
+  formatLabel: string;
+  localTriangles?: number;
+}
+
+const SAMPLE_GEAR = { path: '/samples/spur_gear.stl', name: 'spur_gear.stl', label: '直齿轮 STL' };
+const SAMPLE_BLOCK = { path: '/samples/mounting_block.igs', name: 'mounting_block.igs', label: '安装块 IGES' };
+
+/** 把后端 Job 的实时状态投射到列表行上（SSE 推送的 jobs 始终是最新数据源）。 */
+function resolveView(item: WorkItem, jobs: Job[]): WorkItem {
+  const job = item.jobId ? jobs.find((entry) => entry.id === item.jobId) : undefined;
+  const source = job || item.snapshot;
+  if (!source) return item;
+  return {
+    ...item,
+    status: source.status,
+    progress: source.status === 'done' ? 100 : source.progress,
+    phase: source.phase,
+    stage: source.stage,
+    result: source.result,
+    error: source.error,
+    downloadUrl: source.downloadUrl,
+    durationMs: source.durationMs,
+  };
+}
+
+function toJobError(error: unknown, fallback: string): JobError {
+  if (error instanceof ApiError) return { code: error.code, message: error.message, hint: error.hint };
+  const message = error instanceof Error && error.message ? error.message : fallback;
+  return { code: 'E_UNKNOWN', message };
+}
+
+interface RowProps {
+  item: WorkItem;
+  onPreview: () => void;
+  onDownload: () => void;
+  onRemove: () => void;
+  onRetry: () => void;
+  onCancel: () => void;
+  onReveal: () => void;
+  onBridge: () => void;
+}
+
+/** 队列中的一行文件：左侧格式徽标，中间名称/元信息/进度，右侧操作。 */
+function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onReveal, onBridge }: RowProps) {
+  const busy = item.status === 'uploading' || item.status === 'queued' || item.status === 'converting';
+  const cancellable = item.status === 'queued' || item.status === 'converting';
+  const needsBridge = item.status === 'ready' && !!item.needsBridge && !item.bridgeConfigured;
+  // 只有能真实度量的阶段才有百分比；其余显示无数字的处理中状态。
+  const pct = item.progress === null || item.progress === undefined
+    ? null
+    : Math.max(0, Math.min(100, Math.round(item.progress)));
+  const triangles = item.result?.sourceStats?.triangles ?? item.localTriangles;
+
+  const meta: string[] = [formatBytes(item.size), item.formatLabel];
+  if (triangles) meta.push(`${triangles.toLocaleString('en-US')} 三角面`);
+  if (item.result?.faces) meta.push(`STEP ${item.result.faces.toLocaleString('en-US')} 面`);
+  if (item.durationMs) meta.push(formatDuration(item.durationMs));
+
+  const pill: Record<WorkItem['status'], { label: string; tone: string }> = {
+    uploading: { label: '上传中', tone: 'progress' },
+    ready: { label: needsBridge ? '需授权桥接' : '已就绪', tone: needsBridge ? 'warn' : 'neutral' },
+    queued: { label: '排队中', tone: 'neutral' },
+    converting: { label: '转换中', tone: 'progress' },
+    done: { label: '已完成', tone: 'ok' },
+    error: { label: '失败', tone: 'error' },
+    cancelled: { label: '已取消', tone: 'neutral' },
+  };
+
+  const warnings = item.result?.warnings?.length || 0;
+
+  return (
+    <li className={`file-row file-row--${item.status}`} data-testid="file-row">
+      <FormatBadge formatKey={item.formatKey} label={item.formatLabel} size="md" />
+      <div className="file-row__main">
+        <div className="file-row__top">
+          <span className="file-row__name" title={item.name}>{item.name}</span>
+          <span className={`status-pill status-pill--${pill[item.status].tone}`}>
+            {busy ? <span className="status-pill__dot" aria-hidden="true" /> : null}
+            {pill[item.status].label}
+          </span>
+        </div>
+        <div className="file-row__meta">{meta.join(' · ')}</div>
+
+        {busy ? (
+          <div className="file-row__progress">
+            <div
+              className={`progress ${pct === null ? 'progress--indeterminate' : ''}`}
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct ?? undefined}
+              aria-label={`${item.name} ${pct === null ? '处理中' : '处理进度'}`}
+            >
+              <span className="progress__fill" style={pct === null ? undefined : { width: `${Math.max(4, pct)}%` }} />
+            </div>
+            <span className="file-row__stage">
+              {item.stage || (item.status === 'queued' ? '等待前一个文件完成' : '处理中…')}
+              {pct !== null && (item.status === 'converting' || item.status === 'uploading') ? ` · ${pct}%` : ''}
+            </span>
+          </div>
+        ) : null}
+
+        {item.status === 'done' ? (
+          <div className="file-row__stage file-row__stage--done">
+            <CheckCircle2 size={13} />
+            <span>
+              {item.result?.representation === 'solid'
+                ? '封闭实体（网格型 STEP），可在 CAD 中作为实体打开'
+                : item.result?.representation === 'surface'
+                  ? '曲面壳体（网格型 STEP）：源模型存在开放边或非流形边'
+                  : '转换完成（网格型 STEP）'}
+              {item.result?.sourceUnit && item.result.sourceUnit !== 'mm'
+                ? ` · 源单位 ${item.result.sourceUnit} → STEP mm`
+                : ''}
+              {warnings > 0 ? ` · ${warnings} 条质量提示` : ''}
+            </span>
+          </div>
+        ) : null}
+
+        {item.status === 'error' ? (
+          <div className="file-row__error" role="alert">
+            <AlertCircle size={14} />
+            <div>
+              <strong>{item.error?.message || '转换失败'}</strong>
+              {item.error?.hint ? <span>{item.error.hint}</span> : null}
+            </div>
+          </div>
+        ) : null}
+
+        {needsBridge ? (
+          <div className="file-row__stage file-row__stage--bridge">
+            <LockKeyhole size={13} />
+            <span>文件已暂存在本机。该格式需要接入你拥有合法授权的本机转换引擎后才能输出 STP。</span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="file-row__actions">
+        {item.status === 'done' && item.downloadUrl ? (
+          <>
+            {item.formatKey === 'STL' ? (
+              <button type="button" className="button button--ghost button--sm" onClick={onPreview}>
+                <Eye size={15} /> 预览
+              </button>
+            ) : null}
+            <button type="button" className="button button--ghost button--sm" onClick={onReveal} title="在系统文件管理器中定位输出文件">
+              <FolderOpen size={15} /> 输出位置
+            </button>
+            <button type="button" className="button button--primary button--sm" onClick={onDownload}>
+              <Download size={15} /> 下载 STP
+            </button>
+          </>
+        ) : null}
+        {item.status === 'error' ? (
+          <button type="button" className="button button--ghost button--sm" onClick={onRetry}>
+            <RotateCw size={15} /> 重试
+          </button>
+        ) : null}
+        {cancellable ? (
+          <button type="button" className="button button--ghost button--sm" onClick={onCancel}>
+            <Ban size={14} /> 取消
+          </button>
+        ) : null}
+        {needsBridge ? (
+          <button type="button" className="button button--ghost button--sm" onClick={onBridge}>
+            <LockKeyhole size={15} /> 桥接指引
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="icon-button icon-button--quiet"
+          aria-label={`从列表移除 ${item.name}`}
+          title={busy ? '任务进行中，暂时无法移除' : '从列表移除'}
+          disabled={busy}
+          onClick={onRemove}
+        >
+          <X size={16} />
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** 转换工作台：拖拽 → 本机校验 → 上传暂存 → 串行转换 → 预览与下载。 */
+export function Workbench() {
+  const { caps, jobs, connected, resetToken, notify } = useApp();
+
+  const [items, setItems] = useState<WorkItem[]>([]);
+  const [rejected, setRejected] = useState<RejectedFile[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+  const [pendingLarge, setPendingLarge] = useState<{ candidates: Candidate[]; large: Candidate[] } | null>(null);
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState<string | null>(null);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
+  const [zipBusy, setZipBusy] = useState(false);
+  const [unit, setUnit] = useState('mm');
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
+  const keyRef = useRef(0);
+
+  // 异步回调（上传、SSE）中需要读到最新的 items 与 caps，用 ref 镜像避免闭包过期。
+  const itemsRef = useRef<WorkItem[]>([]);
+  itemsRef.current = items;
+  const capsRef = useRef(caps);
+  capsRef.current = caps;
+  const unitRef = useRef(unit);
+  unitRef.current = unit;
+
+  // 首次拿到 capabilities 后以服务端默认单位（mm）初始化。
+  useEffect(() => {
+    if (caps?.defaultUnit) setUnit(caps.defaultUnit);
+  }, [caps?.defaultUnit]);
+
+  /** 扩展名 → 格式定义（小写）。 */
+  const formatByExt = useMemo(() => {
+    const map = new Map<string, FormatInfo>();
+    (caps?.formats || []).forEach((format) => format.exts.forEach((ext) => map.set(ext.toLowerCase(), format)));
+    return map;
+  }, [caps]);
+  const formatByExtRef = useRef(formatByExt);
+  formatByExtRef.current = formatByExt;
+
+  /** 仅更新某一行；函数式 setState 保证并发上传时互不覆盖。 */
+  const patchItem = useCallback((key: string, patch: Partial<WorkItem>) => {
+    setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  }, []);
+
+  /** 为已上传的文件创建转换任务；结果先写入 snapshot，SSE 推送后由 jobs 覆盖。 */
+  const startJob = useCallback(async (key: string, fileId: string) => {
+    try {
+      const { jobs: created } = await createJobs([fileId], unitRef.current);
+      const job = created[0] || null;
+      patchItem(key, { jobId: job?.id, snapshot: job });
+      if (!job) throw new Error('本机服务没有返回任务信息');
+    } catch (error) {
+      const jobError = toJobError(error, '无法开始转换');
+      patchItem(key, { status: 'error', stage: '无法开始转换', error: jobError, progress: 0, jobId: undefined, snapshot: null });
+      notify('error', '无法开始转换', jobError.message);
+    }
+  }, [notify, patchItem]);
+
+  /**
+   * 逐个上传候选文件：上传完成立即创建转换任务，
+   * 这样第一个文件开始转换时，后面的文件仍在安静地上传。
+   */
+  const startUploads = useCallback(async (candidates: Candidate[]) => {
+    const fresh: WorkItem[] = candidates.map((candidate) => ({
+      key: candidate.key,
+      file: candidate.file,
+      name: candidate.file.name,
+      size: candidate.file.size,
+      ext: candidate.ext,
+      formatKey: candidate.formatKey,
+      formatLabel: candidate.formatLabel,
+      status: 'uploading',
+      progress: 0,
+      phase: 'upload',
+      stage: '正在上传到本机暂存区…',
+      localTriangles: candidate.localTriangles,
+      error: null,
+      snapshot: null,
+    }));
+    setItems((prev) => [...prev.filter((item) => !fresh.some((row) => row.key === item.key)), ...fresh]);
+
+    for (const candidate of candidates) {
+      try {
+        const { file: record } = await uploadFileWithProgress(candidate.file, (loaded, total) => {
+          const pct = Math.min(99, Math.round((loaded / Math.max(total, 1)) * 100));
+          setItems((prev) => prev.map((item) => (
+            item.key === candidate.key && item.status === 'uploading'
+              ? { ...item, progress: pct, stage: pct >= 99 ? '正在校验并写入暂存区…' : '正在上传到本机暂存区…' }
+              : item
+          )));
+        });
+        const bridgeMissing = record.needsBridge && !record.bridgeConfigured;
+        patchItem(candidate.key, {
+          id: record.id,
+          sha256: record.sha256,
+          size: record.size,
+          needsBridge: record.needsBridge,
+          bridgeConfigured: record.bridgeConfigured,
+          status: 'ready',
+          progress: 100,
+          stage: bridgeMissing ? '需要接入桥接引擎后才能转换' : '已就绪，正在加入队列',
+          error: null,
+        });
+        if (!bridgeMissing) await startJob(candidate.key, record.id);
+      } catch (error) {
+        const jobError = toJobError(error, '上传失败');
+        patchItem(candidate.key, { status: 'error', progress: 0, stage: '上传失败', error: jobError });
+        notify('error', `「${candidate.file.name}」未能加入队列`, jobError.message);
+      }
+    }
+  }, [notify, patchItem, startJob]);
+
+  /** 解包 ZIP / RAR / 7Z，把包内每个受支持文件登记为独立上传项并依次加入队列。 */
+  const ingestArchive = useCallback(async (file: File) => {
+    try {
+      const result = await uploadArchiveWithProgress(file, () => {});
+      const fresh: WorkItem[] = result.files.map((record) => ({
+        key: `w${++keyRef.current}`,
+        file,
+        name: record.name,
+        size: record.size,
+        ext: record.ext,
+        formatKey: record.formatKey,
+        formatLabel: record.formatLabel,
+        status: 'ready',
+        progress: 100,
+        phase: 'upload',
+        stage: '已从压缩包解出，正在加入队列',
+        id: record.id,
+        sha256: record.sha256,
+        needsBridge: record.needsBridge,
+        bridgeConfigured: record.bridgeConfigured,
+        error: null,
+        snapshot: null,
+      }));
+      if (fresh.length > 0) {
+        setItems((prev) => [...prev, ...fresh]);
+        for (const item of fresh) {
+          if (item.needsBridge && !item.bridgeConfigured) continue;
+          await startJob(item.key, item.id as string);
+        }
+      }
+      if (result.rejected.length > 0) {
+        setRejected((prev) => [...prev, ...result.rejected.map((row) => ({
+          key: `r${++keyRef.current}`,
+          name: row.name,
+          size: row.size,
+          reason: row.reason,
+          code: (row.code as RejectedFile['code']) || 'E_UNSUPPORTED_FORMAT',
+        }))].slice(-40));
+      }
+      notify('success', `已从 ${file.name} 解出 ${result.files.length} 个文件`,
+        result.rejected.length ? `另有 ${result.rejected.length} 个文件未加入队列。` : undefined);
+    } catch (error) {
+      const jobError = toJobError(error, '压缩包读取失败');
+      setRejected((prev) => [...prev, {
+        key: `r${++keyRef.current}`,
+        name: file.name,
+        size: file.size,
+        reason: `${jobError.message}${jobError.hint ? `。${jobError.hint}` : ''}`,
+        code: (jobError.code as RejectedFile['code']) || 'E_ARCHIVE_CORRUPTED',
+      }].slice(-40));
+      notify('error', `「${file.name}」无法导入`, jobError.message);
+    }
+  }, [notify, startJob]);
+
+  /** 在添加到队列前做完整本机校验：格式、空文件、大小、重复、数量、STL 面数。 */
+  const handleFiles = useCallback(async (fileList: File[]) => {
+    const current = capsRef.current;
+    if (!current || fileList.length === 0) return;
+    const { limits } = current;
+    const existing = itemsRef.current;
+    const seen = new Set(existing.map((item) => `${item.name.toLowerCase()}::${item.size}`));
+    const candidates: Candidate[] = [];
+    const rejects: RejectedFile[] = [];
+
+    for (const file of fileList) {
+      const key = `w${++keyRef.current}`;
+      const ext = extOf(file.name);
+      const format = formatByExtRef.current.get(ext);
+      const isArchive = current.archiveExts.includes(ext);
+      const reject = (code: RejectedFile['code'], reason: string) => {
+        rejects.push({ key, name: file.name || '未命名文件', size: file.size, reason, code });
+      };
+
+      if (!format && !isArchive) {
+        reject('E_UNSUPPORTED_FORMAT', `不支持 .${ext || '未知'} 格式，当前支持 ${[...current.allowedExts, ...current.archiveExts].map((item) => '.' + item).join('、')}`);
+        continue;
+      }
+      if (file.size === 0) {
+        reject('E_EMPTY_FILE', '文件内容为空，没有可转换的几何数据');
+        continue;
+      }
+      if (file.size > limits.maxFileBytes) {
+        reject('E_FILE_TOO_LARGE', `文件 ${formatBytes(file.size)}，超过单文件 ${limits.maxFileMB} MB 上限`);
+        continue;
+      }
+      const signature = `${file.name.toLowerCase()}::${file.size}`;
+      if (seen.has(signature)) {
+        reject('E_DUPLICATE', '列表中已有同名同大小的文件');
+        continue;
+      }
+      if (existing.length + candidates.length >= limits.maxBatchFiles && !isArchive) {
+        reject('E_TOO_MANY_FILES', `一次最多处理 ${limits.maxBatchFiles} 个文件，请分批添加`);
+        continue;
+      }
+      if (isArchive) {
+        seen.add(signature);
+        void ingestArchive(file);
+        continue;
+      }
+      if (!format) continue;
+
+      let localTriangles: number | undefined;
+      if (format.key === 'STL') {
+        localTriangles = await quickBinaryStlTriangles(file);
+        if (localTriangles !== undefined && localTriangles > limits.maxStlTriangles) {
+          const approxMb = Math.round((limits.maxStlTriangles * 50) / (1024 * 1024));
+          reject(
+            'E_MESH_TOO_DENSE',
+            `约 ${localTriangles.toLocaleString('en-US')} 个三角面，超过内置引擎上限 ${limits.maxStlTriangles.toLocaleString('en-US')} 面（约 ${approxMb} MB 的二进制 STL）；请先在建模软件中简化网格`,
+          );
+          continue;
+        }
+      }
+
+      seen.add(signature);
+      candidates.push({ key, file, ext, formatKey: format.key, formatLabel: format.label, localTriangles });
+    }
+
+    if (rejects.length > 0) {
+      setRejected((prev) => [...prev, ...rejects].slice(-40));
+      notify('info', `${rejects.length} 个文件未加入队列`, '已在列表下方说明原因，文件没有上传。');
+    }
+    if (candidates.length === 0) return;
+
+    const largeBytes = limits.largeFileMB * 1024 * 1024;
+    const large = candidates.filter((candidate) => candidate.file.size >= largeBytes);
+    if (large.length > 0) {
+      setPendingLarge({ candidates, large });
+      return;
+    }
+    void startUploads(candidates);
+  }, [ingestArchive, notify, startUploads]);
+
+  // “彻底清除”后同步清空工作台列表（服务端已删除全部文件与记录）。
+  const lastReset = useRef(resetToken);
+  useEffect(() => {
+    if (lastReset.current === resetToken) return;
+    lastReset.current = resetToken;
+    setItems([]);
+    setRejected([]);
+    setPendingLarge(null);
+    setPreview(null);
+  }, [resetToken]);
+
+  const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = '';
+    void handleFiles(files);
+  };
+
+  const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepth.current += 1;
+    if (event.dataTransfer?.types?.includes('Files')) setDragActive(true);
+  };
+  const onDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    const files = Array.from(event.dataTransfer?.files || []);
+    void handleFiles(files);
+  };
+
+  const loadSample = async (sample: { path: string; name: string; label: string }) => {
+    setSampleBusy(sample.path);
+    try {
+      const response = await fetch(sample.path);
+      if (!response.ok) throw new Error('示例文件缺失');
+      const blob = await response.blob();
+      const file = new File([blob], sample.name, { type: 'application/octet-stream' });
+      await handleFiles([file]);
+    } catch (error) {
+      notify('error', '示例加载失败', error instanceof Error ? error.message : '请稍后重试');
+    } finally {
+      setSampleBusy(null);
+    }
+  };
+
+  const removeItem = useCallback((item: WorkItem) => {
+    if (item.status === 'uploading' || item.status === 'queued' || item.status === 'converting') return;
+    // 已上传但尚未成功转换的文件，同时通知服务端删除暂存副本，避免占用磁盘。
+    if (item.id && item.status !== 'done') void deleteUploadedFile(item.id).catch(() => {});
+    setItems((prev) => prev.filter((entry) => entry.key !== item.key));
+  }, []);
+
+  const retryItem = useCallback((item: WorkItem) => {
+    if (item.status !== 'error') return;
+    if (item.id) {
+      // 文件仍在本机暂存区：直接重新排队（失败的转换不会删除输入文件）。
+      patchItem(item.key, { status: 'ready', stage: '正在重新加入队列…', error: null, jobId: undefined, snapshot: null, progress: 0 });
+      void startJob(item.key, item.id);
+      return;
+    }
+    const candidate: Candidate = {
+      key: item.key,
+      file: item.file,
+      ext: item.ext,
+      formatKey: item.formatKey,
+      formatLabel: item.formatLabel,
+      localTriangles: item.localTriangles,
+    };
+    void startUploads([candidate]);
+  }, [patchItem, startJob, startUploads]);
+
+  const clearList = () => {
+    // 只移除已经结束且未在队列中的条目；仍在处理或排队中的文件保留，避免用户误以为任务被取消。
+    const keep = (item: WorkItem) =>
+      item.status === 'uploading' || item.status === 'queued' || item.status === 'converting' || !!item.jobId;
+    items.forEach((item) => {
+      if (item.id && !item.jobId) void deleteUploadedFile(item.id).catch(() => {});
+    });
+    const kept = items.filter(keep);
+    setItems(kept);
+    if (kept.length > 0) notify('info', '已清空可移除的条目', '正在上传或转换的文件会继续完成。');
+  };
+
+  /** 需求 §4.4「继续转换」：清理已完成/失败/取消的条目，回到初始选择状态。 */
+  const continueConverting = () => {
+    const active = items.filter((item) =>
+      item.status === 'uploading' || item.status === 'queued' || item.status === 'converting');
+    items.forEach((item) => {
+      if (item.id && !item.jobId && item.status !== 'uploading') void deleteUploadedFile(item.id).catch(() => {});
+    });
+    setItems(active);
+    setRejected([]);
+    inputRef.current?.focus();
+  };
+
+  /** 取消单个排队中或正在转换的任务。 */
+  const cancelItem = async (item: WorkItem) => {
+    if (!item.jobId) return;
+    try {
+      await cancelJob(item.jobId);
+      notify('info', `已取消「${item.name}」`, '已完成的其他文件不受影响，可重新加入队列。');
+    } catch (error) {
+      notify('error', '取消失败', error instanceof Error ? error.message : '请稍后重试');
+    }
+  };
+
+  /** 取消整个批次（排队中 + 正在转换），已完成结果保留。 */
+  const cancelBatch = async () => {
+    try {
+      const { cancelled } = await cancelAllJobs();
+      notify('info', `已取消 ${cancelled} 个任务`, '已完成的结果保留，未完成的任务不会显示为成功。');
+    } catch (error) {
+      notify('error', '取消批次失败', error instanceof Error ? error.message : '请稍后重试');
+    }
+  };
+
+  /** 在系统文件管理器中定位输出文件。 */
+  const revealItem = async (item: WorkItem) => {
+    if (!item.jobId) return;
+    try {
+      const result = await revealOutput(item.jobId);
+      notify('success', '已打开输出所在位置', result.directory);
+    } catch (error) {
+      notify('error', '无法打开输出位置', error instanceof Error ? error.message : '请直接下载 STP 文件');
+    }
+  };
+
+  const viewItems = useMemo(() => items.map((item) => resolveView(item, jobs)), [items, jobs]);
+
+  const stats = useMemo(() => {
+    const done = viewItems.filter((item) => item.status === 'done').length;
+    const converting = viewItems.filter((item) => item.status === 'converting').length;
+    const queued = viewItems.filter((item) => item.status === 'queued').length;
+    const uploading = viewItems.filter((item) => item.status === 'uploading').length;
+    const failed = viewItems.filter((item) => item.status === 'error').length;
+    const waitingBridge = viewItems.filter((item) => item.status === 'ready' && item.needsBridge && !item.bridgeConfigured).length;
+    return { total: viewItems.length, done, converting, queued, uploading, failed, waitingBridge };
+  }, [viewItems]);
+
+  const downloadable = viewItems.filter((item) => item.status === 'done' && item.downloadUrl);
+
+  const handleZip = async () => {
+    if (downloadable.length < 2 || zipBusy) return;
+    setZipBusy(true);
+    try {
+      await downloadOutputsAsZip(
+        downloadable.map((item) => ({ name: `${stripExt(item.name)}.stp`, url: item.downloadUrl as string })),
+        'chengxing-step.zip',
+      );
+      notify('success', `已打包 ${downloadable.length} 个 STP 文件`);
+    } catch (error) {
+      notify('error', '打包下载失败', error instanceof Error ? error.message : '请稍后重试');
+    } finally {
+      setZipBusy(false);
+    }
+  };
+
+  const openPreview = (item: WorkItem) => {
+    const tone: PreviewTarget['tone'] = item.status === 'done' ? 'done' : item.status === 'error' ? 'error' : item.status === 'ready' ? 'ready' : 'progress';
+    const statusLabel = item.status === 'done'
+      ? '转换完成'
+      : item.status === 'error'
+        ? '转换失败'
+        : item.status === 'ready'
+          ? '已上传，等待转换'
+          : '转换进行中';
+    setPreview({
+      name: item.name,
+      formatKey: item.formatKey,
+      formatLabel: item.formatLabel,
+      size: item.size,
+      // 压缩包内解出的 STL 没有独立源 File 对象，因此只显示转换结果与下载入口。
+      file: item.formatKey === 'STL' && extOf(item.file.name) === 'stl' && item.file.size === item.size ? item.file : null,
+      statusLabel,
+      tone,
+      result: item.result || null,
+      errorMessage: item.error?.message,
+      localTriangles: item.localTriangles,
+      downloadUrl: item.downloadUrl || null,
+      durationMs: item.durationMs || null,
+    });
+  };
+
+  if (!caps) return null;
+  const { limits, bridge } = caps;
+  const summaryParts = [`共 ${stats.total} 个`];
+  if (stats.uploading) summaryParts.push(`上传中 ${stats.uploading}`);
+  if (stats.converting) summaryParts.push(`转换中 ${stats.converting}`);
+  if (stats.queued) summaryParts.push(`排队 ${stats.queued}`);
+  if (stats.done) summaryParts.push(`已完成 ${stats.done}`);
+  if (stats.failed) summaryParts.push(`失败 ${stats.failed}`);
+  if (stats.waitingBridge) summaryParts.push(`待桥接 ${stats.waitingBridge}`);
+  const smallCount = pendingLarge ? pendingLarge.candidates.length - pendingLarge.large.length : 0;
+
+  return (
+    <div className="page workbench">
+      <section className="hero">
+        <div className="hero__copy">
+          <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> 本地优先 · 零上传</div>
+          <h1 className="hero__title">把三维模型，<br />转成标准 <span className="hero__accent">STEP</span>。</h1>
+          <p className="hero__lede">
+            以 STL 转 STP 为核心，支持 IGES/IGS 及 SLDPRT、SLDASM、PRT、X_T、JT、SAT（需自备授权桥接）。
+            解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。
+          </p>
+          <div className="hero__chips">
+            <span className="chip"><Gauge size={14} /> STL 单文件 ≤ {limits.maxFileMB} MB</span>
+            <span className="chip"><Layers3 size={14} /> {caps.output.standard} · 网格型 STEP</span>
+            <span className="chip"><ShieldCheck size={14} /> 无云端 · 无遥测</span>
+          </div>
+        </div>
+        <div className="hero__art"><MeshToSolidArt /></div>
+      </section>
+
+      {!connected ? (
+        <div className="inline-banner" role="status">
+          <AlertTriangle size={16} />
+          <span>正在重新连接本机服务，实时进度可能短暂延迟。已提交的任务不会中断。</span>
+        </div>
+      ) : null}
+
+      <div className="stage">
+        <div className="stage__main">
+          <section className="setup-strip" aria-label="转换设置">
+            <div className="setup-strip__left">
+              <label className="setup-strip__label" htmlFor="stl-unit"><Ruler size={15} /> STL 源坐标单位</label>
+              <select
+                id="stl-unit"
+                className="setup-strip__select"
+                value={unit}
+                onChange={(event) => setUnit(event.target.value)}
+                data-testid="unit-select"
+              >
+                {caps.units.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
+              </select>
+              <span className="setup-strip__note">默认 {caps.units.find((item) => item.key === caps.defaultUnit)?.label || '毫米 (mm)'}；输出 STEP 统一为 mm，按所选比例换算坐标</span>
+            </div>
+            <button type="button" className="setup-strip__link" onClick={() => setGuideOpen(true)}>
+              <BookOpen size={14} /> 适用模型与保真度说明
+            </button>
+          </section>
+
+          <div
+            className={`dropzone ${dragActive ? 'is-dragging' : ''}`}
+            onDragEnter={onDragEnter}
+            onDragOver={onDragOver}
+            onDragLeave={onDragLeave}
+            onDrop={onDrop}
+            data-testid="dropzone"
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              multiple
+              accept={[...caps.allowedExts, ...caps.archiveExts].map((ext) => `.${ext}`).join(',')}
+              onChange={onPickFiles}
+              hidden
+              data-testid="file-input"
+            />
+            <span className="dropzone__icon"><UploadCloud size={26} strokeWidth={1.9} /></span>
+            <h2 className="dropzone__title">{dragActive ? '松开鼠标，添加到队列' : '拖入模型文件，或点击选择'}</h2>
+            <p className="dropzone__sub">
+              支持 {caps.allowedExts.map((ext) => ext.toUpperCase()).join(' · ')} 及 {caps.archiveExts.map((ext) => ext.toUpperCase()).join(' / ')} 压缩包
+              <br />单文件 / 压缩包不超过 {limits.maxFileMB} MB · 直接选择一次最多 {limits.maxBatchFiles} 个 · 压缩包内不超过 {limits.maxArchiveFiles} 个文件
+            </p>
+            <div className="dropzone__actions">
+              <button type="button" className="button button--primary" onClick={() => inputRef.current?.click()}>
+                <FolderOpen size={16} /> 选择文件
+              </button>
+              <button type="button" className="button button--ghost" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_GEAR)}>
+                {sampleBusy === SAMPLE_GEAR.path ? <span className="spinner spinner--sm" /> : <Sparkles size={15} />} 试试：{SAMPLE_GEAR.label}
+              </button>
+              <button type="button" className="button button--ghost" disabled={!!sampleBusy} onClick={() => void loadSample(SAMPLE_BLOCK)}>
+                {sampleBusy === SAMPLE_BLOCK.path ? <span className="spinner spinner--sm" /> : <Sparkles size={15} />} 试试：{SAMPLE_BLOCK.label}
+              </button>
+            </div>
+            <p className="dropzone__hint">
+              <Info size={13} />
+              STL 输出为三角面组成的「网格型 STEP」，不会恢复原始参数化曲面、尺寸约束或特征历史；文件越大、三角面越多耗时越长，达到 {limits.largeFileMB} MB 时会先请你确认。
+            </p>
+          </div>
+
+          {viewItems.length > 0 ? (
+            <section className="panel queue-panel" aria-label="转换队列">
+              <header className="panel__head">
+                <div>
+                  <h2 className="panel__title">转换队列</h2>
+                  <p className="panel__sub">{summaryParts.join(' · ')}。任务逐个在本机执行，互不影响。</p>
+                </div>
+                <div className="panel__actions">
+                  {stats.queued + stats.converting > 0 ? (
+                    <button type="button" className="button button--ghost button--sm" onClick={() => void cancelBatch()} data-testid="cancel-all">
+                      <Ban size={14} /> 取消全部
+                    </button>
+                  ) : null}
+                  {downloadable.length >= 2 ? (
+                    <button type="button" className="button button--ghost button--sm" onClick={() => void handleZip()} disabled={zipBusy}>
+                      {zipBusy ? <span className="spinner spinner--sm" /> : <FolderArchive size={15} />} 打包下载 ZIP
+                    </button>
+                  ) : null}
+                  <button type="button" className="button button--ghost button--sm" onClick={continueConverting} data-testid="continue-convert">
+                    <UploadCloud size={14} /> 继续转换
+                  </button>
+                  <button type="button" className="button button--ghost button--sm" onClick={clearList}>
+                    <Trash2 size={15} /> 清空列表
+                  </button>
+                </div>
+              </header>
+              <ul className="file-list">
+                {viewItems.map((item) => (
+                  <FileRow
+                    key={item.key}
+                    item={item}
+                    onPreview={() => openPreview(item)}
+                    onDownload={() => { if (item.downloadUrl) triggerDownload(item.downloadUrl); }}
+                    onRemove={() => removeItem(item)}
+                    onRetry={() => retryItem(item)}
+                    onCancel={() => void cancelItem(item)}
+                    onReveal={() => void revealItem(item)}
+                    onBridge={() => setBridgeOpen(true)}
+                  />
+                ))}
+              </ul>
+              {stats.done > 0 ? (
+                <footer className="panel__foot">
+                  <Link to="/history" className="rail-card__link">
+                    查看转换记录 <ArrowRight size={14} />
+                  </Link>
+                  <span>输出文件名自动加唯一后缀，不会静默覆盖已有文件；下载链接在 {limits.retentionHours} 小时后失效。</span>
+                </footer>
+              ) : null}
+            </section>
+          ) : null}
+
+          {rejected.length > 0 ? (
+            <section className="panel rejected-panel" aria-label="未加入队列的文件">
+              <header className="panel__head">
+                <div>
+                  <h2 className="panel__title"><FileWarning size={17} /> 未加入队列</h2>
+                  <p className="panel__sub">这些文件在本机校验阶段就被拦截，没有上传，也不会占用磁盘。</p>
+                </div>
+                <div className="panel__actions">
+                  <button type="button" className="button button--ghost button--sm" onClick={() => setRejected([])}>清除提示</button>
+                </div>
+              </header>
+              <ul className="rejected-list" data-testid="rejected-list">
+                {rejected.map((entry) => (
+                  <li key={entry.key} className="rejected-row">
+                    <span className="rejected-row__icon"><AlertTriangle size={15} /></span>
+                    <div className="rejected-row__body">
+                      <strong>{entry.name}</strong>
+                      <span>{formatBytes(entry.size)} · {entry.reason}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="icon-button icon-button--quiet"
+                      aria-label={`移除提示 ${entry.name}`}
+                      onClick={() => setRejected((prev) => prev.filter((row) => row.key !== entry.key))}
+                    >
+                      <X size={15} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {viewItems.length === 0 && rejected.length === 0 ? (
+            <section className="steps-strip" aria-label="工作方式">
+              <div className="step-card">
+                <span className="step-card__num">01</span>
+                <h3>添加模型</h3>
+                <p>拖入 STL、IGES、原生 CAD 文件或 ZIP/RAR/7Z 压缩包，确认 STL 源单位。超过 {limits.maxFileMB} MB 的文件会被直接拒绝。</p>
+              </div>
+              <div className="step-card">
+                <span className="step-card__num">02</span>
+                <h3>本机重建</h3>
+                <p>STL 经焊点与边拓扑封装为网格型 STEP AP214 B-Rep；IGES 由 OpenCascade 内核读取并转写。不会重建参数化特征。</p>
+              </div>
+              <div className="step-card">
+                <span className="step-card__num">03</span>
+                <h3>检查与保存</h3>
+                <p>完成后可旋转查看、核对输出指纹、定位输出位置并下载 .stp；建议在目标 CAD 软件中复核尺寸与细节。</p>
+              </div>
+            </section>
+          ) : null}
+        </div>
+
+        <aside className="stage__rail" aria-label="运行状态">
+          <section className="rail-card">
+            <header className="rail-card__head">
+              <h3><Cpu size={15} /> 引擎状态</h3>
+              <span className={`rail-badge ${bridge.configured ? 'is-ok' : 'is-warn'}`}>{bridge.configured ? '全部就绪' : '部分需桥接'}</span>
+            </header>
+            <ul className="engine-list">
+              {caps.engines.map((engine) => (
+                <li key={engine.id} className="engine-row">
+                  <span className={`engine-row__dot engine-row__dot--${engine.status}`} aria-hidden="true" />
+                  <div className="engine-row__body">
+                    <div className="engine-row__title">
+                      <strong>{engine.label}</strong>
+                      <span className={`tag ${engine.status === 'ready' ? 'tag--ok' : 'tag--warn'}`}>
+                        {engine.id === 'native' && !bridge.configured ? '需授权桥接（未接入）' : engine.tag}
+                      </span>
+                    </div>
+                    <p>{engine.detail}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {!bridge.configured ? (
+              <button type="button" className="rail-card__link" onClick={() => setBridgeOpen(true)}>
+                查看原生格式桥接指引 <ArrowRight size={14} />
+              </button>
+            ) : null}
+          </section>
+
+          <section className="rail-card">
+            <header className="rail-card__head">
+              <h3><Gauge size={15} /> 转换限额</h3>
+            </header>
+            <dl className="limit-list">
+              <div><dt>单文件上限</dt><dd>{limits.maxFileMB} MB</dd></div>
+              <div><dt>大文件提醒</dt><dd>≥ {limits.largeFileMB} MB</dd></div>
+              <div><dt>STL 三角面上限</dt><dd>{limits.maxStlTriangles.toLocaleString('en-US')} 面</dd></div>
+              <div><dt>单批文件数</dt><dd>{limits.maxBatchFiles} 个</dd></div>
+              <div><dt>压缩包内文件数</dt><dd>≤ {limits.maxArchiveFiles} 个</dd></div>
+              <div><dt>输出单位 / 保留</dt><dd>mm · {limits.retentionHours} 小时</dd></div>
+            </dl>
+            <p className="rail-note">
+              <Info size={13} />
+              文件越大，转换耗时越长。二进制 STL 每增加约 1 MB，就多出约 2 万个三角面。
+            </p>
+          </section>
+
+          <section className="rail-card rail-card--privacy">
+            <header className="rail-card__head">
+              <h3><ShieldCheck size={15} /> 隐私设计</h3>
+            </header>
+            <ul className="privacy-points">
+              <li><CheckCircle2 size={14} /> 仅监听 127.0.0.1，拒绝非本机 Host</li>
+              <li><CheckCircle2 size={14} /> 转换成功即删除上传的源文件</li>
+              <li><CheckCircle2 size={14} /> 输出与记录 {limits.retentionHours} 小时后自动清理</li>
+              <li><CheckCircle2 size={14} /> 无遥测、无外链资源、无第三方请求</li>
+            </ul>
+            <Link to="/privacy" className="rail-card__link">
+              查看隐私与安全姿态 <ArrowRight size={14} />
+            </Link>
+          </section>
+        </aside>
+      </div>
+
+      <Modal
+        open={!!pendingLarge}
+        onClose={() => setPendingLarge(null)}
+        size="md"
+        eyebrow="大文件提醒"
+        title="转换大文件需要更长时间"
+        footer={pendingLarge ? (
+          <>
+            <button
+              type="button"
+              className="button button--ghost"
+              onClick={() => {
+                const small = pendingLarge.candidates.filter((candidate) => candidate.file.size < limits.largeFileMB * 1024 * 1024);
+                setPendingLarge(null);
+                if (small.length > 0) {
+                  void startUploads(small);
+                  notify('info', `已跳过 ${pendingLarge.large.length} 个大文件`, `继续转换 ${small.length} 个较小的文件。`);
+                }
+              }}
+              data-autofocus
+            >
+              {smallCount > 0 ? `仅转换较小的 ${smallCount} 个` : '取消'}
+            </button>
+            <button
+              type="button"
+              className="button button--primary"
+              onClick={() => {
+                const { candidates } = pendingLarge;
+                setPendingLarge(null);
+                void startUploads(candidates);
+              }}
+            >
+              继续转换 {pendingLarge.large.length} 个大文件
+            </button>
+          </>
+        ) : null}
+      >
+        {pendingLarge ? (
+          <div className="large-body">
+            <p className="large-lead">
+              <Info size={16} />
+              以下文件达到或超过 {limits.largeFileMB} MB。STL 文件越大、三角面越多，读取、焊点、重建边拓扑与写出 STEP 的耗时就越长。
+            </p>
+            <ul className="large-list">
+              {pendingLarge.large.map((candidate) => (
+                <li key={candidate.key}>
+                  <FormatBadge formatKey={candidate.formatKey} label={candidate.formatLabel} size="sm" />
+                  <div>
+                    <strong>{candidate.file.name}</strong>
+                    <span>
+                      {formatBytes(candidate.file.size)}
+                      {candidate.localTriangles ? ` · ${candidate.localTriangles.toLocaleString('en-US')} 三角面` : ''}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="large-note">
+              转换会在本机逐个串行执行，期间其他文件排队等待。你可以离开当前页面，完成后回到「转换记录」下载。
+            </p>
+          </div>
+        ) : null}
+      </Modal>
+
+      <BridgeGuideDialog open={bridgeOpen} onClose={() => setBridgeOpen(false)} />
+      <Modal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        size="md"
+        eyebrow="转换预期"
+        title="网格型 STEP 与适用模型说明"
+        footer={<button type="button" className="button button--primary" data-autofocus onClick={() => setGuideOpen(false)}>我已了解</button>}
+      >
+        <div className="guide">
+          <p className="guide__lead">
+            STL 只保存三角网格表面数据，通常不含原始 CAD 曲面、尺寸约束或特征历史。本软件输出的是由三角面组成的
+            <strong>网格型 STEP AP214</strong>，不会把网格自动还原为可编辑的螺纹、自由曲面或参数化特征。
+          </p>
+          <h4>较适合的模型</h4>
+          <ul>
+            <li>由简单平面、圆柱面、圆锥面等基础几何构成，网格质量良好且闭合的零件。</li>
+            <li>结构简单、细节较少，关键尺寸可在目标 CAD 软件中复核的模型。</li>
+          </ul>
+          <h4>需要谨慎检查的模型</h4>
+          <ul>
+            <li>带螺纹、细密齿形或大量重复细节；复杂自由曲面、圆环面及多种曲面组合。</li>
+            <li>面数很高，或存在破洞、自交、非流形边、法向异常的网格。</li>
+          </ul>
+          <p className="guide__note">
+            <HelpCircle size={14} />
+            以上为基于网格表达方式的已知限制说明，不代表某类形状绝对成功或失败。软件不显示未经验证的“保真度等级/置信度分数”，
+            而是如实给出“转换完成”“输出文件检查通过”“检测到开放边”等具体检查结果；最终请在目标 CAD 软件中检查形状、尺寸、方向与细节。
+          </p>
+          <p className="guide__note">
+            <Link2 size={14} />
+            单位策略：STL 通常不携带可靠单位。请选择「STL 源坐标单位」（默认毫米），输出 STEP 统一为毫米并按比例换算坐标，
+            以尽量保证导入 CAD 后显示正确的物理尺寸。
+          </p>
+        </div>
+      </Modal>
+      {preview ? (
+        <Suspense fallback={null}>
+          <PreviewSheet target={preview} onClose={() => setPreview(null)} />
+        </Suspense>
+      ) : null}
+    </div>
+  );
+}

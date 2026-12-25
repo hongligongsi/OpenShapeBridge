@@ -1,0 +1,343 @@
+{
+  "generatedAt": "2026-12-25T05:26:04.179Z",
+  "environment": {
+    "platform": "win32 10.0.26340",
+    "arch": "x64",
+    "cpu": "12th Gen Intel(R) Core(TM) i9-12900H",
+    "cpuCores": 20,
+    "totalMemoryGB": 31.7,
+    "node": "v22.23.4",
+    "targetCadSoftware": "待确认（需求 §18.1 / §10 待确认事项）",
+    "readbackVerifier": "OpenCascade 7.4 (WASM) STEPControl_Reader"
+  },
+  "results": [
+    {
+      "name": "ascii_box",
+      "category": "ASCII STL · 简单平面",
+      "status": "通过",
+      "inputKind": "ascii",
+      "inputTriangles": 4,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 4,
+      "inputBytes": 391,
+      "outputBytes": 7178,
+      "durationMs": 756,
+      "writeMs": 8,
+      "verifyMs": 1,
+      "occtReadbackMs": 746,
+      "inputDims": [
+        10,
+        10,
+        10
+      ],
+      "outputDims": [
+        10,
+        10,
+        10
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "binary_box",
+      "category": "二进制 STL · 简单平面",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 12,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 12,
+      "inputBytes": 684,
+      "outputBytes": 18003,
+      "durationMs": 89,
+      "writeMs": 14,
+      "verifyMs": 2,
+      "occtReadbackMs": 72,
+      "inputDims": [
+        20,
+        15,
+        10
+      ],
+      "outputDims": [
+        20,
+        15,
+        10
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "cylinder",
+      "category": "二进制 STL · 圆柱面",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 128,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 128,
+      "inputBytes": 6484,
+      "outputBytes": 190474,
+      "durationMs": 471,
+      "writeMs": 11,
+      "verifyMs": 3,
+      "occtReadbackMs": 455,
+      "inputDims": [
+        20,
+        20,
+        25
+      ],
+      "outputDims": [
+        20,
+        20,
+        25
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "cone",
+      "category": "二进制 STL · 圆锥面",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 64,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 64,
+      "inputBytes": 3284,
+      "outputBytes": 95827,
+      "durationMs": 194,
+      "writeMs": 5,
+      "verifyMs": 1,
+      "occtReadbackMs": 187,
+      "inputDims": [
+        20,
+        20,
+        25
+      ],
+      "outputDims": [
+        20,
+        20,
+        25
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "spur_gear",
+      "category": "二进制 STL · 细密齿形",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 576,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 576,
+      "inputBytes": 28884,
+      "outputBytes": 893510,
+      "durationMs": 1534,
+      "writeMs": 20,
+      "verifyMs": 2,
+      "occtReadbackMs": 1507,
+      "inputDims": [
+        55.864,
+        56,
+        10
+      ],
+      "outputDims": [
+        55.864,
+        56,
+        10
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "torus",
+      "category": "二进制 STL · 圆环面",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 2304,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 2304,
+      "inputBytes": 115284,
+      "outputBytes": 3722758,
+      "durationMs": 5948,
+      "writeMs": 59,
+      "verifyMs": 6,
+      "occtReadbackMs": 5869,
+      "inputDims": [
+        52,
+        52,
+        12
+      ],
+      "outputDims": [
+        52,
+        52,
+        12
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "threaded_cylinder",
+      "category": "二进制 STL · 螺纹起伏",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 9312,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 9312,
+      "inputBytes": 465684,
+      "outputBytes": 15599193,
+      "durationMs": 23504,
+      "writeMs": 198,
+      "verifyMs": 23,
+      "occtReadbackMs": 23238,
+      "inputDims": [
+        20.7,
+        20.7,
+        30
+      ],
+      "outputDims": [
+        20.7,
+        20.7,
+        30
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "sphere_64x32",
+      "category": "二进制 STL · 高面数自由曲面",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 3968,
+      "unitScale": 1,
+      "representation": "solid",
+      "closed": true,
+      "faces": 3968,
+      "inputBytes": 198484,
+      "outputBytes": 6560552,
+      "durationMs": 10076,
+      "writeMs": 106,
+      "verifyMs": 9,
+      "occtReadbackMs": 9939,
+      "inputDims": [
+        30,
+        30,
+        30
+      ],
+      "outputDims": [
+        30,
+        30,
+        30
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "unit_inch_box",
+      "category": "二进制 STL · 英寸单位换算",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 12,
+      "unitScale": 25.4,
+      "representation": "solid",
+      "closed": true,
+      "faces": 12,
+      "inputBytes": 684,
+      "outputBytes": 18220,
+      "durationMs": 47,
+      "writeMs": 14,
+      "verifyMs": 1,
+      "occtReadbackMs": 31,
+      "inputDims": [
+        10,
+        10,
+        10
+      ],
+      "outputDims": [
+        254,
+        254,
+        254
+      ],
+      "maxDimError": 0,
+      "occtShapeType": 2,
+      "occtSolidValid": true,
+      "warnings": []
+    },
+    {
+      "name": "open_single_triangle",
+      "category": "异常 · 开放网格",
+      "status": "通过",
+      "inputKind": "binary",
+      "inputTriangles": 1,
+      "unitScale": 1,
+      "representation": "surface",
+      "closed": false,
+      "faces": 1,
+      "inputBytes": 134,
+      "outputBytes": 3528,
+      "durationMs": 7,
+      "writeMs": 4,
+      "verifyMs": 1,
+      "occtReadbackMs": 0,
+      "inputDims": [
+        10,
+        10,
+        0
+      ],
+      "outputDims": [
+        10,
+        10,
+        0
+      ],
+      "maxDimError": 0,
+      "occtShapeType": null,
+      "occtSolidValid": false,
+      "warnings": []
+    },
+    {
+      "name": "empty_file",
+      "category": "异常 · 空文件",
+      "status": "异常样本按预期拒绝",
+      "code": "E_STL_FORMAT",
+      "message": "STL 文件为空，无法解析。",
+      "inputBytes": 0,
+      "durationMs": 0
+    },
+    {
+      "name": "garbage",
+      "category": "异常 · 扩展名与内容不符",
+      "status": "异常样本按预期拒绝",
+      "code": "E_STL_FORMAT",
+      "message": "无法识别该 STL：既不是完整的二进制 STL，也不包含 ASCII STL 的 facet / vertex 结构。",
+      "inputBytes": 28,
+      "durationMs": 0
+    }
+  ]
+}

@@ -1,0 +1,97 @@
+# Go 后端说明（默认入口）
+
+从 v1.0 起，澄形 STP 的默认后端是 **`go-backend/` 下的纯 Go 单二进制**：
+HTTP 服务、串行队列、SSE、STL/STEP 转换内核、压缩包导入、历史与清理全部在同一个
+`chengxing.exe` 中；IGES/STEP 读写通过 CGO 直接调用 OpenCascade（OCCT 7.9）动态库。
+前端构建产物（`internal/server/webdist`）在编译期内嵌，运行期不再需要 Node.js。
+
+旧 Node.js 后端（`server/`）完整保留，用于对照与回退（`npm run start:node`）。
+
+> 体积说明：Node 回退版 IGES 依赖的 `server/engine/vendor/opencascade.wasm.wasm`（约 63 MB）
+> 已在 `.gitignore` 中排除，不随 Git 仓库分发（本地工作区与发布包中仍保留）。
+> 克隆仓库后若需运行 `npm run start:node` 的 IGES 转换，需从 `opencascade.js@1.1.1`
+> 取回同一份 WASM 放回该路径；默认 Go 版不依赖它。
+
+---
+
+## 1. 目录与职责
+
+```text
+go-backend/
+├── cmd/chengxing/main.go        入口：默认启动 HTTP 服务；--worker 进入单任务子进程模式
+├── internal/config/             上限常量、环境变量与数据目录（与 server/config.mjs 对齐）
+├── internal/engine/
+│   ├── stl.go                   ASCII / 二进制 STL 解析与单位换算
+│   ├── stepwriter.go            焊点量化、边拓扑、封闭判定、流式 STEP AP214 写出
+│   ├── stepverify.go            STEP 结构回读校验与 SHA-256
+│   ├── units.go                 毫米 / 厘米 / 米 / 英寸换算
+│   ├── formats.go               格式矩阵（与前端约定一致）
+│   ├── bridge.go                原生 CAD 外部桥接命令（CX_BRIDGE_CMD / CrossManager）
+│   ├── worker.go                子进程任务协议（stdin JSON 作业 → stdout JSON 进度/结果）
+│   ├── occt.go + occt_bridge.cpp  CGO 封装：IGES→STEP、STEP 回读校验
+│   └── *_test.go                引擎单测（含真实 OCCT 校验）
+├── internal/server/
+│   ├── app.go                   路由、CSP、Host 白名单、流式上传、下载、定位、SSE
+│   ├── manager.go               串行队列、子进程调度与超时强杀、取消、历史持久化、过期清理
+│   ├── archive.go               ZIP / RAR / 7Z 导入（ZIP 用标准库，RAR/7Z 调 7za）
+│   ├── security.go              隐私姿态与 ISO/IEC 控制域映射
+│   ├── webassets.go             内嵌前端资源（webdist）
+│   └── api_test.go              HTTP 接口回归（全链路走真实子进程转换）
+└── dist/                        产物目录：chengxing.exe + OpenCascade 运行库 DLL（同目录即可运行）
+```
+
+## 2. 关键设计
+
+- **一进程一任务**：主服务把作业写成一行 JSON 通过 stdin 交给 `chengxing.exe --worker`，
+  子进程按行输出进度与结果；超时或取消直接 `Kill` 子进程，崩溃不会波及队列。
+- **OCCT 日志静默**：worker 的 stdout 是协议通道，进入 CGO 前先清空 OCCT 默认消息打印器
+  （`Message::DefaultMessenger()->ChangePrinters().Clear()`），避免内核统计文字污染协议。
+- **原生桥接**：未配置 `CX_BRIDGE_CMD` / `CX_CROSSMANAGER_CMD` 时，原生 CAD 格式立即返回
+  `E_BRIDGE_REQUIRED` 与接入指引，不启动子进程、不伪造输出。
+- **前端内嵌**：`internal/server/webdist` 由 `scripts/build-go.ps1` 在编译前从根目录 `dist/`
+  镜像而来；开发态若磁盘上存在 `dist/index.html` 则优先读取磁盘版本。
+
+## 3. 构建
+
+```powershell
+npm run build      # 先构建前端（生成根目录 dist/）
+npm run build:go   # 镜像 webdist 并编译 go-backend\dist\chengxing.exe
+```
+
+`scripts/build-go.ps1` 需要的工具链（可用环境变量覆盖路径）：
+
+| 依赖 | 环境变量 | 说明 |
+| --- | --- | --- |
+| Go 1.22+ | `GO_EXE` | 默认取 PATH 中的 `go` |
+| OpenCascade 7.9 开发包 | `OCCT_ROOT` | 需含 `include/opencascade` 与 `lib/libTK*.dll.a`（MSYS2 UCRT 包 `mingw-w64-ucrt-x86_64-opencascade`） |
+| MinGW-w64 (UCRT) | `MINGW_BIN` | 提供 `g++` 与链接器 |
+
+脚本只把数据交换相关的 `libTK*.dll.a` 编进链接组，并排除 Draw/可视化/测试模块。
+
+### 运行期 DLL
+
+`go-backend/dist/` 下除 `chengxing.exe` 外的 `*.dll` 是 OpenCascade 及其依赖的动态库。
+它们由 `scripts/assemble-runtime.py` 自动装配：从可执行文件导入表出发逐层补齐缺失 DLL，
+按 MSYS2 `ucrt64.files` 数据库反查所属包并只解压目标 DLL，
+因此只包含运行真正用到的库（约 139 个 DLL、约 200 MB），而不是整包安装体积。
+脚本依赖 MSYS2 的 `ucrt64.db` / `ucrt64.files` 与 `zstd`，路径可用 `OBJDUMP`、`ZSTD`、
+`OCCT_BIN`、`MINGW_BIN` 环境变量覆盖。
+
+## 4. 验证
+
+```powershell
+npm run test:go    # scripts/test-go.ps1：go test ./...（引擎单测 + 接口回归）
+npm run e2e        # 浏览器端到端（默认拉起 Go 版；E2E_SERVER=node 切回 Node 版）
+```
+
+- 引擎单测：STL 解析与单位、封闭/开放网格的 STEP 写出、SHA-256、OCCT 回读 Go 写出的实体、
+  OCCT 读取 IGES 并写出 STEP。
+- 接口回归：基础接口与安全头、内嵌首页、Host 白名单、空文件/不支持格式/超 100 MB 拒绝、
+  STL 全流程、IGES 全流程、原生格式桥接提示、自定义桥接命令、隐私姿态、删除上传、
+  英寸换算、取消排队任务、ZIP 导入与加密/嵌套拒绝、定位与彻底清除。
+
+## 5. 与 Node 版的差异
+
+- IGES 引擎标识由 `OpenCascade 7.4 (WASM)` 改为 `OpenCascade (CGO 原生内核)`，版本为 7.9。
+- 前端静态资源来源：默认内嵌；Node 版为磁盘 `dist/`。
+- 其余 API 字段、错误码、限额与界面行为保持一致。

@@ -1,0 +1,11 @@
+{
+  "standard": "ISO/IEC 27001 & ISO/IEC 27701",
+  "status": "not_certified",
+  "statusLabel": "待认证机构签发",
+  "certificateNumber": null,
+  "certificationBody": null,
+  "validUntil": null,
+  "scope": null,
+  "certificateFile": null,
+  "statement": "本软件按 ISO/IEC 27001 信息安全管理与 ISO/IEC 27701 隐私信息管理的控制域进行设计与自评，但认证须由认可的第三方认证机构对运营组织完成审核后签发。当前版本尚未取得证书，因此不展示证书编号，也不声称已获认证。取得真实证书后，可将状态改为 certified 并填写证书信息，界面会在“隐私与安全”页展示。"
+}

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.chengxing/
+engine-probe/
+.probe/
+clean/
+*.log
+.e2e/
+.tmp-test/
+.workbuddy/
+*.exe
+# OpenCascade WASM 二进制（约 63 MB，Node 回退版 IGES 引擎使用）；体积过大不入库，
+# 需要回退版 IGES 时从 opencascade.js 1.1.1 重新获取，详见 docs/go-backend.md
+server/engine/vendor/opencascade.wasm.wasm

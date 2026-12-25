@@ -1,0 +1,59 @@
+﻿# 构建「澄形 STP」Go 版单二进制（CGO 链接 OpenCascade）。
+#
+# 依赖（均可通过环境变量覆盖）：
+#   GO_EXE      Go 1.22+ 可执行文件，默认取 PATH 中的 go
+#   OCCT_ROOT   OpenCascade 开发包根目录（含 include/opencascade 与 lib/libTK*.dll.a）
+#   MINGW_BIN   MinGW-w64 (UCRT) 的 bin 目录，提供 g++ 与链接器
+#
+# 用法：
+#   powershell -ExecutionPolicy Bypass -File scripts/build-go.ps1
+# 产物：
+#   go-backend/dist/chengxing.exe（前端已内嵌；运行期 DLL 见 go-backend/dist/*.dll）
+param(
+  [string]$OutFile = ""
+)
+
+$ErrorActionPreference = "Stop"
+$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+$goDir = Join-Path $root "go-backend"
+if (-not $OutFile) { $OutFile = Join-Path $goDir "dist\chengxing.exe" }
+
+$go = if ($env:GO_EXE) { $env:GO_EXE } else { (Get-Command go -ErrorAction SilentlyContinue).Source }
+if (-not $go) { $go = Join-Path $env:USERPROFILE ".workbuddy\binaries\go\go\bin\go.exe" }
+$occt = if ($env:OCCT_ROOT) { $env:OCCT_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\occt-msys2\ucrt64" }
+$mingw = if ($env:MINGW_BIN) { $env:MINGW_BIN } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\mingw64\mingw64\bin" }
+
+foreach ($p in @($go, (Join-Path $occt "include\opencascade"), $mingw)) {
+  if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖：$p（可通过 GO_EXE / OCCT_ROOT / MINGW_BIN 指定）" }
+}
+
+# 仅供链接阶段解析符号；运行期 DLL 放在 exe 同级目录，不需要这些 PATH。
+$env:PATH = "$mingw;$occt\bin;$env:PATH"
+$env:CGO_ENABLED = "1"
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade"
+
+# 排除可视化/测试类模块，只保留数据交换所需的 TK 库（减少链接体积与运行期依赖）
+$exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
+$libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
+  Where-Object { $_.Name -notmatch $exclude } |
+  ForEach-Object { $_.FullName }) -join " "
+$env:CGO_LDFLAGS = "-Wl,--start-group $libs -Wl,--end-group"
+
+# 把最新前端构建产物镜像进 Go 的嵌入目录，避免二进制里带旧页面
+$webSrc = Join-Path $root "dist"
+$webDst = Join-Path $goDir "internal\server\webdist"
+if (Test-Path -LiteralPath (Join-Path $webSrc "index.html")) {
+  if (Test-Path -LiteralPath $webDst) { Remove-Item -LiteralPath $webDst -Recurse -Force }
+  Copy-Item -LiteralPath $webSrc -Destination $webDst -Recurse -Force
+  Write-Output "SYNCED webdist <- dist"
+}
+
+# 前端需先构建：npm run build；缺省时沿用仓库内已有的 webdist
+Push-Location $goDir
+try {
+  & $go build -trimpath -ldflags="-s -w" -o $OutFile ./cmd/chengxing
+  if ($LASTEXITCODE -ne 0) { throw "go build 失败（退出码 $LASTEXITCODE）" }
+  Write-Output ("BUILT " + $OutFile + " " + [math]::Round((Get-Item $OutFile).Length / 1MB, 2) + "MB")
+} finally {
+  Pop-Location
+}
