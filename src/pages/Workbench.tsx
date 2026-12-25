@@ -62,6 +62,43 @@ interface Candidate {
   localTriangles?: number;
 }
 
+/**
+ * 浏览器把拖入的文件夹暴露为 FileSystemEntry；DOM 类型里没有 webkitGetAsEntry，
+ * 这里只声明实际用到的字段：文件取 file()、目录取 createReader()。
+ */
+interface FsEntry {
+  isFile: boolean;
+  isDirectory: boolean;
+  name: string;
+  file?: (success: (file: File) => void, error?: (err: unknown) => void) => void;
+  createReader?: () => {
+    readEntries: (success: (entries: FsEntry[]) => void, error?: (err: unknown) => void) => void;
+  };
+}
+
+/** 递归展开拖入的文件夹：readEntries 每次只返回一批，需要循环读到空批；层级限制 6 层防止异常嵌套。 */
+async function collectDroppedFiles(entry: FsEntry, out: File[], depth = 0): Promise<void> {
+  if (depth > 6) return;
+  if (entry.isFile && entry.file) {
+    const file = await new Promise<File | null>((resolve) => {
+      entry.file!((value) => resolve(value), () => resolve(null));
+    });
+    if (file) out.push(file);
+    return;
+  }
+  if (!entry.isDirectory || !entry.createReader) return;
+  const reader = entry.createReader();
+  const children: FsEntry[] = [];
+  for (;;) {
+    const batch = await new Promise<FsEntry[]>((resolve) => {
+      reader.readEntries((entries) => resolve(entries), () => resolve([]));
+    });
+    if (batch.length === 0) break;
+    children.push(...batch);
+  }
+  for (const child of children) await collectDroppedFiles(child, out, depth + 1);
+}
+
 const SAMPLE_GEAR = { path: '/samples/spur_gear.stl', name: 'spur_gear.stl', label: '直齿轮 STL' };
 const SAMPLE_BLOCK = { path: '/samples/mounting_block.igs', name: 'mounting_block.igs', label: '安装块 IGES' };
 
@@ -541,6 +578,27 @@ export function Workbench() {
     event.preventDefault();
     dragDepth.current = 0;
     setDragActive(false);
+    // 必须在 drop 回调的同步阶段读取 entry：一旦进入异步，浏览器会清空 DataTransferItem。
+    const entries: FsEntry[] = [];
+    for (const item of Array.from(event.dataTransfer?.items || [])) {
+      const withEntry = item as DataTransferItem & { webkitGetAsEntry?: () => FsEntry | null };
+      if (typeof withEntry.webkitGetAsEntry !== 'function') continue;
+      const entry = withEntry.webkitGetAsEntry();
+      if (entry) entries.push(entry);
+    }
+    // 拖入文件夹时浏览器把它当成单个文件，这里展开目录后走同一套校验与上传流程
+    if (entries.some((entry) => entry.isDirectory)) {
+      void (async () => {
+        const collected: File[] = [];
+        for (const entry of entries) await collectDroppedFiles(entry, collected);
+        if (collected.length === 0) {
+          notify('info', '文件夹里没有可读取的文件', '请确认文件夹非空，并有读取权限。');
+          return;
+        }
+        await handleFiles(collected);
+      })();
+      return;
+    }
     const files = Array.from(event.dataTransfer?.files || []);
     void handleFiles(files);
   };
@@ -804,7 +862,7 @@ export function Workbench() {
             <p className="dropzone__meta">文件大小：≤ {limits.maxFileMB} MB（文件越大耗时越长）</p>
             <p className="dropzone__meta">支持转换的文件格式：{formatSummary}</p>
             <p className="dropzone__meta dropzone__meta--fine">
-              也可拖入 {caps.archiveExts.map((ext) => ext.toUpperCase()).join(' / ')} 压缩包：单次最多 {limits.maxBatchFiles} 个文件，包内不超过 {limits.maxArchiveFiles} 个
+              可一次选择或拖入多个文件 / 整个文件夹（单次最多 {limits.maxBatchFiles} 个）；也支持 {caps.archiveExts.map((ext) => ext.toUpperCase()).join(' / ')} 压缩包，包内不超过 {limits.maxArchiveFiles} 个
             </p>
             <div className="dropzone__samples">
               <span className="dropzone__samples-label">没有现成文件？</span>
