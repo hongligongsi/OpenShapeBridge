@@ -698,11 +698,11 @@ export function Workbench() {
           <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> 本地优先 · 零上传</div>
           <h1 className="hero__title">把三维模型，<br />转成标准 <span className="hero__accent">STEP</span>。</h1>
           <p className="hero__lede">
-            以 STL 转 STP 为核心，支持 IGES/IGS 及 SLDPRT、SLDASM、PRT、X_T、JT、SAT（需自备授权桥接）。
+            支持 STL、IGES/IGS、STEP/STP 内置直接转换；SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM 经本机授权桥接转换。
             解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。
           </p>
           <div className="hero__chips">
-            <span className="chip"><Gauge size={14} /> STL 单文件 ≤ {limits.maxFileMB} MB</span>
+            <span className="chip"><Gauge size={14} /> 单文件 ≤ {limits.maxFileMB} MB，越大越慢</span>
             <span className="chip"><Layers3 size={14} /> {caps.output.standard} · 网格型 STEP</span>
             <span className="chip"><ShieldCheck size={14} /> 无云端 · 无遥测</span>
           </div>
@@ -868,12 +868,12 @@ export function Workbench() {
               <div className="step-card">
                 <span className="step-card__num">01</span>
                 <h3>添加模型</h3>
-                <p>拖入 STL、IGES、原生 CAD 文件或 ZIP/RAR/7Z 压缩包，确认 STL 源单位。超过 {limits.maxFileMB} MB 的文件会被直接拒绝。</p>
+                <p>拖入 STL、IGES/IGS、STEP/STP、原生 CAD 文件或 ZIP/RAR/7Z 压缩包，确认 STL 源单位。超过 {limits.maxFileMB} MB 的文件会被直接拒绝。</p>
               </div>
               <div className="step-card">
                 <span className="step-card__num">02</span>
                 <h3>本机重建</h3>
-                <p>STL 经焊点与边拓扑封装为网格型 STEP AP214 B-Rep；IGES 由 OpenCascade 内核读取并转写。不会重建参数化特征。</p>
+                <p>STL 经焊点与边拓扑封装为网格型 STEP AP214 B-Rep；IGES 与 STEP 由 OpenCascade 内核读取并规范化写出。不会重建参数化特征。</p>
               </div>
               <div className="step-card">
                 <span className="step-card__num">03</span>

@@ -221,9 +221,11 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"detail": "流式重建 B-Rep：封闭网格输出实体，存在开放边时如实输出曲面壳体。", "formats": []string{"STL"}},
 		{"id": "iges", "label": "IGES / IGS → STP", "status": "ready", "tag": "内置",
 			"detail": "OpenCascade C++ 读取并转写为 STEP AP214；按源文件的曲面/壳体结构输出。", "formats": []string{"IGES"}},
+		{"id": "step", "label": "STEP / STP → STP", "status": "ready", "tag": "内置",
+			"detail": "OpenCascade 读取 STEP 并按 AP214 重新写出，几何不变，用于规范化与完整性校验。", "formats": []string{"STEP"}},
 		{"id": "native", "label": "原生 CAD → STP", "status": map[bool]string{true: "ready", false: "bridge-required"}[bridge.Configured],
 			"tag": map[bool]string{true: "桥接已接入", false: "需桥接引擎"}[bridge.Configured],
-			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT"}},
+			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT", "3DM"}},
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "app": map[string]any{"name": config.AppName, "version": config.AppVersion},

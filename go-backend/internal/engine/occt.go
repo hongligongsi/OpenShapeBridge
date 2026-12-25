@@ -6,6 +6,7 @@ package engine
 
 // 由 occt_bridge.cpp 实现，通过 CGO 直接调用本机 OpenCascade 7.9 动态库（MSYS2 UCRT 构建）。
 int occt_iges_to_step(const char* inPath, const char* outPath, char* err, int errLen);
+int occt_step_to_step(const char* inPath, const char* outPath, char* err, int errLen);
 int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, int errLen);
 */
 import "C"
@@ -21,6 +22,16 @@ type OcctVerifyResult struct {
 	Faces     int
 	ShapeType int // TopAbs_SOLID = 2
 	IsSolid   bool
+}
+
+// OCCTResult 是 OpenCascade 读取输入并重写为 STEP 的结果摘要（IGES 与 STEP 输入共用）。
+type OCCTResult struct {
+	Engine         string
+	Faces          int
+	Closed         bool
+	Representation string
+	Bytes          int64
+	SHA256         string
 }
 
 // OcctIgesToStep 通过本机 OpenCascade C++ 库读取 IGES 并写出 STEP AP214。
@@ -52,6 +63,35 @@ func OcctIgesToStep(inPath, outPath string) error {
 	}
 }
 
+// OcctStepToStep 通过本机 OpenCascade C++ 库读取 STEP/STP 并按 STEP AP214 重新写出。
+// 几何不变，只做结构规范化，顺带验证源文件可被内核完整读取。
+func OcctStepToStep(inPath, outPath string) error {
+	cin := C.CString(inPath)
+	cout := C.CString(outPath)
+	defer C.free(unsafe.Pointer(cin))
+	defer C.free(unsafe.Pointer(cout))
+	var errBuf [512]C.char
+	rc := C.occt_step_to_step(cin, cout, &errBuf[0], C.int(len(errBuf)))
+	if rc == 0 {
+		return nil
+	}
+	detail := C.GoString(&errBuf[0])
+	switch detail {
+	case "E_STEP_READ":
+		return newError("E_STEP_READ", "无法读取该 STEP 文件，文件可能已损坏或不是有效的 STEP。", 400,
+			"请用原建模软件重新导出 STEP（AP203 / AP214），再重试转换。")
+	case "E_STEP_EMPTY":
+		return newError("E_STEP_EMPTY", "STEP 文件里没有可转换的几何体。", 400,
+			"请确认文件中包含三维实体或曲面，而不是空白或仅有注释数据。")
+	case "E_STEP_WRITE":
+		return newError("E_STEP_WRITE", "STEP 写出失败，未能生成输出文件。", 500,
+			"请重试；若仍失败，请在原软件中重新导出后重试。")
+	default:
+		return newError("E_STEP_ENGINE", fmt.Sprintf("OpenCascade 转换失败（%s）。", detail), 500,
+			"请确认 STEP 文件内容完整后重试。")
+	}
+}
+
 // OcctVerifySolid 用 OpenCascade 独立回读 STEP 并检查是否为封闭实体。
 func OcctVerifySolid(path string) (*OcctVerifyResult, error) {
 	cpath := C.CString(path)
@@ -67,19 +107,9 @@ func OcctVerifySolid(path string) (*OcctVerifyResult, error) {
 	}, nil
 }
 
-// IGESResult 是 IGES→STEP 的结果摘要。
-type IGESResult struct {
-	Engine         string
-	Faces          int
-	Closed         bool
-	Representation string
-	Bytes          int64
-	SHA256         string
-}
-
 // ConvertIGESToStep 使用本机 OpenCascade C++ 库把 IGES/IGS 转为 STEP AP214。
 // IGES 通常以曲面/壳体为主，这里按原样转写，不强行缝合为封闭实体。
-func ConvertIGESToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (*IGESResult, error) {
+func ConvertIGESToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (*OCCTResult, error) {
 	if emit == nil {
 		emit = func(*int, string, string) {}
 	}
@@ -109,7 +139,45 @@ func ConvertIGESToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (
 	if err != nil {
 		return nil, err
 	}
-	return &IGESResult{
+	return &OCCTResult{
+		Engine: "OpenCascade (CGO 原生内核)", Faces: verified.Faces,
+		Closed: verified.Closed, Representation: verified.Representation,
+		Bytes: verified.Bytes, SHA256: sha,
+	}, nil
+}
+
+// ConvertStepToStep 使用本机 OpenCascade 把 STEP/STP 读入后按 STEP AP214 重新写出。
+// 几何保持不变，仅统一文件结构与版本（适合把 AP203 等输入规范化为 AP214）。
+func ConvertStepToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (*OCCTResult, error) {
+	if emit == nil {
+		emit = func(*int, string, string) {}
+	}
+	emit(nil, "reading", "正在加载本机 CAD 内核")
+	emit(nil, "reading", "正在读取 STEP 模型")
+
+	if err := OcctStepToStep(inputPath, tempOutputPath); err != nil {
+		return nil, err
+	}
+	emit(nil, "writing", "正在写出 STEP AP214")
+	data, err := os.ReadFile(tempOutputPath)
+	if err != nil {
+		return nil, newError("E_STEP_WRITE", "STEP 写出失败，未能生成输出文件。", 500, "")
+	}
+	emit(nil, "verifying", "正在校验 STEP 完整性")
+	verified, err := VerifyStepFile(tempOutputPath, "E_STEP_WRITE")
+	if err != nil {
+		if !containsASCII(string(data), "ADVANCED_FACE") {
+			return nil, newError("E_STEP_EMPTY_GEOMETRY",
+				"STEP 文件中未发现可用的三维曲面或实体。", 400,
+				"请确认源 STEP 包含实体或曲面，而不是空白或仅注释数据。")
+		}
+		return nil, err
+	}
+	sha, err := SHA256File(tempOutputPath)
+	if err != nil {
+		return nil, err
+	}
+	return &OCCTResult{
 		Engine: "OpenCascade (CGO 原生内核)", Faces: verified.Faces,
 		Closed: verified.Closed, Representation: verified.Representation,
 		Bytes: verified.Bytes, SHA256: sha,

@@ -12,11 +12,13 @@
 | --- | --- | --- | --- | --- |
 | STL | `.stl` | 内置流式网格转 B-Rep 引擎 | `.stp` (STEP AP214) | 支持二进制与 ASCII；自动焊点、重建边拓扑、判定封闭流形 |
 | IGES / IGS | `.igs`, `.iges` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 离线读取 IGES 并写回 STEP，无需 Node / WASM |
+| STEP / STP | `.step`, `.stp` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 读取后按 AP214 规范化重写，几何不变，顺带校验结构 |
 | SLDPRT / SLDASM | `.sldprt`, `.sldasm` | 本机桥接引擎 | `.stp` | 需已授权的 CrossManager Advanced 或自定义命令 |
 | PRT | `.prt` | 本机桥接引擎 | `.stp` | 可用 `CX_BRIDGE_PRT_FORMAT` 指定 `CREO` 或 `UNIGRAPHICS` |
 | X_T | `.x_t` | 本机桥接引擎 | `.stp` | Parasolid 模型 |
 | JT | `.jt` | 本机桥接引擎 | `.stp` | JT 轻量化模型 |
 | SAT | `.sat` | 本机桥接引擎 | `.stp` | ACIS 实体模型 |
+| 3DM | `.3dm` | 本机桥接引擎 | `.stp` | Rhino 3DM 模型（桥接引擎需支持 Rhino） |
 
 > **关于原生 CAD 格式**：本软件不捆绑、不破解任何商业 CAD 内核。未接入桥接引擎时，这些文件会明确报 `E_BRIDGE_REQUIRED` 并提供接入指引，绝不伪造转换结果。接入方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
 
@@ -149,7 +151,7 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 ## 9. 已知限制
 
 1. STL 转出的 STEP 是**三角面 B-Rep（每个三角面为平面 `ADVANCED_FACE`）**，几何与网格一致，但不还原原始参数化 NURBS 曲面；封闭网格输出 `MANIFOLD_SOLID_BREP` 实体，开放网格输出开放曲面壳体并给出质量提示。
-2. 原生 CAD 格式（SLDPRT、SLDASM、PRT、X_T、JT、SAT）依赖用户自备合法授权的本机转换引擎；装配层级与参数特征是否保留取决于该引擎。
+2. 原生 CAD 格式（SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM）依赖用户自备合法授权的本机转换引擎；装配层级与参数特征是否保留取决于该引擎。
 3. 100 MB 上限与 300,000 面限制是为了保证本机稳定；更大的模型建议先做网格简化或分件处理。
 4. 目标 CAD 软件交叉兼容验收与 ISO/IEC 认证均待组织确认，当前不宣称已通过相关验收或认证。
 5. 本项目不提供、不促成任何商业软件的破解或授权绕过。

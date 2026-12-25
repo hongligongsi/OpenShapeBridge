@@ -22,7 +22,7 @@ export function BridgeGuideDialog({ open, onClose }: { open: boolean; onClose: (
           <div>
             <strong>为什么需要桥接？</strong>
             <p>
-              STL 与 IGES 由内置引擎直接处理。SLDPRT、SLDASM、PRT、X_T、JT、SAT 属于厂商专有格式，
+              STL、IGES/IGS 与 STEP/STP 由内置引擎直接处理。SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM 属于厂商专有格式，
               需要已获合法授权的本机转换引擎（例如 DATKIT CrossManager Advanced）才能读取。
               OpenShapeBridge 不捆绑、不绕过任何商业许可，也不会把文件发送到云端转换。
             </p>

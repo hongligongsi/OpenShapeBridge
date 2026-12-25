@@ -131,7 +131,7 @@ func ResolveBridge() BridgeInfo {
 
 	return BridgeInfo{Configured: false, Kind: "", Label: "未接入桥接引擎",
 		Detail: "本机未检测到 DATKIT CrossManager Advanced CLI 或自定义桥接命令。",
-		Hint:   "SLDPRT / SLDASM / PRT / X_T / JT / SAT 需要商用桥接引擎；请查看《桥接引擎接入指南》。"}
+		Hint:   "SLDPRT / SLDASM / PRT / X_T / JT / SAT / 3DM 需要商用桥接引擎；请查看《桥接引擎接入指南》。"}
 }
 
 func summarizeBridgeOutput(text string) string {

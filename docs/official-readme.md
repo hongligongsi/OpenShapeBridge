@@ -25,10 +25,11 @@
 | --- | --- | --- |
 | `.stl`（二进制 / ASCII） | 内置流式网格引擎：焊点、边拓扑重建、封闭流形判定 | `.stp` STEP AP214 |
 | `.igs` / `.iges` | OpenCascade 7.9（本机动态库直连） | `.stp` STEP AP214 |
+| `.step` / `.stp` | OpenCascade 7.9（读取后按 AP214 规范化重写，几何不变） | `.stp` STEP AP214 |
 | `.sldprt` / `.sldasm` | 本机桥接引擎 | `.stp` STEP AP214 |
-| `.prt` / `.x_t` / `.jt` / `.sat` | 本机桥接引擎 | `.stp` STEP AP214 |
+| `.prt` / `.x_t` / `.jt` / `.sat` / `.3dm` | 本机桥接引擎 | `.stp` STEP AP214 |
 
-> 原生 CAD 格式（SolidWorks、Creo、NX、Parasolid 等）需你自行提供经合法授权的转换引擎（如 CrossManager Advanced）或自定义外部命令。未配置时界面会提示 `E_BRIDGE_REQUIRED` 并给出接入指引。
+> 原生 CAD 格式（SolidWorks、Creo、NX、Parasolid、Rhino 等）需你自行提供经合法授权的转换引擎（如 CrossManager Advanced）或自定义外部命令。未配置时界面会提示 `E_BRIDGE_REQUIRED` 并给出接入指引。
 
 ## 适合谁
 

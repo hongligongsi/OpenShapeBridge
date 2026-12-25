@@ -28,12 +28,16 @@ var FORMATS = []Format{
 		Note: "需要桥接引擎；可用 CX_BRIDGE_PRT_FORMAT 指定 CREO 或 UNIGRAPHICS"},
 	{Key: "IGES", Label: "IGES", Name: "IGES 曲面", Exts: []string{"igs", "iges"}, Builtin: true, BridgeInput: "IGES",
 		Note: "内置 OpenCascade IGES 读取引擎"},
+	{Key: "STEP", Label: "STEP", Name: "STEP 模型", Exts: []string{"step", "stp"}, Builtin: true, BridgeInput: "STEP",
+		Note: "内置 OpenCascade 读取并按 STEP AP214 规范化写出"},
 	{Key: "X_T", Label: "X_T", Name: "Parasolid 模型", Exts: []string{"x_t"}, Builtin: false, BridgeInput: "PARASOLID",
 		Note: "需要桥接引擎（如 CrossManager Advanced）"},
 	{Key: "JT", Label: "JT", Name: "JT 轻量化模型", Exts: []string{"jt"}, Builtin: false, BridgeInput: "JT",
 		Note: "需要桥接引擎（如 CrossManager Advanced）"},
 	{Key: "SAT", Label: "SAT", Name: "ACIS 实体模型", Exts: []string{"sat"}, Builtin: false, BridgeInput: "ACIS",
 		Note: "需要桥接引擎（如 CrossManager Advanced）"},
+	{Key: "3DM", Label: "3DM", Name: "Rhino 3DM 模型", Exts: []string{"3dm"}, Builtin: false, BridgeInput: "RHINO",
+		Note: "需要桥接引擎（如 CrossManager Advanced，需支持 Rhino 3DM）"},
 }
 
 // ARCHIVE_EXTS 是允许导入的压缩包扩展名。

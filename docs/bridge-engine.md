@@ -1,6 +1,6 @@
 # 原生 CAD 格式桥接引擎接入指南
 
-STL、IGES / IGS 由内置引擎离线完成；而 **SLDPRT、SLDASM、PRT、X_T、JT、SAT** 等原生 CAD 格式需要商业 CAD 解码器。本软件**不捆绑、不破解**任何商业内核，只提供与用户自备、合法授权的本机命令行转换器对接的桥接层。
+STL、IGES / IGS、STEP / STP 由内置引擎离线完成；而 **SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM** 等原生 CAD 格式需要商业 CAD 解码器。本软件**不捆绑、不破解**任何商业内核，只提供与用户自备、合法授权的本机命令行转换器对接的桥接层。
 
 未配置桥接时，这些格式会明确失败并给出 `E_BRIDGE_REQUIRED` 与指引；配置后可在本机直接转换，文件仍不离开设备。
 
@@ -46,7 +46,8 @@ npm start
 | `.x_t` | `PARASOLID` |
 | `.jt` | `JT` |
 | `.sat` | `ACIS` |
-| `.stl` / `.igs` / `.iges` | `STL` / `IGES`（内置引擎优先，不经桥接） |
+| `.3dm` | `RHINO` |
+| `.stl` / `.igs` / `.iges` / `.step` / `.stp` | 内置引擎优先，不经桥接 |
 
 ---
 

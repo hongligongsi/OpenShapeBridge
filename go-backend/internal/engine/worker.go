@@ -162,25 +162,18 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		warnings := []string{}
-		if !res.Closed {
-			warnings = append(warnings, "IGES 为曲面/壳体结构，已按原样转写为 STEP 曲面模型，未强行缝合为封闭实体。")
+		return occtWorkerResult(res, "IGES", "iges",
+			"内置 OpenCascade IGES 读取器与 STEP AP214 写出器",
+			"IGES 为曲面/壳体结构，已按原样转写为 STEP 曲面模型，未强行缝合为封闭实体。"), nil
+
+	case "STEP":
+		res, err := ConvertStepToStep(job.InputPath, job.TempOutputPath, emit)
+		if err != nil {
+			return nil, err
 		}
-		return map[string]any{
-			"engine":       res.Engine,
-			"engineDetail": "内置 OpenCascade IGES 读取器与 STEP AP214 写出器",
-			"sourceFormat": "IGES",
-			"representation": res.Representation,
-			"closed":         res.Closed,
-			"faces":          res.Faces,
-			"sourceStats":    map[string]any{"kind": "iges"},
-			"outputStats": map[string]any{
-				"faces": res.Faces, "closed": res.Closed, "representation": res.Representation,
-			},
-			"bytes":    res.Bytes,
-			"sha256":   res.SHA256,
-			"warnings": warnings,
-		}, nil
+		return occtWorkerResult(res, "STEP", "step",
+			"内置 OpenCascade STEP 读取器与 AP214 写出器（几何不变，仅规范化文件结构）",
+			"输入为曲面/壳体 STEP，已按原样重新写出为 STEP 曲面模型。"), nil
 	}
 
 	if !format.Builtin {
@@ -221,4 +214,28 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 
 	return nil, newError("E_UNSUPPORTED_FORMAT", "当前版本没有可用的 "+format.Label+" 转换引擎。", 415,
 		strings.TrimSpace(ERROR_HINTS["E_BRIDGE_REQUIRED"]))
+}
+
+// occtWorkerResult 把 OpenCascade 转换摘要组装成与 Node 版一致的 result 字段。
+// IGES 与 STEP 输入共用此结构；openWarning 在输出非封闭实体时作为提示信息上报。
+func occtWorkerResult(res *OCCTResult, sourceFormat, sourceKind, engineDetail, openWarning string) map[string]any {
+	warnings := []string{}
+	if !res.Closed {
+		warnings = append(warnings, openWarning)
+	}
+	return map[string]any{
+		"engine":         res.Engine,
+		"engineDetail":   engineDetail,
+		"sourceFormat":   sourceFormat,
+		"representation": res.Representation,
+		"closed":         res.Closed,
+		"faces":          res.Faces,
+		"sourceStats":    map[string]any{"kind": sourceKind},
+		"outputStats": map[string]any{
+			"faces": res.Faces, "closed": res.Closed, "representation": res.Representation,
+		},
+		"bytes":    res.Bytes,
+		"sha256":   res.SHA256,
+		"warnings": warnings,
+	}
 }

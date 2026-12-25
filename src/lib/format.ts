@@ -63,6 +63,8 @@ export function formatTone(key: FormatKey | string): string {
   switch (key) {
     case 'STL': return 'stl';
     case 'IGES': return 'iges';
+    case 'STEP': return 'step';
+    case '3DM': return 'rhino';
     case 'SLDPRT':
     case 'SLDASM': return 'solidworks';
     case 'PRT': return 'prt';

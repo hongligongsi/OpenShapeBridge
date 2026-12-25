@@ -384,6 +384,8 @@ svg { flex: none; }
 
 .format-badge[data-tone="stl"] { background: #e8f0ff; color: #1c4ed1; }
 .format-badge[data-tone="iges"] { background: #e2f5ee; color: #0e7657; }
+.format-badge[data-tone="step"] { background: #e7f0fb; color: #1d5aa8; }
+.format-badge[data-tone="rhino"] { background: #f0ecfb; color: #5b3bb8; }
 .format-badge[data-tone="solidworks"] { background: #fdeaea; color: #bb3a34; }
 .format-badge[data-tone="prt"] { background: #fff1de; color: #a9580a; }
 .format-badge[data-tone="parasolid"] { background: #ede8ff; color: #5736bf; }

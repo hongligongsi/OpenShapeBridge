@@ -1,6 +1,6 @@
 /** 后端接口返回的数据结构（与 server/ 输出一一对应）。 */
 
-export type FormatKey = 'STL' | 'SLDPRT' | 'SLDASM' | 'PRT' | 'IGES' | 'X_T' | 'JT' | 'SAT';
+export type FormatKey = 'STL' | 'SLDPRT' | 'SLDASM' | 'PRT' | 'IGES' | 'STEP' | 'X_T' | 'JT' | 'SAT' | '3DM';
 
 export interface FormatInfo {
   key: FormatKey;

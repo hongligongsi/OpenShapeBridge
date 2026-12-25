@@ -189,7 +189,7 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 	if subMap(caps, "output")["ext"] != "stp" {
 		t.Fatal("输出扩展名应为 stp")
 	}
-	wantKeys := []string{"STL", "SLDPRT", "SLDASM", "PRT", "IGES", "X_T", "JT", "SAT"}
+	wantKeys := []string{"STL", "SLDPRT", "SLDASM", "PRT", "IGES", "STEP", "X_T", "JT", "SAT", "3DM"}
 	formats := subList(caps, "formats")
 	if len(formats) != len(wantKeys) {
 		t.Fatalf("格式数量=%d", len(formats))
@@ -200,7 +200,9 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 		}
 	}
 	engines := subList(caps, "engines")
-	if len(engines) != 3 || engines[0].(map[string]any)["status"] != "ready" || engines[1].(map[string]any)["status"] != "ready" {
+	// 4 个引擎：STL 内置、IGES 内置、STEP 规范化内置、原生 CAD 桥接。
+	if len(engines) != 4 || engines[0].(map[string]any)["status"] != "ready" ||
+		engines[1].(map[string]any)["status"] != "ready" || engines[2].(map[string]any)["status"] != "ready" {
 		t.Fatalf("引擎状态异常：%v", engines)
 	}
 }
@@ -375,6 +377,38 @@ func TestIGESFlow(t *testing.T) {
 	step := getText(t, job["downloadUrl"].(string))
 	if !strings.Contains(step, "ADVANCED_FACE") {
 		t.Fatal("IGES 转出的 STEP 缺少 ADVANCED_FACE")
+	}
+}
+
+func TestStepNormalizeFlow(t *testing.T) {
+	// STEP / STP 输入：OpenCascade 读入后按 AP214 重新写出，几何不变。
+	stepIn, err := os.ReadFile(filepath.Join(workspaceRoot(), "tests", "fixtures", "reference_block.stp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, body := uploadBytes(t, "reference_block.step", stepIn)
+	if res.StatusCode != 201 {
+		t.Fatalf("上传失败：%d %v", res.StatusCode, body)
+	}
+	file := subMap(body, "file")
+	if file["formatKey"] != "STEP" || file["needsBridge"] != false {
+		t.Fatalf("STEP 格式识别错误：%v", file)
+	}
+	job := convertAndWait(t, file["id"].(string), "")
+	if job["status"] != "done" {
+		t.Fatalf("STEP 规范化失败：%v", job["error"])
+	}
+	result := subMap(job, "result")
+	if result["engine"] != "OpenCascade (CGO 原生内核)" {
+		t.Fatalf("STEP 引擎标识不符：%v", result["engine"])
+	}
+	// 参考样本是封闭实体（4 个面）：回读应仍是封闭实体且面数不变。
+	if result["representation"] != "solid" || subMap(result, "outputStats")["faces"].(float64) != 4 {
+		t.Fatalf("STEP 输出异常：%v", result)
+	}
+	out := getText(t, job["downloadUrl"].(string))
+	if !strings.Contains(out, "ADVANCED_FACE") || !strings.Contains(out, "AUTOMOTIVE_DESIGN") {
+		t.Fatal("STEP 规范化输出缺少 ADVANCED_FACE 或 AP214 标识")
 	}
 }
 
