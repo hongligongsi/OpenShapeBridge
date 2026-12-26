@@ -4,6 +4,16 @@
 
 界面遵循 Apple Design 原则：暖白底色、克制的蓝色点缀、清晰的层级与即时反馈，兼顾桌面与窄屏操作。
 
+[![工作台](screenshots/01-workbench.png)](screenshots/01-workbench.png)
+
+<p align="center">
+  <a href="docs/README.md"><strong>📚 全部文档</strong></a>
+  · <a href="docs/project-structure.md">项目结构说明</a>
+  · <a href="docs/format-matrix.md">格式兼容矩阵</a>
+  · <a href="docs/bridge-engine.md">桥接引擎接入</a>
+  · <a href="SECURITY.md">安全与隐私</a>
+</p>
+
 ---
 
 ## 1. 已支持的输入格式
@@ -80,43 +90,80 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 npm run dev
 ```
 
-服务仅绑定 `127.0.0.1`；若端口被占用会自动顺延。可用环境变量：
+服务仅绑定 `127.0.0.1`；若端口被占用会自动顺延。可用环境变量（标注「仅 Go」的只有默认后端读取；完整说明见 [`docs/project-structure.md`](docs/project-structure.md) §11）：
 
-| 变量 | 说明 |
-| --- | --- |
-| `PORT` | 端口，默认 `5178` |
-| `CX_DATA_DIR` | 本地数据目录，默认项目内 `.openshapebridge/` |
-| `CX_MAX_STL_TRIANGLES` | STL 三角面上限，默认 `2000000` |
-| `CX_COPLANAR_MERGE` | 设为 `0` 时关闭共面三角面合并（默认开启） |
-| `CX_COPLANAR_COS` / `CX_COPLANAR_DIST_RATIO` | 共面判定法向余弦阈值（默认 `0.9999995`）与顶点平面距离容差占包围盒对角线比例（默认 `1e-6`） |
-| `CX_RETENTION_HOURS` | 数据保留小时数，默认 `24` |
-| `CX_OPEN` | 设为 `1` 时启动后自动打开浏览器 |
-| `CX_BRIDGE_CMD` / `CX_CROSSMANAGER_CMD` | 原生 CAD 桥接引擎，见桥接指南 |
+| 变量 | 说明 | 默认值 |
+| --- | --- | --- |
+| `PORT` | 服务端口 | `5178` |
+| `CX_DATA_DIR` | 本地数据目录 | 可执行文件同级 `.openshapebridge/` |
+| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `2000000` |
+| `CX_RETENTION_HOURS` | 数据保留小时数 | `24` |
+| `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时（毫秒），到时强制终止子进程 | `180000` |
+| `CX_BRIDGE_TIMEOUT_MS` | 桥接任务超时（毫秒） | `300000` |
+| `CX_COPLANAR_MERGE` | 设为 `0` 时关闭共面三角面合并（仅 Go） | 开启 |
+| `CX_COPLANAR_COS` / `CX_COPLANAR_DIST_RATIO` | 共面判定：法向余弦阈值与顶点平面距离 / 包围盒对角线（仅 Go） | `0.9999995` / `1e-6` |
+| `CX_BRIDGE_CMD` | 自定义桥接命令模板，必须含 `{input}` `{output}` | 未配置 |
+| `CX_CROSSMANAGER_CMD` | DATKIT CrossManager Advanced CLI 路径；不设则在 PATH 中查找 | 未配置 |
+| `CX_CROSSMANAGER_CONFIG` / `CX_CROSSMANAGER_SCHEMA` | CrossManager 的 `dtkConfig.dtk` 与 schema 目录 | exe 同目录 |
+| `CX_BRIDGE_PRT_FORMAT` | `.prt` 的来源：`CREO` 或 `UNIGRAPHICS` | `CREO` |
+| `CX_BRIDGE_TMP` | 桥接临时工作目录的父目录 | 系统临时目录 |
+| `CX_7ZA_CMD` | 7-Zip `7za.exe` 路径，解 RAR / 7Z 用（仅 Go；ZIP 不需要） | 自动查找 |
+| `CX_CERT_FILE` | 认证登记 JSON 的替代路径（仅 Go） | `compliance/certificate.json` |
+| `CX_OPEN` | 设为 `1` 时启动后自动打开浏览器（仅 Node 版） | 关 |
+
+桥接引擎的详细配置方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
 
 ---
 
-## 4. 目录结构
+## 4. 工作原理
+
+```text
+浏览器（src/）                      本机服务（go-backend/）                 转换子进程（同一 exe --worker）
+─────────────                      ───────────────────────                 ────────────────────────────
+Workbench ──► api.ts ──► HTTP ──► │ 安全中间件（Host 白名单 + CSP）│
+                  │               │ Manager：串行队列 / 历史 / 清理 │ ──exec──► engine/worker.go
+AppContext ◄──SSE── /api/events ◄─│ SSE 广播                      │           ├─ STL ──► 自研 B-Rep 写出器 + 共面合并
+                                  └──────────────────────────────┘           ├─ IGES/STEP ──► CGO ──► OpenCascade DLL
+                                                                             ├─ 原生 CAD ──► 本机桥接命令
+                                                                             └─ 非 STP 输出 ──► 中间 STEP ──► OCCT 转写
+```
+
+三个关键设计：
+
+- **每个任务是一个独立子进程**：引擎崩溃、死循环或吃光内存只影响这一个任务；超时直接 kill；主服务与队列不受波及。
+- **所有输出都先经过 STEP**：「输入 → STEP」与「STEP → 目标格式」拆成两段，新增输出格式只需写后半段。
+- **前端内嵌进 Go 二进制**：双击 exe 就能用，不需要 Node、不需要先构建前端。
+
+完整的模块依赖、数据流与设计取舍见 [`docs/project-structure.md`](docs/project-structure.md)。
+
+---
+
+## 5. 目录结构
 
 ```text
 ├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade
 │   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker 进入单任务子进程模式
-│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、压缩包、桥接
-│   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理
+│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、桥接
+│   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理、压缩包
 │   └── dist/               产物：OpenShapeBridge.exe + OpenCascade 运行库 DLL
 ├── server/                 旧 Node.js 后端（可回退，npm run start:node）
-├── src/                    React + TypeScript 前端
+├── src/                    React + TypeScript 前端（pages / components / lib / state）
 ├── compliance/
 │   └── certificate.json    认证状态数据源（当前为未认证）
-├── docs/                   桥接指南与合规自评
+├── docs/                   全部文档，入口是 docs/README.md
 ├── public/samples/         内置示例（齿轮 STL、方块 IGES）
-├── tests/                  引擎与 API 单元测试
-├── scripts/e2e.mjs         浏览器端到端测试与截图
-└── screenshots/            端到端测试产生的界面截图
+├── tests/                  Node 版引擎与 API 单元测试 + 固定样本
+├── scripts/                构建 / 启动 / 测试 / 验收脚本
+├── screenshots/            端到端测试产生的界面截图
+├── licenses/               第三方依赖许可证全文
+└── 需求文档.md             产品需求文档（代码注释中的 §x.y 引用指向它）
 ```
+
+每个文件与目录的功能、依赖关系、扩展点，见 [`docs/project-structure.md`](docs/project-structure.md)。
 
 ---
 
-## 5. 主要 API
+## 6. 主要 API
 
 | 方法与路径 | 用途 |
 | --- | --- |
@@ -137,14 +184,14 @@ npm run dev
 
 ---
 
-## 6. 隐私与认证说明
+## 7. 隐私与认证说明
 
 - **不上传、不遥测、无外链**：严格 CSP（`default-src 'self'`、`connect-src 'self'`）、Host 白名单防 DNS 重绑定、无 CORS、内置引擎全程离线。
 - **ISO/IEC 27001 & 27701**：软件按这两个标准的管理与技术控制域设计并完成自评，但**认证必须由认可的第三方认证机构对运营组织审核后签发**。当前版本**尚未取得证书**，`compliance/certificate.json` 中 `status` 为 `not_certified`，界面如实显示「待认证机构签发」，不展示虚构证书编号。详见 [`SECURITY.md`](SECURITY.md) 与 [`docs/compliance-self-assessment.md`](docs/compliance-self-assessment.md)。
 
 ---
 
-## 7. 测试
+## 8. 测试
 
 ```bash
 npm run test:go   # Go 版：引擎单测 + HTTP 接口回归（子进程转换、上传限额、取消、压缩包、桥接、临时文件清理）
@@ -155,18 +202,53 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 
 端到端测试覆盖：首屏渲染、单位策略与网格型 STEP 告知、适用模型说明、STL 转换与三维预览、STEP 下载、IGES 转换、ZIP 打包与导入、>100 MB 拦截、大文件确认弹窗、桥接引擎提示、继续转换、转换记录、认证状态诚实展示、彻底清除、窄屏布局与控制台报错。
 
+> `test:go` 需要 `go-backend/dist/OpenShapeBridge.exe` 已编译（接口测试用它做子进程）；没有 exe 时会静默跳过 `internal/server` 的测试，所以先 `npm run build:go`。
+
 ---
 
-## 8. 开源许可证与文档
+## 9. 开源许可证与文档
 
 - 项目自身采用 **Apache License 2.0**（`LICENSE`、`NOTICE`）。
 - 第三方依赖清单、许可证文本与 OCCT 的 LGPL 2.1 + Open CASCADE Exception 声明见 `docs/third-party-notices.md` 与 `licenses/`。
+- **全部文档的索引与按角色的阅读路线**：[`docs/README.md`](docs/README.md)。
+- 项目结构说明（每个文件的作用、依赖关系、扩展点）：[`docs/project-structure.md`](docs/project-structure.md)。
 - Go 版后端与 OpenCascade 运行库的说明见 `docs/go-backend.md`。
 - 格式兼容矩阵：`docs/format-matrix.md`；测试基线与代表性样本验收报告：`docs/test-baseline.md`（原始数据 `docs/acceptance-results.json`）；合规自评：`docs/compliance-self-assessment.md`。
 
 ---
 
-## 9. 已知限制
+## 10. 常见问题
+
+**转出来的 STEP 在 CAD 里是一堆三角面，不能改尺寸？**
+这是预期行为。STL 只保存三角网格，不含原始 CAD 的曲面、约束与特征历史。本软件做的是把网格封装为 B-Rep 实体（相邻共面三角形会合并成一个面），不是从网格重建参数化模型。需要可编辑特征请回到原始 CAD 文件。
+
+**STL 导入后尺寸不对？**
+STL 不携带单位。请在工作台顶部选择「STL 源坐标单位」（默认毫米）；输出统一为毫米并按比例换算。若源文件是英寸，选英寸后坐标会放大 25.4 倍。
+
+**为什么 SLDPRT / X_T 转不了？**
+这些是商业 CAD 的专有格式，开源内核无法解码。需要你在本机接入拥有合法授权的转换引擎（如 DATKIT CrossManager Advanced），方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。本软件不捆绑也不破解任何商业内核，未接入时会明确报错而不是生成假文件。
+
+**转出的 STEP 提示「曲面壳体」而不是「实体」？**
+源网格有开放边（破洞）、非流形边或法向不一致的面，无法构成封闭实体。软件如实输出壳体并给出提示。请在建模软件中修补网格后重试。
+
+**文件超过 100 MB 怎么办？**
+这是为保证本机稳定设定的硬上限。请先在建模软件中减面（Decimate）或拆分模型。上限可在环境变量 `CX_MAX_STL_TRIANGLES` 与代码常量中调整，但更大的模型可能耗尽内存。
+
+**点「重试」后提示「找不到对应的上传文件」？**
+服务重启或超过 24 小时保留期后，服务端的暂存副本已被清理。现在重试会自动用内存中的源文件重新上传；如果页面已刷新（源文件不在内存了），请重新拖入文件。
+
+**任务卡在「转换中」很久？**
+单任务默认 180 秒超时（桥接 300 秒），到时子进程会被强制终止并标为失败，队列继续处理下一个。大模型可在环境变量 `CX_CONVERT_TIMEOUT_MS` 中放宽。
+
+**怎么彻底删除留在本机的文件？**
+「隐私与安全」页 → 「一键彻底清除」，立即删除全部输入副本、输出、临时文件与历史记录。不操作的话，成功任务的输入在完成时即删除，其余文件 24 小时后自动清理。
+
+**能部署到服务器给团队用吗？**
+当前版本刻意只监听 `127.0.0.1`，是单机桌面工具。网页版是路线图的第二阶段，需要另行评估服务器资源、多用户隔离与并发限制。
+
+---
+
+## 11. 已知限制
 
 1. STL 转出的 STEP 是**平面片 B-Rep**：相邻且共面的三角面会合并为多边形 `ADVANCED_FACE`，边界边与顶点仍逐条保留以维持 `CLOSED_SHELL` 拓扑；几何与网格一致，但不还原原始参数化 NURBS 曲面；封闭网格输出 `MANIFOLD_SOLID_BREP` 实体，开放网格输出开放曲面壳体并给出质量提示。
 2. 原生 CAD 格式（SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM）依赖用户自备合法授权的本机转换引擎；装配层级与参数特征是否保留取决于该引擎。

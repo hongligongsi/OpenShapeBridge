@@ -18,10 +18,22 @@ import { useApp } from '../state/AppContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatBytes, formatFullDateTime } from '../lib/format';
 
-/** 隐私与安全：如实展示本机处理架构、控制项、认证状态与数据保留策略。 */
+/**
+ * 隐私与安全页：如实展示本机处理架构、控制项、认证状态与数据保留策略。
+ *
+ * 这个页面的设计原则是「只显示服务端此刻的真实状态，不写宣传文案」：
+ *   - 监听地址、Host 校验、CSP、遥测等全部来自 GET /api/security/posture 的实时返回，不是硬编码。
+ *   - 认证状态只认 compliance/certificate.json；未认证就显示「待认证机构签发」，不展示虚构编号。
+ *   - 本地数据占用是实际扫描目录得到的数字，用户能看见「确实有 / 确实没有」文件留在本机。
+ *   - 「彻底清除」是不可逆操作，必须经 ConfirmDialog 二次确认。
+ *
+ * 它是 SECURITY.md 里每一条承诺的可视化对照——改安全机制时记得同步这里的文案与 SECURITY.md。
+ */
 export function Privacy() {
   const { posture, postureLoading, refreshPosture, clearAll, notify, caps } = useApp();
+  /** 确认框开关；清除动作只在用户明确点「确认」后才执行。 */
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** 正在清除 / 正在刷新：禁用对应按钮，防止重复点击。 */
   const [clearing, setClearing] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -31,6 +43,10 @@ export function Privacy() {
     setRefreshing(false);
   };
 
+  /**
+   * 执行彻底清除。clearAll（AppContext）会调 POST /api/maintenance/clear，成功后服务端广播 reset 事件，
+   * 工作台与记录页的列表随之清空。失败时保留确认框让用户知道没成功。
+   */
   const handleClear = async () => {
     setClearing(true);
     const ok = await clearAll();
@@ -39,6 +55,7 @@ export function Privacy() {
     if (!ok) notify('error', '清除未完成', '请确认本机服务仍在运行后重试。');
   };
 
+  // 姿态数据未到时显示加载态；加载过但失败则显示「暂时无法读取」而不是空白卡片。
   if (!posture) {
     return (
       <div className="page privacy">
@@ -120,7 +137,7 @@ export function Privacy() {
             </div>
             <div>
               <dt><CircleDashed size={14} /> 内置引擎联网</dt>
-              <dd>{runtime.builtinEngineNetworkAccess ? '存在' : '无（OpenCascade 以 WASM 在本机子进程运行）'}</dd>
+              <dd>{runtime.builtinEngineNetworkAccess ? '存在' : '无（转换引擎在本机子进程内离线运行）'}</dd>
             </div>
           </dl>
           <p className="fine-print"><Info size={13} /> {runtime.note}</p>

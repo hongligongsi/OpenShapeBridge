@@ -9,6 +9,17 @@ import { copyText, formatBytes, formatDuration, shortHash, triggerDownload } fro
 import { useApp } from '../state/AppContext';
 import type { FormatKey, JobResult } from '../types';
 
+/**
+ * 预览弹窗要展示的一个文件。由 Workbench 的 openPreview() 从一行 WorkbenchItem 组装。
+ *   - name / formatKey / formatLabel / size：文件基本信息。
+ *   - file：浏览器内存中的源文件；为 null 时只显示信息与下载入口、不渲染三维视图。
+ *     从压缩包解出的条目、或非 STL 格式（IGES / STEP / 原生 CAD）都是 null——本组件只会渲染 STL。
+ *   - statusLabel / tone：状态文案与色调（done / error / progress / ready），决定顶部徽标样式。
+ *   - result：转换结果摘要（已完成时），用于显示面数、引擎、指纹、质量提示。
+ *   - errorMessage：失败原因（失败时）。
+ *   - localTriangles：浏览器端预估的面数（转换前显示用）。
+ *   - downloadUrl / durationMs：下载地址与耗时（已完成时）。
+ */
 export interface PreviewTarget {
   name: string;
   formatKey: FormatKey;
@@ -24,13 +35,33 @@ export interface PreviewTarget {
   durationMs?: number | null;
 }
 
+/** StlViewer 解析完成后回报给父组件的统计，显示在预览弹窗的信息区。 */
 interface ViewerStats {
   triangles: number;
   vertices: number;
+  /** 包围盒三轴尺寸（STL 源坐标单位，不是毫米——预览只负责看形状，单位换算是转换阶段的事）。 */
   dims: [number, number, number];
 }
 
-/** 用 Three.js 在本地渲染 STL 预览；文件内容不会离开浏览器。 */
+/**
+ * 用 Three.js 在本地渲染 STL 预览；文件内容不会离开浏览器。
+ *
+ * 这个函数（以及整个 three.js 依赖，约 500 KB）只在本组件里用，而本组件是 React.lazy 懒加载的——
+ * 用户不点「预览」就永远不会下载这部分代码。
+ *
+ * 生命周期：useEffect 在 file 变化时重新解析并建场景；cleanup 负责 cancel 动画帧、断开 ResizeObserver、
+ * 释放 WebGL 资源与 DOM。disposed 标志处理「解析过程中组件已卸载 / file 已变化」的竞态：
+ * await file.arrayBuffer() 回来后先检查 disposed，是就不再碰场景。
+ *
+ * 渲染参数的取舍：
+ *   - 像素比上限 2：高 DPI 屏上不至于渲染 4 倍像素却看不出差别。
+ *   - ACES 色调映射 + sRGB 输出：浅灰金属在浅色背景上有层次，不会一片死白。
+ *   - 轮廓线只在面数 ≤ 120,000 时画：EdgesGeometry 对大模型很慢，而且面多了线也看不清。
+ *   - 自动旋转在用户一拖动就关掉（controls 的 start 事件）：不要跟用户抢控制权。
+ *
+ * @param file 要渲染的二进制或 ASCII STL 文件
+ * @param onStats 解析完成后的统计回调；解析失败时不调用，组件显示错误信息
+ */
 function StlViewer({ file, onStats }: { file: File; onStats: (stats: ViewerStats) => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');

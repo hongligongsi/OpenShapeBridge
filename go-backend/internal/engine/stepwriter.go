@@ -69,7 +69,7 @@ func fmtStepReal(value float64) string {
 
 // escStepString 把任意字符串转义成可以安全放进 STEP 单引号字符串字面量的形式。
 //
-// STEP 字符串用单引号包裹，内部的单引号要双写（''）表示转义；此外 STEP 文件的
+// STEP 字符串用单引号包裹，内部的单引号要双写（”）表示转义；此外 STEP 文件的
 // HEADER 段按标准只允许 ASCII 可打印字符，所以非 ASCII 字符（中文文件名、控制字符等）
 // 一律替换成下划线。中文文件名在下载时仍会保留（由 HTTP 层的 downloadName 负责），
 // 这里只是为了保证文件本身能被严格的解析器读入。

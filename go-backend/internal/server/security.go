@@ -1,3 +1,15 @@
+// security.go 构建「隐私与安全」页（/privacy）展示的全部信息：运行时姿态、策略上限、检查项、
+// ISO 控制域映射与认证状态。
+//
+// 这个文件的核心原则是「诚实」：
+//   - 每一条检查项（checks）描述的都必须是代码里真实存在的机制，不能写没落实的承诺。
+//     例：「仅回环地址监听」对应 app.go 的 Host 校验；「零遥测」对应代码里根本没有网络上报调用。
+//   - 认证状态只认 compliance/certificate.json。没有真实证书就显示「待认证机构签发」，
+//     绝不生成假的证书编号——ReadCertificate 里有一段专门的逻辑防止配置文件「声称已认证但材料不全」。
+//   - 控制项映射（controls）里 implemented=false 的条目如实标注：组织治理类材料（风险评估、内部审核等）
+//     是运营方的责任，软件本身做不到，就不假装做到。
+//
+// 对应的前端类型是 src/types.ts 的 Posture / CheckItem / ControlItem / CertificateInfo。
 package server
 
 import (
@@ -12,12 +24,17 @@ import (
 )
 
 // 单二进制内嵌默认认证登记；外部 compliance/certificate.json 优先，确保更新证书无需重编译。
+// 构建时 go:embed 要求 certificate.json 与本文件同目录，所以仓库里有一份副本在 internal/server/ 下。
 //
 //go:embed certificate.json
 var embeddedCert embed.FS
 
+// fallbackStatement 是没有任何证书信息时的默认声明文案。措辞刻意明确：「尚未取得证书」，
+// 而不是模糊的「符合标准」。
 const fallbackStatement = "本软件按 ISO/IEC 27001 与 ISO/IEC 27701 的控制域进行设计与自评；认证须由认可的第三方认证机构对运营组织审核后签发。当前版本尚未取得证书。"
 
+// defaultCertificate 返回「未认证」状态的完整登记：所有证书字段为 nil，只有标准名、状态与声明。
+// 用 map 而不是 struct：这个结构要和 JSON 文件合并（ReadCertificate），map 合并更直接。
 func defaultCertificate() map[string]any {
 	return map[string]any{
 		"standard":          "ISO/IEC 27001 & ISO/IEC 27701",
@@ -34,6 +51,19 @@ func defaultCertificate() map[string]any {
 
 // ReadCertificate 读取认证登记。ISO/IEC 证书只能由第三方机构签发，
 // 没有真实编号与机构信息时一律按「未认证」展示，绝不自动生成证书。
+//
+// 查找顺序（先找到的生效）：
+//  1. CX_CERT_FILE 环境变量指向的文件（部署时不想把证书放进固定位置）。
+//  2. 可执行文件同级的 compliance/certificate.json（发行包的常规位置）。
+//  3. 当前工作目录下的 compliance/certificate.json（从仓库根目录运行时）。
+//  4. 编译期内嵌的副本（以上都没有时的兜底）。
+//
+// 读到后与默认值合并（文件里有的字段覆盖默认值），然后做一致性修正——这是防「配置错误导致虚假宣称」的关键：
+//   - 若 status 写的是 "certified"，但 certificateNumber / certificationBody / validUntil / scope 任一缺失，
+//     强制降级为 "not_certified"（或 "in_progress"）。证书不能只有一句话，得有编号、机构、有效期和范围。
+//   - statusLabel 为空时按 status 给默认文案（「待认证机构签发」或「已认证」）。
+//
+// 文件不存在、无法解析或为空 → 返回默认的未认证登记。本函数永不返回 nil。
 func ReadCertificate() map[string]any {
 	fallback := defaultCertificate()
 	var raw []byte
@@ -91,6 +121,14 @@ func ReadCertificate() map[string]any {
 	return merged
 }
 
+// buildControlMapping 返回 ISO/IEC 27001 & 27701 控制域与本软件功能的对应表，显示在隐私页的「控制项」区。
+//
+// 每一项的 id 是标准里的控制域编号（A.5 信息策略 / A.8 技术安全 / PIMS 隐私信息管理），
+// implemented 标记本软件是否落实了该项。前六项是软件能做且已做到的；最后一项 implemented=false 是刻意的：
+// 认证审核需要的组织治理材料（适用范围声明、风险评估、内部审核、管理评审）是运营方的责任，
+// 软件做不了，如实标注比全部打勾更可信。测试 TestPostureAndStats 会断言至少有一项是 false。
+//
+// 改动这里的文案时要同步 docs/compliance-self-assessment.md。
 func buildControlMapping() []map[string]any {
 	return []map[string]any{
 		{"id": "A.5 / 数据最小化", "title": "只保留完成任务所需的最少数据",
@@ -111,7 +149,18 @@ func buildControlMapping() []map[string]any {
 }
 
 // BuildPosture 生成「隐私与安全」页使用的运行时姿态快照。
-// data 为本地数据统计摘要（LocalDataSummary 或其映射形式），原样透传给页面。
+//
+// 参数：
+//   - port：实际监听的端口（从连接的本地地址取，不是配置值——端口被占用时会顺延）。
+//   - data：本地数据统计摘要（Manager.LocalDataSummary 的返回值），原样透传给页面展示占用情况。
+//
+// 返回的 map 直接作为 /api/security/posture 的 posture 字段，结构见 src/types.ts 的 Posture。
+// 五个区块：runtime（运行时事实）、policy（上限数值）、checks（检查项，全部 ok=true——
+// 它们描述的是已经落实的机制，若哪天某个机制被移除，这里要同步改成 false 而不是删掉检查项）、
+// certificate（ReadCertificate 的结果）、controls（控制域映射）、data。
+//
+// runtime.note 那句「若接入第三方桥接命令，其行为由接入方负责」是必要的边界说明：
+// 本软件能保证自己的引擎离线，但用户自己接的 CrossManager 会不会联网，本软件管不到。
 func BuildPosture(port int, data any) map[string]any {
 	retention := config.RetentionHours
 	checks := []map[string]any{
@@ -156,6 +205,7 @@ func BuildPosture(port int, data any) map[string]any {
 	}
 }
 
+// itoa 是整数转十进制字符串的手写实现，功能等价于 strconv.Itoa。
 func itoa(n int) string {
 	if n == 0 {
 		return "0"
@@ -175,11 +225,13 @@ func itoa(n int) string {
 	return string(b)
 }
 
+// formatHours 把保留小时数格式化为展示用字符串（24 → "24"，0.5 → "0.5"）。
 func formatHours(v float64) string {
 	s := strconvFormatFloat(v)
 	return s
 }
 
+// strconvFormatFloat 把浮点数转成 JSON 风格的字符串：整数不带小数部分，非整数用标准 JSON 序列化。
 func strconvFormatFloat(v float64) string {
 	// 整数小时直接输出整数形式，与 JS 数字序列化保持一致。
 	if v == float64(int64(v)) {

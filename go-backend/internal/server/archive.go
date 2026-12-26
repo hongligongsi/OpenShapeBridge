@@ -203,6 +203,10 @@ func find7za() string {
 	return ""
 }
 
+// run7za 执行一次 7za 命令并返回标准输出。
+// 超时 120 秒：恶意或损坏的压缩包可能让 7za 卡住，不能让它无限期占着这个请求。
+// 失败时区分超时（E_ARCHIVE_TIMEOUT，408）与其他（E_ARCHIVE_CORRUPTED，400，stdout 原样带回去供排查）。
+// 找不到 7za.exe 时由 find7za 返回空串，这里报 E_ARCHIVE_ENGINE 并提示用户安装或指定路径。
 func run7za(args ...string) (string, error) {
 	bin := find7za()
 	if bin == "" {
@@ -273,6 +277,14 @@ func parse7zList(output string) ([]archiveEntry, error) {
 	return entries, nil
 }
 
+// read7zaEntries 处理 RAR / 7Z：先列清单、校验，再真正解压到临时目录读回。
+//
+// 为什么不像 ZIP 那样直接读：7za 没有库接口，只能走命令行；而「先列清单再解压」让整包级校验
+// （数量、嵌套、总大小）在解压之前就能拦下大多数恶意包，不必先把炸弹解出来。
+//
+// 解压目标是一个随机的系统临时目录（defer RemoveAll），解完只读回校验通过的文件进内存，
+// 临时目录随即删除。这是 RAR / 7Z 比 ZIP 多一次磁盘往返的代价。
+// 读回后再按真实字节数检查一次单文件上限（清单里的 Size 是声明值）。
 func read7zaEntries(archivePath string) ([]archiveEntry, error) {
 	listing, err := run7za("l", "-slt", "-ba", archivePath)
 	if err != nil {
@@ -315,6 +327,17 @@ func read7zaEntries(archivePath string) ([]archiveEntry, error) {
 	return files, nil
 }
 
+// registerExtracted 把解出的每个文件登记为暂存文件，这是「部分成功」语义的落点。
+//
+// 对每个条目：按扩展名识别格式 → 不支持的进 rejected（E_UNSUPPORTED_FORMAT）→ 空文件进 rejected
+// → 写到 uploads/<随机id>.<ext>（与普通上传完全相同的落盘方式，用随机 id 而不是包内文件名）
+// → 算 SHA-256 → RegisterFile 登记 → 进 registered。
+//
+// 包内路径的目录部分被丢弃，只用 Base 作为显示名（"models/gear.stl" → "gear.stl"）：
+// 暂存区是扁平的，同名文件靠随机 id 区分，不会互相覆盖。
+// 单个条目写盘失败不影响其他条目，进 rejected 即可。
+//
+// 返回两个切片：可转换文件的公开记录（前端会为每个创建任务）与被拒绝条目的说明（前端显示在「未加入队列」）。
 func registerExtracted(m *Manager, files []archiveEntry, archiveName string) ([]map[string]any, []map[string]any) {
 	registered := make([]map[string]any, 0, len(files))
 	rejected := make([]map[string]any, 0)
@@ -364,6 +387,16 @@ func registerExtracted(m *Manager, files []archiveEntry, archiveName string) ([]
 }
 
 // ExtractArchive 解包 ZIP / RAR / 7Z，逐项校验并登记为普通上传文件。
+//
+// 参数：archivePath 是已落盘的压缩包路径（调用方 handleArchive 负责上传与事后删除）；
+// archiveName 只用来取扩展名决定走哪条路径。
+//
+// 返回 registered（已登记、可创建任务的文件）与 rejected（被拒绝的条目及原因）；整包级失败返回 error。
+// 调用方 handleArchive 把三者原样写进 HTTP 响应：{files, rejected} 或错误。
+//
+// 流程：按扩展名分发到 readZipEntries 或 read7zaEntries → validateArchiveEntries 整包校验
+// → registerExtracted 逐项登记。注意 ZIP 路径在 readZipEntries 内部已经做过一遍单文件大小检查，
+// validateArchiveEntries 是第二道，两道都用是为了让 7za 路径与 ZIP 路径的校验口径一致。
 func ExtractArchive(m *Manager, archivePath, archiveName string) ([]map[string]any, []map[string]any, error) {
 	ext := engine.ExtOf(archiveName)
 	if !engine.ARCHIVE_EXTS[ext] {

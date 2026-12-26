@@ -9,14 +9,30 @@ import { HistoryPage } from './pages/History';
 import { Privacy } from './pages/Privacy';
 import { useApp } from './state/AppContext';
 
-/** 切换页面时回到顶部，避免长列表滚动位置残留。 */
+/**
+ * 路由变化时把页面滚回顶部。
+ * 没有它的话，从「转换记录」的长列表底部切到「工作台」，新页面会停在同样的滚动位置，看起来像空白。
+ */
 function ScrollToTop() {
   const { pathname } = useLocation();
   useEffect(() => { window.scrollTo({ top: 0, behavior: 'auto' }); }, [pathname]);
   return null;
 }
 
-/** 应用外壳：左侧固定导航 + 右侧内容区 + 全局浮层。 */
+/**
+ * 应用外壳：左侧固定导航 + 右侧内容区 + 全局浮层。
+ *
+ * 三个路由对应三个页面，未知路径重定向到工作台：
+ *   /          工作台（主页）：添加文件、转换、下载
+ *   /history   转换记录：全部任务的列表、筛选、重新下载
+ *   /privacy   隐私与安全：运行时姿态、认证状态、一键清除
+ *
+ * 启动门禁：能力表（caps）到达之前不渲染任何页面，而是显示启动画面或错误页。
+ * 因为所有页面都依赖 caps 里的格式表、限额、单位选项——没有它渲染出来的页面是残缺的。
+ * 加载失败（服务没启动）时给出明确的「请先 npm start」提示和重试按钮，而不是白屏。
+ *
+ * 注意 <App> 本身不包 <AppProvider>：那在 main.tsx 里。这里假定 useApp() 总能拿到上下文。
+ */
 export function App() {
   const { caps, capsError } = useApp();
 
