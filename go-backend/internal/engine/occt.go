@@ -1,6 +1,22 @@
 package engine
 
 /*
+occt.go 是 CGO 绑定层的 Go 一侧；C++ 一侧在 occt_bridge.cpp。
+
+为什么要经 CGO 而不是自己实现：IGES 与 STEP 的解析、写出、三角化都是 OpenCascade（OCCT）几十年积累
+的 C++ 代码，自己写不现实。Go 没有官方 OCCT 绑定，所以用 CGO 直接链接本机 DLL。
+
+与 C++ 侧的约定（所有四个函数都遵循）：
+  - 入参路径用 C 字符串（CString 分配、defer free）；调用方必须保证路径存在 / 可写。
+  - 出参 err 是调用方提供的缓冲区（errLen 字节），C++ 侧失败时往里写一个错误码字符串
+    （如 "E_IGES_READ"），Go 侧据此映射成面向用户的中文 ConversionError。
+    用错误码字符串而不是数字：错误种类会增加，字符串比魔法数字可读，且两侧不用同步一个枚举。
+  - 返回值 rc：0 成功，非 0 失败。
+  - 这一层不做任何业务判断，只做「调用 + 错误码翻译」；业务逻辑（读进度、校验、组装结果）在上层函数。
+
+编译要求：需要 OCCT 头文件（CGO_CXXFLAGS 由构建脚本注入 -I<occt>/include/opencascade）
+与导入库（CGO_LDFLAGS 注入 libTK*.dll.a）。运行期需要同目录的 libTK*.dll。
+
 #cgo CXXFLAGS: -std=c++17
 #include <stdlib.h>
 
@@ -18,7 +34,10 @@ import (
 	"unsafe"
 )
 
-// OcctVerifyResult 是 OpenCascade 独立回读 STEP 的结果。
+// OcctVerifyResult 是 OpenCascade 独立回读 STEP 的结果（用 OCCT 的 BRepCheck 之类的内核能力，而不只是正则）。
+//   - Faces：面数。
+//   - ShapeType：OCCT 的 TopAbs_ShapeEnum，2 = TopAbs_SOLID（实体），其余值为壳 / 面 / 边等。
+//   - IsSolid：ShapeType == 2 的便捷布尔。
 type OcctVerifyResult struct {
 	Faces     int
 	ShapeType int // TopAbs_SOLID = 2
@@ -26,6 +45,10 @@ type OcctVerifyResult struct {
 }
 
 // OCCTResult 是 OpenCascade 读取输入并重写为 STEP 的结果摘要（IGES 与 STEP 输入共用）。
+// 由 ConvertIGESToStep / ConvertStepToStep 填充，再经 worker.go 的 occtWorkerResult 组装进任务结果。
+//   - Engine：固定 "OpenCascade (CGO 原生内核)"，前端据此显示引擎名。
+//   - Faces / Closed / Representation：来自 VerifyStepFile 的回读结论。
+//   - Bytes / SHA256：输出文件大小与指纹（来自磁盘，不是内存）。
 type OCCTResult struct {
 	Engine         string
 	Faces          int
@@ -36,7 +59,11 @@ type OCCTResult struct {
 }
 
 // OcctIgesToStep 通过本机 OpenCascade C++ 库读取 IGES 并写出 STEP AP214。
-// 返回错误码映射为与 Node 版一致的中文可展示错误。
+// inPath / outPath 是绝对路径。失败时把 C++ 侧的错误码翻译成中文可展示错误：
+//   - E_IGES_READ (400)：文件读不进来（损坏、不是 IGES）。
+//   - E_IGES_TRANSFER (400)：读进来了但没有三维几何（只有曲线、点、注释）。
+//   - E_STEP_WRITE (500)：写出失败。
+//   - E_IGES_ENGINE (500)：其他内核错误，括号里带原始错误码供排查。
 func OcctIgesToStep(inPath, outPath string) error {
 	cin := C.CString(inPath)
 	cout := C.CString(outPath)
@@ -94,7 +121,14 @@ func OcctStepToStep(inPath, outPath string) error {
 }
 
 // OcctExportFromStep 读取中间 STEP 并按目标格式写出（IGES / STL / WRL / DXF）。
-// 返回三角面数（仅网格类输出有效）与错误。
+//
+// 这是「非 STP 输出」的后半段（前半段是 produceStep 产出中间 STEP，见 worker.go）。
+// format 是 OutputFormat.Key；商业格式（X_T / SAT / 3DM / C4D）不走这里，走 bridge.go。
+// 网格类输出（STL / WRL / DXF）会由 OCCT 对模型做三角化，返回值 triangles 是三角化后的面数，
+// 供前端显示「输出 N 三角面」；IGES 是精确曲面格式，不三角化，返回 0。
+//
+// 错误码：E_STEP_READ / E_STEP_EMPTY（中间文件问题，通常是源文件就没有三维几何）、
+// E_IGES_WRITE（模型含 IGES 无法表达的元素）、E_OUTPUT_WRITE（其他）。
 func OcctExportFromStep(inPath, outPath, format string) (int, error) {
 	cin := C.CString(inPath)
 	cout := C.CString(outPath)
@@ -125,6 +159,10 @@ func OcctExportFromStep(inPath, outPath, format string) (int, error) {
 }
 
 // OcctVerifySolid 用 OpenCascade 独立回读 STEP 并检查是否为封闭实体。
+// 与 VerifyStepFile（正则统计关键字）的区别：这里是真正的内核级回读——OCCT 会完整解析文件并判断
+// 顶层形状类型，能发现「关键字齐全但拓扑错误」的情况。目前主要在测试里用（occt_test.go），
+// 用来证明自研写出器的输出能被 OCCT 当作实体读回；生产路径为了速度只用 VerifyStepFile。
+// 回读失败返回 E_STEP_VERIFY（500），错误信息带 C++ 侧的原始描述。
 func OcctVerifySolid(path string) (*OcctVerifyResult, error) {
 	cpath := C.CString(path)
 	defer C.free(unsafe.Pointer(cpath))
@@ -141,6 +179,14 @@ func OcctVerifySolid(path string) (*OcctVerifyResult, error) {
 
 // ConvertIGESToStep 使用本机 OpenCascade C++ 库把 IGES/IGS 转为 STEP AP214。
 // IGES 通常以曲面/壳体为主，这里按原样转写，不强行缝合为封闭实体。
+//
+// 流程：调内核 → 读回文件做结构校验 → 算指纹 → 组装摘要。
+// 进度：全程 emit(nil, …)，即只报阶段不报百分比——OCCT 不提供可度量的进度，
+// 与其编一个假数字不如显示不定进度条（需求 §4.3：不伪造百分比）。
+//
+// 校验失败时的一个细节：若输出里连 ADVANCED_FACE 都没有，说明不是写出器的问题，
+// 而是源 IGES 本身只有曲线、点或二维图形——这种情况单独报 E_IGES_EMPTY_GEOMETRY（400）并给出
+// 「请确认导出的是三维曲面/实体」的提示，比笼统的「写出失败」有用得多。
 func ConvertIGESToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (*OCCTResult, error) {
 	if emit == nil {
 		emit = func(*int, string, string) {}
@@ -180,6 +226,8 @@ func ConvertIGESToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (
 
 // ConvertStepToStep 使用本机 OpenCascade 把 STEP/STP 读入后按 STEP AP214 重新写出。
 // 几何保持不变，仅统一文件结构与版本（适合把 AP203 等输入规范化为 AP214）。
+// 结构与 ConvertIGESToStep 完全平行：调内核 → 校验 → 指纹 → 摘要；校验失败时同样区分「源文件没有三维几何」。
+// 用途是「规范化 + 顺带校验源文件可读」：用户拿到的是一个已知能被 OCCT 读入、AP214 结构的干净文件。
 func ConvertStepToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (*OCCTResult, error) {
 	if emit == nil {
 		emit = func(*int, string, string) {}
@@ -216,6 +264,8 @@ func ConvertStepToStep(inputPath, tempOutputPath string, emit ProgressEmitter) (
 	}, nil
 }
 
+// containsASCII 报告 s 是否包含子串 sub，功能等价于 strings.Contains（纯 ASCII 子串，无编码问题）。
+// s 可能是几十 MB 的文件内容，这里是 O(n) 单遍扫描；它只在校验失败的路径上被调用，不影响正常流程性能。
 func containsASCII(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {

@@ -1,4 +1,19 @@
 // Package config 集中管理运行时上限与本地路径，与 Node 版 server/config.mjs 保持完全一致。
+//
+// 两类配置：
+//
+//  1. 常量（const 块）：需求硬约束或产品决策，改了要重新编译。前端通过 /api/capabilities 拿到它们的值
+//     来渲染界面（如「单文件 ≤ 100 MB」），所以改这里等于改了用户看到的承诺，README 也要同步。
+//
+//  2. 环境变量覆盖（var 块）：运维 / 高级用户可在不改代码的前提下调整的运行时参数。
+//     在进程启动时读一次（包初始化），运行中改环境变量不生效，需要重启服务。
+//     非法值（非数字、≤0）一律回落到默认值而不报错——配置错了不该让服务起不来。
+//
+// 与 Node 版的同步义务：server/config.mjs 是同名常量的 Node 实现，两版的值必须一致
+// （历史例外：Node 版 MAX_STL_TRIANGLES 默认 300,000，因为其 WASM 引擎内存压力更大）。
+// 改任何一项都要看一眼另一边。
+//
+// 完整的环境变量清单（含 engine 包读取的那些）见 docs/project-structure.md §11.1。
 package config
 
 import (
@@ -8,31 +23,54 @@ import (
 )
 
 const (
-	AppName    = "OpenShapeBridge"
+	// AppName 是展示给用户的产品名（启动横幅、/api/health、/api/capabilities）。
+	AppName = "OpenShapeBridge"
+	// AppVersion 是版本号，同时出现在 package.json 与启动横幅里。发新版时两处一起改。
 	AppVersion = "1.0.0"
 
 	// 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。
+	// 两道防线：streamUpload 先看声明的 Content-Length，再边读边计数——客户端可能谎报长度。
+	// 前端在浏览器里也按同一上限预检（limits.maxFileBytes），被拦的文件一个字节都不发。
 	MaxFileMB    = 100
 	MaxFileBytes = MaxFileMB * 1024 * 1024
 
-	// 超过该体积即提示「文件较大，转换耗时更长」。
+	// 超过该体积即提示「文件较大，转换耗时更长」。只是提醒，不是拒绝——用户确认后照常转换。
+	// 前端把整批候选文件里 ≥ 此值的挑出来走确认弹窗（Workbench 的 pendingLarge）。
 	LargeFileMB    = 20
 	LargeFileBytes = LargeFileMB * 1024 * 1024
 
 	// 单次最多同时添加 24 个文件，避免浏览器与队列过载。
+	// 前端 handleFiles 与后端 CreateJobs 各校验一次。压缩包不占这个名额（它有自己的 MaxArchiveFiles）。
 	MaxBatchFiles = 24
-	// 压缩包内文件数量上限（需求文档 §11 / §17.3）。
+	// 压缩包内文件数量上限（需求文档 §11 / §17.3）。超过则整包拒绝。
 	MaxArchiveFiles = 50
-	// 压缩包解压后总字节上限，防止压缩炸弹。
+	// 压缩包解压后总字节上限，防止压缩炸弹：一个 1 MB 的 zip 可以解出几 GB 的零字节文件。
+	// 300 MB ≈ 3 个满额文件的量，正常使用不会碰到。
 	MaxArchiveTotalBytes = 300 * 1024 * 1024
-	MaxHistory           = 200
+	// MaxHistory 是历史记录条数上限。超过后最旧的记录（连同其输出文件）被丢弃。
+	// 前端 AppContext 也按同一数字裁剪本地列表。
+	MaxHistory = 200
 
 	// 仅监听回环地址：不做局域网共享，也不暴露到公网。
-	Host        = "127.0.0.1"
+	// 这是安全模型的基石（见 server/app.go 的 isLoopbackHost），不要改成 0.0.0.0。
+	Host = "127.0.0.1"
+	// DefaultPort 是首选端口；被占用时 main.go 会自动向后尝试最多 12 个端口。
 	DefaultPort = 5178
 )
 
-// 可从环境变量覆盖的运行时参数。
+// 可从环境变量覆盖的运行时参数。每个变量的含义、默认值与适用范围：
+//
+//	CX_MAX_STL_TRIANGLES    STL 三角面上限。默认 2,000,000。合法值：正整数。调大会让超大模型耗尽内存。
+//	CX_RETENTION_HOURS      文件保留小时数。默认 24。合法值：正数（可带小数）。越小越隐私安全，但用户回来下载时文件可能已没了。
+//	CX_CONVERT_TIMEOUT_MS   单任务转换超时（毫秒）。默认 180,000（3 分钟）。到时子进程被强杀，任务标 E_TIMEOUT。
+//	CX_BRIDGE_TIMEOUT_MS    桥接任务超时（毫秒）。默认 300,000（5 分钟）。桥接要启动商业软件，给更长时间。
+//
+// 下面是 engine 包自己读的环境变量（不在这里，避免 config 依赖 engine）：
+//
+//	CX_COPLANAR_MERGE / CX_COPLANAR_COS / CX_COPLANAR_DIST_RATIO   共面合并开关与阈值（coplanar.go）
+//	CX_BRIDGE_CMD / CX_CROSSMANAGER_CMD / …                        桥接引擎配置（bridge.go）
+//	CX_7ZA_CMD                                                    7za.exe 路径（server/archive.go）
+//	CX_CERT_FILE                                                  认证登记路径（server/security.go）
 var (
 	// STL 三角面上限：默认 2,000,000 面，与「单文件 ≤ 100 MB」的体积上限对齐
 	// （100 MB 二进制 STL 约 2,097,152 面）。精简写出后每面约 0.72 KB STEP。
@@ -42,6 +80,7 @@ var (
 	BridgeTimeoutMs  = envPositiveInt("CX_BRIDGE_TIMEOUT_MS", 300000)
 )
 
+// envPositiveInt 读环境变量 key 并解析为正整数；未设置、非数字或 ≤0 时返回 fallback。
 func envPositiveInt(key string, fallback int) int {
 	v, err := strconv.Atoi(os.Getenv(key))
 	if err != nil || v <= 0 {
@@ -50,6 +89,7 @@ func envPositiveInt(key string, fallback int) int {
 	return v
 }
 
+// envPositiveFloat 是 envPositiveInt 的浮点版，用于允许小数的参数（如 0.5 小时的保留期）。
 func envPositiveFloat(key string, fallback float64) float64 {
 	v, err := strconv.ParseFloat(os.Getenv(key), 64)
 	if err != nil || v <= 0 {
@@ -58,7 +98,10 @@ func envPositiveFloat(key string, fallback float64) float64 {
 	return v
 }
 
-// DataDir 返回本地数据目录：默认位于可执行文件同级 .openshapebridge/，可用 CX_DATA_DIR 覆盖。
+// DataDir 返回本地数据目录的绝对路径。
+// 优先级：CX_DATA_DIR 环境变量 → 可执行文件同级的 .openshapebridge/ → 当前工作目录下的 .openshapebridge/。
+// 选「exe 同级」而不是用户目录（如 %APPDATA%）：这是个绿色软件，数据跟着程序走，拷走整个目录就带走了全部痕迹。
+// 目录本身由 server.NewManager 创建，这里只负责算路径。
 func DataDir() string {
 	if dir := os.Getenv("CX_DATA_DIR"); dir != "" {
 		return dir
@@ -71,6 +114,8 @@ func DataDir() string {
 	return filepath.Join(wd, ".openshapebridge")
 }
 
+// Port 返回首选监听端口：PORT 环境变量（正整数）或 DefaultPort。
+// 注意这只是起点，main.go 在端口被占时会继续尝试 port+1、port+2…。
 func Port() int {
 	return envPositiveInt("PORT", DefaultPort)
 }

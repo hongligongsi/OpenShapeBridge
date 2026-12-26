@@ -389,7 +389,12 @@ func maxInt(a, b int) int {
  *  流式 STEP 写出
  * ------------------------------------------------------------------ */
 
-// StepWriteResult 是写出结果的统计信息。
+// StepWriteResult 是 WriteFacetedStep 的产出摘要，字段会合并进任务结果的 result 展示给前端。
+//   - Bytes / SHA256：写出文件的字节数与指纹（在写的过程中同步算出，不需要再读一遍文件）。
+//   - Closed / Representation：是否封闭；"solid" 对应 MANIFOLD_SOLID_BREP，"surface" 对应 OPEN_SHELL。
+//   - Entities：写出的 STEP 实体总数（#1 到 #Entities），可用于估算复杂度。
+//   - Mesh / Coplanar：网格质量统计与共面合并统计（见 MeshStats、CoplanarStats）。
+//   - UnitScale / OutputUnit：实际应用的毫米换算系数与输出单位（固定 "mm"）。
 type StepWriteResult struct {
 	Bytes          int64         `json:"bytes"`
 	SHA256         string        `json:"sha256"`
@@ -402,12 +407,23 @@ type StepWriteResult struct {
 	OutputUnit     string        `json:"outputUnit"`
 }
 
+// stepLineWriter 是面向「一行一个 STEP 语句」的带缓冲写出器。
+//
+// 为什么要自己写而不用 bufio.Writer：
+//   - 它同时把字节数记在 bytes 里，写完直接得到文件大小，不用再 Stat；
+//   - 底层的 w 是 io.MultiWriter(file, hasher)，每刷一次缓冲就同步喂给 SHA-256，
+//     文件写完指纹也算完了，省掉一次完整读盘（大文件这一遍可能要几秒）；
+//   - 缓冲阈值 512 KB 是在「系统调用次数」与「内存占用」之间的折中，与 bufio 默认的 4 KB 相比
+//     对几十万行的 STEP 文件能把 write 调用减少两个数量级。
+//
+// 调用方通过 line 追加一行，缓冲满了会自动 flush；写出结束前必须再调一次 flush 把剩余内容推出去。
 type stepLineWriter struct {
 	w     io.Writer
 	buf   []byte
 	bytes int64
 }
 
+// line 追加一行文本（自动补换行）。返回值来自底层 Writer；缓冲未满时总是 nil。
 func (lw *stepLineWriter) line(s string) error {
 	lw.buf = append(lw.buf, s...)
 	lw.buf = append(lw.buf, '\n')
@@ -417,6 +433,7 @@ func (lw *stepLineWriter) line(s string) error {
 	return nil
 }
 
+// flush 把缓冲区内容写给底层 Writer，并把成功写入的字节数累加到 bytes。
 func (lw *stepLineWriter) flush() error {
 	if len(lw.buf) == 0 {
 		return nil
@@ -429,6 +446,14 @@ func (lw *stepLineWriter) flush() error {
 
 // faceIDs 保存每个平面片的 STEP 实体编号（不含原点与参考方向：二者直接复用顶点和边的实体）。
 // 一个平面片可能含外环与若干内环，因此 bound / loop / oe 均为按环存储的切片。
+//
+// STEP 实体之间靠 #编号 互相引用，而文件是流式写出的——写到面时需要引用边的编号，
+// 写到边时又需要引用顶点的编号。所以全部编号在写第一个字节之前就一次性分配好（见 WriteFacetedStep
+// 中的「实体编号预分配」），之后各段只管按编号输出，不必回头修改已写出的内容。
+//
+//   - dn / ax / plane / face：面的法向 DIRECTION、AXIS2_PLACEMENT_3D、PLANE、ADVANCED_FACE 的编号。
+//   - loops[li] / bounds[li]：第 li 个环的 EDGE_LOOP 与 FACE_BOUND 编号。
+//   - oe[li][j]：第 li 个环里第 j 条有向边的 ORIENTED_EDGE 编号。
 type faceIDs struct {
 	dn, ax, plane, face int
 	loops, bounds       []int
@@ -436,16 +461,41 @@ type faceIDs struct {
 }
 
 // edgeIDs 保存每条边的 STEP 实体编号；起点复用顶点 CARTESIAN_POINT，不重复写点。
+//   - dn：边方向的 DIRECTION；vec：单位 VECTOR；line：起点 + 方向构成的 LINE；curve：挂在上面的 EDGE_CURVE。
 type edgeIDs struct {
 	dn, vec, line, curve int
 }
 
 // WriteFacetedStep 把 STL 网格写成 STEP AP214（AUTOMOTIVE_DESIGN）文件。
-// 封闭网格输出 ADVANCED_BREP_SHAPE_REPRESENTATION + MANIFOLD_SOLID_BREP + CLOSED_SHELL；
-// 开放网格输出 MANIFOLD_SURFACE_SHAPE_REPRESENTATION + SHELL_BASED_SURFACE_MODEL + OPEN_SHELL。
-// 相邻共面三角面先合并为多边形 ADVANCED_FACE（见 coplanar.go），减少片内边与重复平面定义；
-// 边为携带 3D 直线几何的 EDGE_CURVE，不写可选的 PCURVE 参数曲线（可由 3D 边线重算参数），
-// 并复用顶点、边的实体，保证 OpenCascade / SolidWorks 等下游能读回封闭实体。
+//
+// 参数：
+//   - rawTriangles：ParseSTL 的产出，每 9 个 float64 为一个三角面，坐标为 STL 源单位。
+//   - outputPath：目标文件路径；父目录必须已存在，已有文件会被覆盖。为空时返回错误。
+//   - productName：用户上传的文件名，经 safeStepProductName 收敛后写入 PRODUCT 实体。
+//   - unitScale：源坐标 → 毫米的换算系数（1 表示已是毫米）。NaN / Inf / ≤0 一律按 1 处理。
+//     换算在建拓扑之前完成，这样焊接容差与输出坐标都基于毫米。
+//   - onProgress：进度回调，在整个写出过程中被调用若干次（0–100），传 nil 表示不关心进度。
+//
+// 返回写出摘要与 error。可能的 error：建拓扑失败（E_STL_FORMAT，全部退化）、
+// 创建 / 写入文件失败（磁盘满、无权限，为原始 os 错误）、file.Sync 失败。
+//
+// 输出的实体结构：
+//
+//	封闭网格：ADVANCED_BREP_SHAPE_REPRESENTATION → MANIFOLD_SOLID_BREP → CLOSED_SHELL → ADVANCED_FACE*
+//	开放网格：MANIFOLD_SURFACE_SHAPE_REPRESENTATION → SHELL_BASED_SURFACE_MODEL → OPEN_SHELL → ADVANCED_FACE*
+//
+// 每个 ADVANCED_FACE 对应一个经共面合并后的平面片（见 coplanar.go），有若干 EDGE_LOOP
+// （第 0 个是外环，其余是孔洞）；每条 ORIENTED_EDGE 引用一条 EDGE_CURVE，其 3D 几何是 LINE。
+//
+// 几个刻意的取舍：
+//   - 不写 PCURVE：参数曲线可由 3D 直线重算，省掉它能让文件体积减少约三分之一，OpenCascade 与
+//     SolidWorks 都能正常读回。
+//   - 顶点与边实体复用：每个顶点只写一个 CARTESIAN_POINT + VERTEX_POINT，每条边只写一个 EDGE_CURVE，
+//     多个面通过 ORIENTED_EDGE 的方向标志共享同一条边，而不是每个面各写一份。
+//   - 平面的原点与参考方向也复用顶点与边的实体，不为每个面单独写 AXIS2_PLACEMENT_3D 的三个点。
+//
+// 内存：所有坐标数据在 BuildMeshTopology 与 PlanCoplanarFaces 阶段常驻，写出阶段本身只占 512 KB 缓冲；
+// 百万面模型的峰值内存主要在拓扑与合并阶段。
 func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	unitScale float64, onProgress func(int, string)) (*StepWriteResult, error) {
 
@@ -461,6 +511,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		unitScale = 1
 	}
 	// 源 STL 坐标按用户声明的单位换算为毫米后，再统一建拓扑与写出 STEP。
+	// 只有系数不为 1 时才分配新切片：绝大多数任务都是毫米，省一次百万元素的拷贝。
 	scaled := rawTriangles
 	if unitScale != 1 {
 		scaled = make([]float64, len(rawTriangles))
@@ -472,6 +523,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	if err != nil {
 		return nil, err
 	}
+	// 共面合并：把相邻且共面的三角形归并为多边形平面片，同时给出哪些顶点 / 边仍在边界上（需要写出）。
 	plan := PlanCoplanarFaces(mesh, meshDiagonal(mesh.Verts))
 	verts, edges := mesh.Verts, mesh.Edges
 	keptVerts, keptEdges := plan.KeptVerts, plan.KeptEdges
@@ -480,6 +532,9 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	name := safeStepProductName(productName)
 
 	// —— 实体编号预分配：STEP 允许实体以任意顺序出现，先分配编号让流式写出无需回填。 ——
+	// 这里的 alloc 只是递增计数器；每类实体的编号范围在后面写各段时直接引用。
+	// 顺序：顶层上下文实体 → 每个顶点 2 个（点 + 顶点）→ 每条边 4 个（方向 / 向量 / 直线 / 边曲线）
+	//       → 每个面 4 个 + 每个环 2 个 + 每条有向边 1 个。
 	nextID := 0
 	alloc := func() int { nextID++; return nextID }
 	top := make(map[string]int, 24)
@@ -532,6 +587,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 	check := func(err error) error { return err }
 
+	// 无论成功失败都关闭文件；失败时由调用方（Manager.failJobLocked）负责删除半成品。
 	defer func() {
 		if file != nil {
 			_ = file.Close()
@@ -539,6 +595,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}()
 
 	// —— HEADER：明确 AP214 与毫米单位 ——
+	// FILE_SCHEMA 的 AUTOMOTIVE_DESIGN 就是 AP214；FILE_NAME 的时间戳用 UTC 避免时区歧义，
+	// 它是输出文件里唯一随时间变化的内容（同样的输入两次转换 SHA-256 会不同，这是正常的）。
 	stmts := []string{
 		"ISO-10303-21;",
 		"HEADER;",
@@ -556,6 +614,9 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 产品与表示上下文 ——
+	// 这一段是 STEP 文件的「元数据骨架」：APPLICATION_CONTEXT 说明用途领域，PRODUCT / PRODUCT_DEFINITION
+	// 是模型树里显示的产品节点，SHAPE_DEFINITION_REPRESENTATION 把产品定义挂到几何表示上。
+	// 封闭与开放两种情况只在 rep 与 shape 两个实体上不同，其余完全一致。
 	contextLines := []string{
 		fmt.Sprintf("#%d=APPLICATION_CONTEXT('core data for automotive mechanical design processes');", top["appCtx"]),
 		fmt.Sprintf("#%d=APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#%d);", top["appProto"], top["appCtx"]),
@@ -579,12 +640,16 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		)
 	}
 	contextLines = append(contextLines,
+		// 复合实体：几何上下文（3D）+ 不确定度 + 三个单位（长度 / 平面角 / 立体角）+ 表示上下文。
+		// 不确定度 1e-5 mm 是 OCCT 与多数 CAD 的默认「公差」，下游用它判断顶点是否重合。
 		fmt.Sprintf("#%d=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#%d)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#%d,#%d,#%d)) REPRESENTATION_CONTEXT('Context3D','3D Context with UNIT and UNCERTAINTY'));",
 			top["ctx"], top["unc"], top["len"], top["ang"], top["solidAng"]),
+		// 长度单位固定为毫米——这是「输出统一为 mm」承诺的落点；源单位换算已在函数开头对坐标做过。
 		fmt.Sprintf("#%d=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));", top["len"]),
 		fmt.Sprintf("#%d=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));", top["ang"]),
 		fmt.Sprintf("#%d=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());", top["solidAng"]),
 		fmt.Sprintf("#%d=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0E-5),#%d,'distance_accuracy_value','confusion accuracy');", top["unc"], top["len"]),
+		// 全局坐标系：原点、Z 轴、X 轴各一个实体，供顶层 AXIS2_PLACEMENT_3D 引用。
 		fmt.Sprintf("#%d=CARTESIAN_POINT('',(0.0,0.0,0.0));", top["oP"]),
 		fmt.Sprintf("#%d=DIRECTION('',(0.0,0.0,1.0));", top["oZ"]),
 		fmt.Sprintf("#%d=DIRECTION('',(1.0,0.0,0.0));", top["oX"]),
@@ -595,6 +660,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 			return nil, err
 		}
 	}
+	// 壳体实体先写：它一次性引用全部面。面的实体在后面才出现，STEP 允许前向引用，所以没问题。
 	faceRefs := make([]string, faceCount)
 	for i := 0; i < faceCount; i++ {
 		faceRefs[i] = fmt.Sprintf("#%d", f[i].face)
@@ -608,6 +674,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 顶点：只写出仍被边界边引用的顶点 ——
+	// 共面合并后，平面片内部的顶点（四周全是被合并掉的三角形）不再属于任何边，没必要写出。
+	// 每个顶点两个实体：CARTESIAN_POINT 给坐标，VERTEX_POINT 把它标记为拓扑顶点。
 	for i, orig := range keptVerts {
 		p := verts[orig]
 		if err := check(write("#%d=CARTESIAN_POINT('',(%s,%s,%s));",
@@ -620,6 +688,9 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 每个平面片的平面：原点复用首个边界顶点 CARTESIAN_POINT，参考方向复用首条边界边的方向 ——
+	// AXIS2_PLACEMENT_3D 需要「原点 + 轴向 + 参考方向」三个引用。轴向是平面法向（必须新写一个 DIRECTION），
+	// 但原点与参考方向没必要新建：原点用片上任意一个顶点即可，参考方向用片内任意一条边的方向即可
+	// （边在平面内，天然与法向垂直）。每个面因此省下 2 个点 / 方向实体。
 	for i, patch := range plan.Faces {
 		first := patch.Loops[0][0]
 		normal := patch.Normal
@@ -643,6 +714,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 边：只写出平面片边界上的边，3D 直线几何直接挂在 EDGE_CURVE 上 ——
+	// 每条边 4 个实体：DIRECTION（单位方向）→ VECTOR（方向 × 长度 1）→ LINE（起点 + 向量）
+	// → EDGE_CURVE（起点顶点 + 终点顶点 + 曲线）。同样只写共面合并后仍在边界上的边。
 	for i, origEI := range keptEdges {
 		edge := edges[origEI]
 		o := ed[i]
@@ -654,6 +727,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 			fmt.Sprintf("#%d=VECTOR('',#%d,1.0);", o.vec, o.dn),
 			// 起点直接引用顶点坐标点，终点由 EDGE_CURVE 的顶点引用给出。
 			fmt.Sprintf("#%d=LINE('',#%d,#%d);", o.line, vPoint[va], o.vec),
+			// 末尾的 .T. 是 same_sense：曲线方向与边本身的起→终方向一致。
 			fmt.Sprintf("#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);", o.curve, vVertex[va], vVertex[vb], o.line),
 		}
 		for _, s := range lines {
@@ -668,6 +742,9 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 每个平面片的有向边环（外环 + 孔洞内环）与 ADVANCED_FACE ——
+	// 这是拓扑的「缝合」步骤：把边按顺序串成环，再把环围成面。
+	// ORIENTED_EDGE 的方向标志：环的遍历方向与 EDGE_CURVE 本身方向一致为 .T.，反之为 .F.——
+	// 两个相邻面共享同一条 EDGE_CURVE，靠这个标志各走各的方向，而不必各写一份边。
 	for fi, patch := range plan.Faces {
 		o := f[fi]
 		boundRefs := make([]string, len(patch.Loops))
@@ -675,6 +752,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 			oeRefs := make([]string, len(loop))
 			for j, de := range loop {
 				curve := ed[plan.EdgeLocal[de.EI]].curve
+				// 环里这条有向边的起点若是边的 A 端，说明与 EDGE_CURVE 同向。
 				flag := ".F."
 				if de.From == edges[de.EI].A {
 					flag = ".T."
@@ -687,7 +765,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 			if err := check(write("#%d=EDGE_LOOP('',(%s));", o.loops[li], strings.Join(oeRefs, ","))); err != nil {
 				return nil, err
 			}
-			// 外环为 .T.，内环（孔洞）为 .F.。
+			// 外环为 .T.，内环（孔洞）为 .F.。面的法向由外环的绕向按右手定则决定；
+			// 内环取反表示「材质在环的另一侧」，这正是孔洞的语义。
 			orientation := ".F."
 			if li == 0 {
 				orientation = ".T."
@@ -697,11 +776,13 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 			}
 			boundRefs[li] = fmt.Sprintf("#%d", o.bounds[li])
 		}
+		// ADVANCED_FACE 末尾的 .T. 是 same_sense：面法向与 PLANE 轴向一致（法向就是从平面片算出来的，必然一致）。
 		if err := check(write("#%d=ADVANCED_FACE('',(%s),#%d,.T.);",
 			o.face, strings.Join(boundRefs, ","), o.plane)); err != nil {
 			return nil, err
 		}
 		// 每 5000 面刷新一次缓冲，避免大文件占用过多内存，也让进度更平滑。
+		// 进度映射到 68–95：前面阶段已用掉 0–68，95–100 留给校验阶段（见 worker.go 的 96）。
 		if fi > 0 && fi%5000 == 0 {
 			if err := check(lw.flush()); err != nil {
 				return nil, err
@@ -711,6 +792,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		}
 	}
 
+	// 文件尾标记 + 最后一次 flush。file.Sync 强制落盘：调用方随后会把 tmp 里的文件 rename 到 outputs/，
+	// 在某些文件系统上不 fsync 的话 rename 后内容可能尚未持久化，断电会得到一个空壳文件。
 	if err := check(lw.line("ENDSEC;")); err != nil {
 		return nil, err
 	}

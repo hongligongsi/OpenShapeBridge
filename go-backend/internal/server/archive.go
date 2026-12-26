@@ -1,3 +1,20 @@
+// archive.go 实现压缩包导入：把用户拖进来的 ZIP / RAR / 7Z 解开，把里面受支持的模型文件当作
+// 一个个「刚上传的文件」登记进暂存区，之后它们与普通上传走完全相同的转换流程。
+//
+// 安全模型（压缩包是不可信输入，每一条都在防一种真实攻击）：
+//   - 路径穿越（safeEntryName）：条目名含 ../ 或绝对路径 → 拒绝。否则解压可能覆盖任意文件。
+//   - 压缩炸弹（validateArchiveEntries）：解压后总字节 > MaxArchiveTotalBytes → 拒绝。否则 1 MB 的包能撑爆磁盘。
+//   - 单文件超限：条目 > MaxFileBytes → 拒绝，与普通上传的上限一致。
+//   - 加密（Encrypted 标志）：拒绝。不接触明文口令，也不尝试解密。
+//   - 嵌套压缩包：拒绝。递归解压是炸弹的另一种形态，也超出「一层目录」的用户预期。
+//   - 数量上限：> MaxArchiveFiles → 拒绝，避免一次导入把队列撑爆。
+//
+// 两类失败的粒度不同，这很重要：
+//   - 整包级（上面这些）→ 返回 error，HTTP 响应就是错误，什么都不登记。
+//   - 条目级（格式不支持、空文件、写盘失败）→ 进 rejected 列表，其他条目照常登记。
+//     用户看到「解出 3 个文件，另有 2 个未加入队列」，而不是因为一个 readme.txt 整包失败。
+//
+// ZIP 用 Go 标准库 archive/zip，无外部依赖；RAR / 7Z 要调 7za.exe（见 find7za / run7za）。
 package server
 
 import (
@@ -17,11 +34,19 @@ import (
 	"openshapebridge/internal/engine"
 )
 
+// nestedArchiveExts 列出全部被视为「嵌套压缩包」的扩展名。比 ARCHIVE_EXTS 多了 tar / gz / bz2 / xz：
+// 这些格式本软件根本不支持导入，但出现在包里同样意味着用户试图递归压缩，统一拒绝并提示「请先解压」。
 var nestedArchiveExts = map[string]bool{
 	"zip": true, "rar": true, "7z": true,
 	"tar": true, "gz": true, "bz2": true, "xz": true,
 }
 
+// archiveEntry 是解包过程中一个条目的中间表示，与具体压缩格式无关（ZIP 与 7za 两条路径都产出它）。
+//   - Name：经 safeEntryName 清洗后的包内相对路径（可能含子目录，如 "models/gear.stl"）。
+//   - Folder：是否目录条目。目录本身不登记，只是用来跳过。
+//   - Size：未压缩大小（来自包头声明，实际读出后会用真实长度覆盖）。
+//   - Encrypted：条目是否加密。
+//   - Data：条目内容。ZIP 路径在 readZipEntries 里就读出来；7za 路径先解到临时目录再读回。
 type archiveEntry struct {
 	Name      string
 	Folder    bool
@@ -31,6 +56,9 @@ type archiveEntry struct {
 }
 
 // safeEntryName 校验压缩包内条目路径，阻止 ../ 与绝对路径穿越。
+// 接受 "folder/file.stl" 这样的多级相对路径（返回原样，调用方只用 Base 部分命名），
+// 拒绝 "../x"、"/etc/x"、"C:/x"、"a/./b"、"a/../b"。统一把反斜杠换成正斜杠再检查，
+// 因为 Windows 制作的 zip 可能用反斜杠分隔。返回 E_ARCHIVE_UNSAFE_PATH（400）。
 func safeEntryName(raw string) (string, error) {
 	name := strings.ReplaceAll(raw, "\\", "/")
 	name = strings.TrimPrefix(name, "./")
@@ -47,6 +75,12 @@ func safeEntryName(raw string) (string, error) {
 	return name, nil
 }
 
+// validateArchiveEntries 对解出的全部条目做整包级校验，返回其中的文件条目（去掉目录）。
+// 任一检查不通过即返回 error，整个压缩包被拒绝——这些条件没有「部分成功」的余地。
+// 检查顺序按「越便宜越先」：先看数量与加密标志（只读包头），再看大小（也是包头声明值）。
+//
+// 可能的错误：E_ARCHIVE_EMPTY、E_ARCHIVE_ENCRYPTED、E_ARCHIVE_TOO_MANY_FILES、
+// E_ARCHIVE_NESTED、E_FILE_TOO_LARGE（单个条目）、E_ARCHIVE_TOO_LARGE（总量）。
 func validateArchiveEntries(entries []archiveEntry) ([]archiveEntry, error) {
 	var files []archiveEntry
 	for _, e := range entries {
@@ -91,6 +125,9 @@ func validateArchiveEntries(entries []archiveEntry) ([]archiveEntry, error) {
 	return files, nil
 }
 
+// readZipEntries 用标准库读取 ZIP 的全部条目及其内容。
+// 只信包头里的声明值做初步校验，真正读出的内容会再按 MaxFileBytes 检查一次——
+// 声明大小可以伪造，但实际读出的字节数不会。
 func readZipEntries(archivePath string) ([]archiveEntry, error) {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
@@ -190,6 +227,18 @@ func run7za(args ...string) (string, error) {
 }
 
 // parse7zList 解析 `7za l -slt -ba` 的技术清单输出；以 "Path = " 作为条目边界。
+//
+// 7za 的 -slt（show technical listing）输出是「字段 = 值」的纯文本块，每个条目一块：
+//
+//	Path = models/gear.stl
+//	Size = 12345
+//	Folder = -
+//	Encrypted = -
+//
+// 没有可靠的块分隔符，但每个块必以 "Path = " 开头，所以按它切分；切出的每段从 "Path = " 之后到
+// 第一个换行是路径，剩余行是字段。Folder / Encrypted 的值 "+" 表示是、"-" 表示否。
+// 这是一种脆弱的文本协议——7-Zip 改输出格式就会坏——但 7za 没有结构化输出模式，只能如此。
+// 解析不出任何条目时返回空切片（调用方 read7zaEntries 会把「输出里没有 Path =」判为损坏）。
 func parse7zList(output string) ([]archiveEntry, error) {
 	text := strings.ReplaceAll(output, "\r\n", "\n")
 	var entries []archiveEntry
