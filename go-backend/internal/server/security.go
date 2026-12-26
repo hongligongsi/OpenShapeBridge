@@ -12,6 +12,7 @@ import (
 )
 
 // 单二进制内嵌默认认证登记；外部 compliance/certificate.json 优先，确保更新证书无需重编译。
+//
 //go:embed certificate.json
 var embeddedCert embed.FS
 
@@ -131,21 +132,21 @@ func BuildPosture(port int, data any) map[string]any {
 		"generatedAt": time.Now().UTC().Format(time.RFC3339),
 		"app":         map[string]any{"name": config.AppName, "version": config.AppVersion},
 		"runtime": map[string]any{
-			"bindAddress":              config.Host,
-			"port":                     port,
-			"hostGuard":                true,
-			"csp":                      true,
-			"telemetry":                false,
-			"externalAssets":           false,
+			"bindAddress":                config.Host,
+			"port":                       port,
+			"hostGuard":                  true,
+			"csp":                        true,
+			"telemetry":                  false,
+			"externalAssets":             false,
 			"builtinEngineNetworkAccess": false,
-			"note":                     "内置引擎全程离线；若接入第三方桥接命令，其行为由接入方负责，请仅连接可信的本机转换器。",
+			"note":                       "内置引擎全程离线；若接入第三方桥接命令，其行为由接入方负责，请仅连接可信的本机转换器。",
 		},
 		"policy": map[string]any{
-			"maxFileMB":           config.MaxFileMB,
-			"largeFileMB":         config.LargeFileMB,
-			"retentionHours":      retention,
-			"maxStlTriangles":     config.MaxSTLTriangles,
-			"maxBatchFiles":       config.MaxBatchFiles,
+			"maxFileMB":            config.MaxFileMB,
+			"largeFileMB":          config.LargeFileMB,
+			"retentionHours":       retention,
+			"maxStlTriangles":      config.MaxSTLTriangles,
+			"maxBatchFiles":        config.MaxBatchFiles,
 			"deleteInputOnSuccess": true,
 		},
 		"checks":      checks,

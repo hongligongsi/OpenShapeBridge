@@ -42,35 +42,35 @@ type JobError struct {
 
 // Job 是转换任务的内部完整状态。
 type Job struct {
-	ID           string         `json:"id"`
-	FileID       string         `json:"fileId"`
-	Name         string         `json:"name"`
-	Ext          string         `json:"ext"`
-	FormatKey    string         `json:"formatKey"`
-	FormatLabel  string         `json:"formatLabel"`
-	Size         int64          `json:"size"`
-	InputSha256  string         `json:"inputSha256,omitempty"`
-	OutputFormat string         `json:"outputFormat,omitempty"`
-	OutputExt    string         `json:"outputExt,omitempty"`
-	DownloadName string         `json:"downloadName"`
-	Status       string         `json:"status"`
-	Progress     *int           `json:"progress"`
-	SourceUnit   *string        `json:"sourceUnit"`
-	UnitScale    float64        `json:"unitScale"`
-	OutputUnit   string         `json:"outputUnit"`
-	Phase        string         `json:"phase"`
-	Stage        string         `json:"stage"`
-	CreatedAt    int64          `json:"createdAt"`
-	StartedAt    *int64         `json:"startedAt"`
-	FinishedAt   *int64         `json:"finishedAt"`
-	DurationMs   *int64         `json:"durationMs"`
-	NeedsBridge  bool           `json:"needsBridge"`
-	Result       map[string]any `json:"result"`
-	Error        *JobError      `json:"error"`
-	OutputFile   string         `json:"outputFile,omitempty"`
-	OutputExpired bool         `json:"outputExpired"`
-	InputPath    string         `json:"-"`
-	TempOutput   string         `json:"-"`
+	ID            string         `json:"id"`
+	FileID        string         `json:"fileId"`
+	Name          string         `json:"name"`
+	Ext           string         `json:"ext"`
+	FormatKey     string         `json:"formatKey"`
+	FormatLabel   string         `json:"formatLabel"`
+	Size          int64          `json:"size"`
+	InputSha256   string         `json:"inputSha256,omitempty"`
+	OutputFormat  string         `json:"outputFormat,omitempty"`
+	OutputExt     string         `json:"outputExt,omitempty"`
+	DownloadName  string         `json:"downloadName"`
+	Status        string         `json:"status"`
+	Progress      *int           `json:"progress"`
+	SourceUnit    *string        `json:"sourceUnit"`
+	UnitScale     float64        `json:"unitScale"`
+	OutputUnit    string         `json:"outputUnit"`
+	Phase         string         `json:"phase"`
+	Stage         string         `json:"stage"`
+	CreatedAt     int64          `json:"createdAt"`
+	StartedAt     *int64         `json:"startedAt"`
+	FinishedAt    *int64         `json:"finishedAt"`
+	DurationMs    *int64         `json:"durationMs"`
+	NeedsBridge   bool           `json:"needsBridge"`
+	Result        map[string]any `json:"result"`
+	Error         *JobError      `json:"error"`
+	OutputFile    string         `json:"outputFile,omitempty"`
+	OutputExpired bool           `json:"outputExpired"`
+	InputPath     string         `json:"-"`
+	TempOutput    string         `json:"-"`
 }
 
 type QueueState struct {
@@ -173,8 +173,8 @@ func newID() string {
 
 func nowMs() int64 { return time.Now().UnixMilli() }
 
-func ptrInt(v int) *int       { return &v }
-func ptrInt64(v int64) *int64 { return &v }
+func ptrInt(v int) *int          { return &v }
+func ptrInt64(v int64) *int64    { return &v }
 func ptrString(v string) *string { return &v }
 
 // Emit 发送 SSE 事件；调用方不得持有 mu。
@@ -227,8 +227,8 @@ func (m *Manager) ToPublicFile(rec *FileRecord) map[string]any {
 		"formatKey": rec.FormatKey, "formatLabel": rec.FormatLabel,
 		"size": rec.Size, "sha256": rec.SHA256, "createdAt": rec.CreatedAt,
 		// 与 Node 版契约保持一致：前端据此决定是否提示「需要桥接引擎」
-		"needsBridge":       !format.Builtin,
-		"bridgeConfigured":  engine.ResolveBridge().Configured,
+		"needsBridge":      !format.Builtin,
+		"bridgeConfigured": engine.ResolveBridge().Configured,
 	}
 }
 
@@ -296,6 +296,16 @@ func (m *Manager) CreateJobs(fileIDs []string, unitKey, outputKey string) ([]map
 			unique = append(unique, id)
 		}
 	}
+	// 预检：暂存副本可能已被磁盘清理或外部删除。登记记录在、文件不在时同样按「找不到」处理，
+	// 这样前端重试会回退为重新上传，而不是排一个注定在读文件时失败的任务。
+	// 校验放在创建之前，避免中途失败导致部分任务已入队而客户端只收到错误。
+	for _, id := range unique {
+		if rec := m.files[id]; rec != nil {
+			if _, statErr := os.Stat(rec.InputPath); statErr != nil {
+				delete(m.files, id)
+			}
+		}
+	}
 	created := make([]*Job, 0, len(unique))
 	for _, id := range unique {
 		rec := m.files[id]
@@ -317,7 +327,7 @@ func (m *Manager) CreateJobs(fileIDs []string, unitKey, outputKey string) ([]map
 			Size: rec.Size, InputSha256: rec.SHA256,
 			OutputFormat: output.Key, OutputExt: output.Ext,
 			DownloadName: safeDownloadName(rec.Name, output.Ext),
-			Status: "queued", Progress: ptrInt(0), Phase: "queued", Stage: "等待转换",
+			Status:       "queued", Progress: ptrInt(0), Phase: "queued", Stage: "等待转换",
 			UnitScale: 1, OutputUnit: engine.OutputUnit,
 			CreatedAt: now, NeedsBridge: !format.Builtin || output.Status == "bridge-required",
 			Result: nil, Error: nil, InputPath: rec.InputPath,
@@ -436,11 +446,12 @@ func (m *Manager) startLocked(job *Job) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	m.cancel = cancel
-	go m.runWorker(ctx, cancel, job, string(inputJSON)+"\n", timeout)
+	go m.runWorker(ctx, cancel, job, string(inputJSON)+"\n", timeout, tempOutput)
 }
 
 // runWorker 在独立子进程中执行转换，逐行接收进度与最终结果。
-func (m *Manager) runWorker(ctx context.Context, cancel context.CancelFunc, job *Job, inputJSON string, timeout time.Duration) {
+// tempOutput 是子进程写入中间产物的路径：作为参数传入，避免与 CancelJob 清空 job.TempOutput 产生数据竞争。
+func (m *Manager) runWorker(ctx context.Context, cancel context.CancelFunc, job *Job, inputJSON string, timeout time.Duration, tempOutput string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, m.exePath, "--worker")
 	cmd.Dir = m.dataDir
@@ -486,9 +497,9 @@ func (m *Manager) runWorker(ctx context.Context, cancel context.CancelFunc, job 
 	_ = cmd.Wait() // 退出状态通过 final 消息体现，异常退出由下方 final == nil 分支兜底
 	if ctx.Err() == context.DeadlineExceeded {
 		m.finishWithError(job, &JobError{
-			Code: "E_TIMEOUT",
+			Code:    "E_TIMEOUT",
 			Message: fmt.Sprintf("转换超时（超过 %d 秒），任务已安全停止，队列会继续处理下一个文件。", int(timeout.Seconds())),
-			Hint: engine.ERROR_HINTS["E_TIMEOUT"],
+			Hint:    engine.ERROR_HINTS["E_TIMEOUT"],
 		})
 		return
 	}
@@ -496,14 +507,16 @@ func (m *Manager) runWorker(ctx context.Context, cancel context.CancelFunc, job 
 	cancelled := m.active != job
 	m.mu.Unlock()
 	if cancelled {
-		return // 已被用户取消或彻底清除
+		// 已被用户取消或彻底清除。此时子进程已经退出、句柄已释放，是清理中间产物最可靠的时机。
+		removeTempOutput(tempOutput)
+		return
 	}
 	if final == nil {
 		// 子进程未产出结构化结果：多为崩溃或被系统终止，统一按引擎异常退出处理
 		m.finishWithError(job, &JobError{
-			Code: "E_ENGINE_CRASHED",
+			Code:    "E_ENGINE_CRASHED",
 			Message: "转换引擎异常退出，任务已安全停止。",
-			Hint: "不会影响其他排队文件；请重试该文件，若仍失败请检查源文件是否损坏。",
+			Hint:    "不会影响其他排队文件；请重试该文件，若仍失败请检查源文件是否损坏。",
 		})
 		return
 	}
@@ -601,6 +614,7 @@ func (m *Manager) failJobLocked(job *Job, e *JobError) {
 	if m.active != job {
 		return
 	}
+	tempOutput := job.TempOutput
 	m.settleLocked(job)
 	job.Status = "error"
 	job.FinishedAt = ptrInt64(nowMs())
@@ -613,13 +627,21 @@ func (m *Manager) failJobLocked(job *Job, e *JobError) {
 	job.Progress = nil
 	job.Error = e
 	job.Result = nil
-	if job.TempOutput != "" {
-		_ = os.Remove(job.TempOutput)
-	}
+	removeTempOutput(tempOutput)
 	m.persistLocked()
 	m.emitJobLocked(job)
 	m.emitQueueLocked()
 	m.pumpLocked()
+}
+
+// removeTempOutput 删除任务在 tmp 目录下的全部中间产物：部分写出的目标文件，以及非 STP 输出时的中间 STEP。
+// 调用方须在 settleLocked 之前取出 job.TempOutput（settle 会把它清空）。
+func removeTempOutput(tempOutput string) {
+	if tempOutput == "" {
+		return
+	}
+	_ = os.Remove(tempOutput)
+	_ = os.Remove(tempOutput + ".step.tmp")
 }
 
 // CancelJob 取消单个未完成任务；排队中直接移出，转换中终止子进程。
@@ -638,7 +660,11 @@ func (m *Manager) CancelJob(id string) (map[string]any, error) {
 			"只有排队中或转换中的任务可以取消。")
 	}
 	if job.Status == "converting" {
+		tempOutput := job.TempOutput
 		m.settleLocked(job)
+		// 子进程可能尚未释放文件句柄（Windows 上会删除失败），这里先尽力清理；
+		// runWorker 在 cmd.Wait 返回后会再清理一次作为兜底。
+		removeTempOutput(tempOutput)
 	} else {
 		for i, qid := range m.queue {
 			if qid == id {
@@ -873,6 +899,21 @@ func (m *Manager) cleanupExpired(silent bool) {
 				continue
 			}
 			_ = os.Remove(full)
+		}
+	}
+	// tmp 目录的残留（异常退出时来不及删的中间文件、压缩包导入中断的副本）同样受保留期约束，
+	// 兑现隐私页「临时文件最多保留 N 小时」的承诺。刚写入的文件跳过：导入与转换进行中会短暂使用 tmp。
+	tmps, err := os.ReadDir(m.tmpDir)
+	if err == nil {
+		for _, e := range tmps {
+			if !e.Type().IsRegular() {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil || now-info.ModTime().UnixMilli() <= cutoff {
+				continue
+			}
+			_ = os.Remove(filepath.Join(m.tmpDir, e.Name()))
 		}
 	}
 	if changed {

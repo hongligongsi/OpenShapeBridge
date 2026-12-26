@@ -81,7 +81,7 @@ export function HistoryPage() {
       const result = await revealOutput(job.id);
       notify('success', '已打开输出所在位置', result.directory);
     } catch (error) {
-      notify('error', '无法打开输出位置', error instanceof Error ? error.message : '请直接下载 STP 文件');
+      notify('error', '无法打开输出位置', error instanceof Error ? error.message : '请直接下载输出文件');
     }
   };
 
@@ -192,6 +192,8 @@ export function HistoryPage() {
                 ? null
                 : Math.max(0, Math.min(100, Math.round(job.progress)));
               const result = job.result;
+              // 任务实际输出的格式：同一列表里可能混有 STP、IGES、STL 等多种输出，文案与按钮都按实际格式显示。
+              const outputExt = (job.outputExt || 'stp').toUpperCase();
 
               return (
                 <li key={job.id} className={`history-row history-row--${job.status}`} data-testid="history-row">
@@ -217,9 +219,10 @@ export function HistoryPage() {
                     {done ? (
                       <div className="history-row__result">
                         <span className={`value-pill ${result?.representation === 'solid' ? 'value-pill--solid' : 'value-pill--surface'}`}>
-                          {result?.representation === 'solid' ? '封闭实体' : result?.representation === 'surface' ? '曲面壳体' : 'STEP 输出'}
+                          {result?.representation === 'solid' ? '封闭实体' : result?.representation === 'surface' ? '曲面壳体' : `${outputExt} 输出`}
                         </span>
-                        {result?.faces ? <span className="history-row__fact">STEP {result.faces.toLocaleString('en-US')} 面</span> : null}
+                        {result?.faces ? <span className="history-row__fact">{outputExt} {result.faces.toLocaleString('en-US')} 面</span> : null}
+                        {result?.triangles ? <span className="history-row__fact">{result.triangles.toLocaleString('en-US')} 三角面</span> : null}
                         {result?.bytes ? <span className="history-row__fact">输出 {formatBytes(result.bytes)}</span> : null}
                         {job.durationMs ? <span className="history-row__fact">用时 {formatDuration(job.durationMs)}</span> : null}
                         {result?.warnings?.length ? (
@@ -249,7 +252,7 @@ export function HistoryPage() {
                           <FolderOpen size={15} /> 输出位置
                         </button>
                         <button type="button" className="button button--primary button--sm" onClick={() => handleDownload(job)}>
-                          <Download size={15} /> 下载 STP
+                          <Download size={15} /> 下载 {outputExt}
                         </button>
                       </>
                     ) : null}

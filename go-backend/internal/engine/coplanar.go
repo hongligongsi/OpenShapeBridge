@@ -93,12 +93,24 @@ func meshDiagonal(verts [][3]float64) float64 {
 	minX, minY, minZ := math.Inf(1), math.Inf(1), math.Inf(1)
 	maxX, maxY, maxZ := math.Inf(-1), math.Inf(-1), math.Inf(-1)
 	for _, p := range verts {
-		if p[0] < minX { minX = p[0] }
-		if p[0] > maxX { maxX = p[0] }
-		if p[1] < minY { minY = p[1] }
-		if p[1] > maxY { maxY = p[1] }
-		if p[2] < minZ { minZ = p[2] }
-		if p[2] > maxZ { maxZ = p[2] }
+		if p[0] < minX {
+			minX = p[0]
+		}
+		if p[0] > maxX {
+			maxX = p[0]
+		}
+		if p[1] < minY {
+			minY = p[1]
+		}
+		if p[1] > maxY {
+			maxY = p[1]
+		}
+		if p[2] < minZ {
+			minZ = p[2]
+		}
+		if p[2] > maxZ {
+			maxZ = p[2]
+		}
 	}
 	d := math.Hypot(math.Hypot(maxX-minX, maxY-minY), maxZ-minZ)
 	if d == 0 {

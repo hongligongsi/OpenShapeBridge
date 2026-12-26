@@ -58,6 +58,11 @@ function outputExtOf(formats: OutputFormatInfo[] | undefined, key: OutputFormatK
   return formats?.find((item) => item.key === key)?.ext || 'stp';
 }
 
+/** 源文件本身是否还在内存里、可用来重新上传（压缩包内解出的条目只有压缩包本身，不能这样重传）。 */
+function canReupload(item: WorkItem): boolean {
+  return item.file.size === item.size && extOf(item.file.name).toLowerCase() === item.ext.toLowerCase();
+}
+
 /** 一次添加里通过本机校验、等待上传的候选文件。 */
 interface Candidate {
   key: string;
@@ -286,7 +291,7 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
             </button>
           </>
         ) : null}
-        {item.status === 'error' ? (
+        {item.status === 'error' || item.status === 'cancelled' ? (
           <button type="button" className="button button--ghost button--sm" onClick={onRetry}>
             <RotateCw size={15} /> 重试
           </button>
@@ -328,6 +333,7 @@ export function Workbench() {
   const [sampleBusy, setSampleBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
+  const [retryBusy, setRetryBusy] = useState(false);
   const [unit, setUnit] = useState('mm');
   const [outputFormat, setOutputFormat] = useState<OutputFormatKey>('STP');
   const [guideOpen, setGuideOpen] = useState(false);
@@ -371,19 +377,25 @@ export function Workbench() {
     setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   }, []);
 
+  /** 按当前选中的单位与输出格式提交一个已上传文件；失败时抛出异常，由调用方决定如何呈现。 */
+  const submitJob = useCallback(async (fileId: string): Promise<Job> => {
+    const { jobs: created } = await createJobs([fileId], unitRef.current, outputFormatRef.current);
+    const job = created[0];
+    if (!job) throw new ApiError('E_BAD_RESPONSE', '本机服务没有返回任务信息。', '', 0);
+    return job;
+  }, []);
+
   /** 为已上传的文件创建转换任务；结果先写入 snapshot，SSE 推送后由 jobs 覆盖。 */
   const startJob = useCallback(async (key: string, fileId: string) => {
     try {
-      const { jobs: created } = await createJobs([fileId], unitRef.current, outputFormatRef.current);
-      const job = created[0] || null;
-      patchItem(key, { jobId: job?.id, snapshot: job });
-      if (!job) throw new Error('本机服务没有返回任务信息');
+      const job = await submitJob(fileId);
+      patchItem(key, { jobId: job.id, snapshot: job });
     } catch (error) {
       const jobError = toJobError(error, '无法开始转换');
       patchItem(key, { status: 'error', stage: '无法开始转换', error: jobError, progress: 0, jobId: undefined, snapshot: null });
       notify('error', '无法开始转换', jobError.message);
     }
-  }, [notify, patchItem]);
+  }, [notify, patchItem, submitJob]);
 
   /**
    * 逐个上传候选文件：上传完成立即创建转换任务，
@@ -658,13 +670,31 @@ export function Workbench() {
     setItems((prev) => prev.filter((entry) => entry.key !== item.key));
   }, []);
 
-  const retryItem = useCallback((item: WorkItem) => {
-    if (item.status !== 'error') return;
+  /** 重试失败或已取消的条目。 */
+  const retryItem = useCallback(async (item: WorkItem) => {
+    if (item.status !== 'error' && item.status !== 'cancelled') return;
     if (item.id) {
-      // 文件仍在本机暂存区：直接重新排队（失败的转换不会删除输入文件）。
+      // 文件仍在本机暂存区：直接重新排队（失败与取消都不会删除输入文件）。
       patchItem(item.key, { status: 'ready', stage: '正在重新加入队列…', error: null, jobId: undefined, snapshot: null, progress: 0 });
-      void startJob(item.key, item.id);
-      return;
+      try {
+        const job = await submitJob(item.id);
+        patchItem(item.key, { jobId: job.id, snapshot: job, outputFormat: job.outputFormat, outputExt: job.outputExt });
+        return;
+      } catch (error) {
+        const jobError = toJobError(error, '无法开始转换');
+        // 暂存副本已被清理（服务重启、超过保留期或磁盘清理）：源文件还在内存里就直接重新上传，
+        // 不让用户对着同一个「找不到文件」反复点重试却始终失败。
+        if (jobError.code === 'E_FILE_NOT_FOUND' && canReupload(item)) {
+          await startUploads([{
+            key: item.key, file: item.file, ext: item.ext,
+            formatKey: item.formatKey, formatLabel: item.formatLabel, localTriangles: item.localTriangles,
+          }]);
+          return;
+        }
+        patchItem(item.key, { status: 'error', stage: '无法开始转换', error: jobError, progress: 0, jobId: undefined, snapshot: null });
+        notify('error', '无法开始转换', jobError.message);
+        return;
+      }
     }
     const candidate: Candidate = {
       key: item.key,
@@ -674,19 +704,33 @@ export function Workbench() {
       formatLabel: item.formatLabel,
       localTriangles: item.localTriangles,
     };
-    void startUploads([candidate]);
-  }, [patchItem, startJob, startUploads]);
+    await startUploads([candidate]);
+  }, [notify, patchItem, startUploads, submitJob]);
 
+  /** 需求 §22.1 第 5 条：一键重试全部失败项。逐个串行提交，暂存副本已清理的会自动重新上传。 */
+  const retryFailed = useCallback(async () => {
+    if (retryBusy) return;
+    const failed = itemsRef.current.filter((item) => item.status === 'error');
+    if (failed.length === 0) return;
+    setRetryBusy(true);
+    try {
+      for (const item of failed) await retryItem(item);
+    } finally {
+      setRetryBusy(false);
+    }
+  }, [retryBusy, retryItem]);
+
+  /** 移除所有已结束的条目（完成 / 失败 / 已取消 / 待桥接 / 上传失败）；仍在处理的保留。 */
   const clearList = () => {
-    // 只移除已经结束且未在队列中的条目；仍在处理或排队中的文件保留，避免用户误以为任务被取消。
     const keep = (item: WorkItem) =>
-      item.status === 'uploading' || item.status === 'queued' || item.status === 'converting' || !!item.jobId;
+      item.status === 'uploading' || item.status === 'queued' || item.status === 'converting';
+    // 尚未进入队列的暂存文件顺手通知服务端删除，避免占用磁盘；有任务的条目由服务端按保留期处理。
     items.forEach((item) => {
-      if (item.id && !item.jobId) void deleteUploadedFile(item.id).catch(() => {});
+      if (!keep(item) && item.id && !item.jobId) void deleteUploadedFile(item.id).catch(() => {});
     });
     const kept = items.filter(keep);
     setItems(kept);
-    if (kept.length > 0) notify('info', '已清空可移除的条目', '正在上传或转换的文件会继续完成。');
+    if (kept.length > 0) notify('info', '已清空已结束的条目', '正在上传或转换的文件会继续完成。');
   };
 
   /** 需求 §4.4「继续转换」：清理已完成/失败/取消的条目，回到初始选择状态。 */
@@ -747,11 +791,24 @@ export function Workbench() {
 
   const downloadable = viewItems.filter((item) => item.status === 'done' && item.downloadUrl);
 
+  /** 需求 §22.1 第 5 条：批量完成后打开输出目录。所有输出都在同一目录，借任一已完成任务定位即可。 */
+  const revealOutputs = async () => {
+    const done = viewItems.find((item) => item.status === 'done' && item.jobId);
+    if (!done?.jobId) return;
+    try {
+      const result = await revealOutput(done.jobId);
+      notify('success', '已打开输出目录', result.directory);
+    } catch (error) {
+      notify('error', '无法打开输出目录', error instanceof Error ? error.message : '请直接下载输出文件');
+    }
+  };
+
   const handleZip = async () => {
     if (downloadable.length < 2 || zipBusy) return;
     setZipBusy(true);
     try {
-      const ext = outputFormat.toLowerCase();
+      // 列表里各文件可能在中途切换过输出格式：以实际完成的第一个输出为准命名压缩包。
+      const ext = (downloadable[0].outputExt || outputFormat).toLowerCase();
       await downloadOutputsAsZip(
         downloadable.map((item) => ({
           name: `${stripExt(item.name)}.${item.outputExt || ext}`,
@@ -946,9 +1003,26 @@ export function Workbench() {
                       <Ban size={14} /> 取消全部
                     </button>
                   ) : null}
+                  {stats.failed > 0 ? (
+                    <button
+                      type="button"
+                      className="button button--ghost button--sm"
+                      onClick={() => void retryFailed()}
+                      disabled={retryBusy}
+                      title="重新排队所有失败的文件；暂存副本已清理的会自动重新上传"
+                      data-testid="retry-failed"
+                    >
+                      {retryBusy ? <span className="spinner spinner--sm" /> : <RotateCw size={14} />} 重试失败项 ({stats.failed})
+                    </button>
+                  ) : null}
                   {downloadable.length >= 2 ? (
                     <button type="button" className="button button--ghost button--sm" onClick={() => void handleZip()} disabled={zipBusy}>
                       {zipBusy ? <span className="spinner spinner--sm" /> : <FolderArchive size={15} />} 打包下载 ZIP
+                    </button>
+                  ) : null}
+                  {stats.done > 0 ? (
+                    <button type="button" className="button button--ghost button--sm" onClick={() => void revealOutputs()} title="在系统文件管理器中打开所有输出文件所在的目录">
+                      <FolderOpen size={15} /> 输出目录
                     </button>
                   ) : null}
                   <button type="button" className="button button--ghost button--sm" onClick={continueConverting} data-testid="continue-convert">
@@ -967,7 +1041,7 @@ export function Workbench() {
                     onPreview={() => openPreview(item)}
                     onDownload={() => { if (item.downloadUrl) triggerDownload(item.downloadUrl); }}
                     onRemove={() => removeItem(item)}
-                    onRetry={() => retryItem(item)}
+                    onRetry={() => void retryItem(item)}
                     onCancel={() => void cancelItem(item)}
                     onReveal={() => void revealItem(item)}
                     onBridge={() => setBridgeOpen(true)}

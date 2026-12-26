@@ -5,9 +5,9 @@ import "strings"
 // Unit 描述 STL 源坐标单位到输出毫米的换算关系。
 // STL 文件本身不携带可靠的单位信息，因此由用户显式声明「STL 中 1 个坐标单位代表什么」。
 type Unit struct {
-	Key        string  `json:"key"`
-	Label      string  `json:"label"`
-	ScaleToMm  float64 `json:"scaleToMm"`
+	Key       string  `json:"key"`
+	Label     string  `json:"label"`
+	ScaleToMm float64 `json:"scaleToMm"`
 }
 
 var UNITS = map[string]Unit{

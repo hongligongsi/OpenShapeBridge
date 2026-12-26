@@ -7,13 +7,13 @@ import (
 
 // Format 描述一种输入格式；builtin=false 表明需接入已授权的桥接引擎。
 type Format struct {
-	Key        string   `json:"key"`
-	Label      string   `json:"label"`
-	Name       string   `json:"name"`
-	Exts       []string `json:"exts"`
-	Builtin    bool     `json:"builtin"`
-	BridgeInput string  `json:"-"`
-	Note       string   `json:"note"`
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Name        string   `json:"name"`
+	Exts        []string `json:"exts"`
+	Builtin     bool     `json:"builtin"`
+	BridgeInput string   `json:"-"`
+	Note        string   `json:"note"`
 }
 
 // FORMATS 与 Node 版 server/formats.mjs 完全一致。

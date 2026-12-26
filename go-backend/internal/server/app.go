@@ -224,7 +224,7 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		{"id": "step", "label": "STEP / STP → STP", "status": "ready", "tag": "内置",
 			"detail": "OpenCascade 读取 STEP 并按 AP214 重新写出，几何不变，用于规范化与完整性校验。", "formats": []string{"STEP"}},
 		{"id": "native", "label": "原生 CAD → STP", "status": map[bool]string{true: "ready", false: "bridge-required"}[bridge.Configured],
-			"tag": map[bool]string{true: "桥接已接入", false: "需桥接引擎"}[bridge.Configured],
+			"tag":    map[bool]string{true: "桥接已接入", false: "需桥接引擎"}[bridge.Configured],
 			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT", "3DM"}},
 	}
 	writeJSON(w, 200, map[string]any{
@@ -245,8 +245,8 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"schema": "AUTOMOTIVE_DESIGN", "unit": engine.OutputUnit,
 		},
 		"outputFormats": engine.PublicOutputFormats(),
-		"engines": engines,
-		"bridge":  bridge,
+		"engines":       engines,
+		"bridge":        bridge,
 	})
 }
 
@@ -265,7 +265,7 @@ func streamUpload(r *http.Request, finalPath string) (int64, string, error) {
 	file, err := os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o644)
 	if err != nil {
 		return 0, "", engine.NewError("E_UPLOAD_FAILED", "写入本地暂存文件失败，请检查磁盘空间与权限。", 500, "")
- 	}
+	}
 	hasher := sha256.New()
 	var size int64
 	buf := make([]byte, 256*1024)
@@ -346,11 +346,9 @@ func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 404, "E_FILE_NOT_FOUND", "找不到对应的上传文件，可能已被移除或已过期。", "")
 		return
 	}
-	for _, job := range a.Manager.GetHistory() {
-		if job["fileId"] == id && (job["status"] == "queued" || job["status"] == "converting") {
-			writeErrCode(w, 409, "E_FILE_IN_USE", "该文件正在队列中或正在转换，暂时不能移除。", "")
-			return
-		}
+	if a.Manager.fileInUse(id) {
+		writeErrCode(w, 409, "E_FILE_IN_USE", "该文件正在队列中或正在转换，暂时不能移除。", "")
+		return
 	}
 	a.Manager.RemoveFileRecord(id)
 	writeJSON(w, 200, map[string]any{"ok": true, "removed": true})

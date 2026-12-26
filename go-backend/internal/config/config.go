@@ -12,11 +12,11 @@ const (
 	AppVersion = "1.0.0"
 
 	// 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。
-	MaxFileMB   = 100
+	MaxFileMB    = 100
 	MaxFileBytes = MaxFileMB * 1024 * 1024
 
 	// 超过该体积即提示「文件较大，转换耗时更长」。
-	LargeFileMB   = 20
+	LargeFileMB    = 20
 	LargeFileBytes = LargeFileMB * 1024 * 1024
 
 	// 单次最多同时添加 24 个文件，避免浏览器与队列过载。

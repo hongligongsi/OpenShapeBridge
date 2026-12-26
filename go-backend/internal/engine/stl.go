@@ -13,10 +13,10 @@ import (
 
 // STLResult 是 STL 解析结果，Triangles 为连续的 9 元组（每 9 个数一个三角面）。
 type STLResult struct {
-	Kind         string    `json:"kind"`
+	Kind          string    `json:"kind"`
 	TriangleCount int       `json:"triangleCount"`
-	Triangles    []float64 `json:"-"`
-	Header       string    `json:"header"`
+	Triangles     []float64 `json:"-"`
+	Header        string    `json:"header"`
 }
 
 func tooDense(count, maxTriangles int) error {

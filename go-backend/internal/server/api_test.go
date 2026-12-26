@@ -544,6 +544,28 @@ func TestDeleteFile(t *testing.T) {
 	}
 }
 
+// 暂存副本从磁盘消失（磁盘清理、外部删除）后，创建任务应返回 410 E_FILE_NOT_FOUND，
+// 前端据此回退为重新上传源文件，而不是反复重试一个注定失败的任务。
+func TestConvertRejectsMissingStagedFile(t *testing.T) {
+	res, body := uploadBytes(t, "ghost.x_t", []byte("placeholder parasolid"))
+	if res.StatusCode != 201 {
+		t.Fatalf("上传失败：%d", res.StatusCode)
+	}
+	id := subMap(body, "file")["id"].(string)
+	if err := os.Remove(filepath.Join(testData, "uploads", id+".x_t")); err != nil {
+		t.Fatal(err)
+	}
+	res, body = doJSON(t, "POST", "/api/convert", map[string]any{"fileIds": []string{id}})
+	if res.StatusCode != 410 || body["code"] != "E_FILE_NOT_FOUND" {
+		t.Fatalf("暂存文件缺失应 410 E_FILE_NOT_FOUND：%d %v", res.StatusCode, body)
+	}
+	// 重复请求得到同样的明确错误，而不是 500
+	res, body = doJSON(t, "POST", "/api/convert", map[string]any{"fileIds": []string{id}})
+	if res.StatusCode != 410 || body["code"] != "E_FILE_NOT_FOUND" {
+		t.Fatalf("再次创建应仍为 410：%d %v", res.StatusCode, body)
+	}
+}
+
 func TestUnitConversionInches(t *testing.T) {
 	const asciiTetra = `solid t
 facet normal 0 0 -1
@@ -671,8 +693,8 @@ func TestArchiveImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	zipBytes := buildZip(t, map[string][]byte{
-		"models/gear.stl":   gear,
-		"notes/readme.txt":  []byte("not a model"),
+		"models/gear.stl":  gear,
+		"notes/readme.txt": []byte("not a model"),
 	})
 	res, body := postArchive(t, "models.zip", zipBytes)
 	if res.StatusCode != 201 {

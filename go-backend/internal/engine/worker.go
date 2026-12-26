@@ -165,12 +165,12 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 			sourceUnit = DefaultUnit
 		}
 		return map[string]any{
-			"engine":       "OpenShapeBridge Mesh→B-Rep",
-			"engineDetail": "内置流式 STEP AP214 写出器（已验证可被 OpenCascade 回读为实体）",
-			"sourceFormat": "STL",
-			"sourceUnit":   sourceUnit,
-			"outputUnit":   OutputUnit,
-			"unitScale":    written.UnitScale,
+			"engine":         "OpenShapeBridge Mesh→B-Rep",
+			"engineDetail":   "内置流式 STEP AP214 写出器（已验证可被 OpenCascade 回读为实体）",
+			"sourceFormat":   "STL",
+			"sourceUnit":     sourceUnit,
+			"outputUnit":     OutputUnit,
+			"unitScale":      written.UnitScale,
 			"representation": verified.Representation,
 			"closed":         verified.Closed,
 			"faces":          verified.Faces,
@@ -347,4 +347,3 @@ func occtWorkerResult(res *OCCTResult, sourceFormat, sourceKind, engineDetail, o
 		"warnings": warnings,
 	}
 }
-

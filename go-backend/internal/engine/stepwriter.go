@@ -111,21 +111,21 @@ type Edge struct {
 }
 
 type MeshStats struct {
-	Triangles          int `json:"triangles"`
-	Vertices           int `json:"vertices"`
-	Edges              int `json:"edges"`
-	Dropped            int `json:"dropped"`
-	OpenEdges          int `json:"openEdges"`
-	NonManifoldEdges   int `json:"nonManifoldEdges"`
-	InconsistentEdges  int `json:"inconsistentEdges"`
+	Triangles         int `json:"triangles"`
+	Vertices          int `json:"vertices"`
+	Edges             int `json:"edges"`
+	Dropped           int `json:"dropped"`
+	OpenEdges         int `json:"openEdges"`
+	NonManifoldEdges  int `json:"nonManifoldEdges"`
+	InconsistentEdges int `json:"inconsistentEdges"`
 }
 
 type Topology struct {
-	Verts    [][3]float64
-	Faces    []uint32
-	Edges    []Edge
-	Closed   bool
-	Stats    MeshStats
+	Verts  [][3]float64
+	Faces  []uint32
+	Edges  []Edge
+	Closed bool
+	Stats  MeshStats
 }
 
 // edgeKey 使用排序后的顶点对生成 uint64 键，避免大量字符串拼接。
@@ -151,12 +151,24 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 		for v := 0; v < 3; v++ {
 			o := i*9 + v*3
 			x, y, z := raw[o], raw[o+1], raw[o+2]
-			if x < minX { minX = x }
-			if x > maxX { maxX = x }
-			if y < minY { minY = y }
-			if y > maxY { maxY = y }
-			if z < minZ { minZ = z }
-			if z > maxZ { maxZ = z }
+			if x < minX {
+				minX = x
+			}
+			if x > maxX {
+				maxX = x
+			}
+			if y < minY {
+				minY = y
+			}
+			if y > maxY {
+				maxY = y
+			}
+			if z < minZ {
+				minZ = z
+			}
+			if z > maxZ {
+				maxZ = z
+			}
 		}
 	}
 	diag := math.Hypot(math.Hypot(maxX-minX, maxY-minY), maxZ-minZ) // 三轴包围盒对角线
@@ -253,11 +265,15 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 }
 
 func minInt(a, b int) int {
-	if a < b { return a }
+	if a < b {
+		return a
+	}
 	return b
 }
 func maxInt(a, b int) int {
-	if a > b { return a }
+	if a > b {
+		return a
+	}
 	return b
 }
 

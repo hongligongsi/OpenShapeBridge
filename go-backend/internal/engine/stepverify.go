@@ -11,21 +11,21 @@ import (
 
 // StepVerifyResult 是 STEP 结构完整性校验结果。
 type StepVerifyResult struct {
-	OK            bool   `json:"ok"`
-	Bytes         int64  `json:"bytes"`
-	Faces         int    `json:"faces"`
-	Closed        bool   `json:"closed"`
+	OK             bool   `json:"ok"`
+	Bytes          int64  `json:"bytes"`
+	Faces          int    `json:"faces"`
+	Closed         bool   `json:"closed"`
 	Representation string `json:"representation"`
-	SurfaceModels int    `json:"surfaceModels"`
-	OpenShells    int    `json:"openShells"`
+	SurfaceModels  int    `json:"surfaceModels"`
+	OpenShells     int    `json:"openShells"`
 }
 
 var stepPatterns = map[string]*regexp.Regexp{
-	"face":         regexp.MustCompile(`ADVANCED_FACE\s*\(`),
+	"face":          regexp.MustCompile(`ADVANCED_FACE\s*\(`),
 	"manifoldSolid": regexp.MustCompile(`MANIFOLD_SOLID_BREP\s*\(`),
-	"closedShell":  regexp.MustCompile(`CLOSED_SHELL\s*\(`),
-	"openShell":    regexp.MustCompile(`OPEN_SHELL\s*\(`),
-	"surfaceModel": regexp.MustCompile(`SHELL_BASED_SURFACE_MODEL\s*\(`),
+	"closedShell":   regexp.MustCompile(`CLOSED_SHELL\s*\(`),
+	"openShell":     regexp.MustCompile(`OPEN_SHELL\s*\(`),
+	"surfaceModel":  regexp.MustCompile(`SHELL_BASED_SURFACE_MODEL\s*\(`),
 }
 
 // VerifyStepFile 流式校验生成的 STEP 文件：检查 ISO-10303-21 头尾、DATA 段、ADVANCED_FACE 数量与表示类型。
