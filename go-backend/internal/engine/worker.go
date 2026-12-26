@@ -53,6 +53,15 @@ func intPtr(v int) *int {
 // RunWorkerCLI 以「独立子进程」模式执行单个转换任务：
 // stdin 读取一行 WorkerJob JSON，stdout 逐行输出进度与最终结果。
 // 这样主服务与 worker 共用同一份纯 Go 单二进制，无需任何外部运行时。
+//
+// 与父进程的协议（父进程侧见 server.Manager.runWorker）：
+//
+//	stdin   一行 JSON（WorkerJob），以 \n 结尾；父进程写完会关闭 stdin
+//	stdout  若干行 JSON（WorkerMessage）：type=progress 可多次，type=result 恰好一次且在最后
+//
+// 退出码：0 成功，1 转换失败（已输出 result.ok=false），2 读取或解析 stdin 失败。
+// 父进程不以退出码为准，而是看有没有收到 result——所以 2 的情况在父进程那边表现为 E_ENGINE_CRASHED。
+// 任何写到 stdout 的非 JSON 内容都会被父进程跳过，所以第三方库的输出绝不能走 stdout。
 func RunWorkerCLI() int {
 	line, err := bufio.NewReaderSize(os.Stdin, 64*1024).ReadBytes('\n')
 	if err != nil && err != io.EOF {
@@ -82,7 +91,15 @@ func RunWorkerCLI() int {
 }
 
 // RunJob 执行单个转换任务，返回与前端契约一致的 result 字段。
-// 非 STP 输出时先统一生成中间 STEP（复用内置与桥接输入链路），再转写目标格式。
+// 非 STP 输出时先统一生成中间 STEP 再转写目标格式。
+//
+// 为什么所有输出都先过一遍 STEP：
+// 三条输入链路（STL 自研写出器 / IGES 与 STEP 走 OCCT / 原生 CAD 走桥接）都只会产出 STEP，
+// 把「输入 → STEP」与「STEP → 目标格式」拆成两段后，新增一种输出格式只需写后半段，
+// 不必在每条输入链路上各实现一遍。
+//
+// 中间 STEP 的路径是 <输出路径>.step.tmp，与最终输出同目录，成功或失败都会在函数返回时删除（defer）。
+// 目标就是 STP 时直接写到位，不产生中间文件。
 func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 	if emit == nil {
 		emit = func(*int, string, string) {}
@@ -251,6 +268,17 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 }
 
 // convertStepToOutput 把中间 STEP 转成用户选择的输出格式，并组装结果摘要。
+//
+// 两条写出路径：
+//   - bridge-required（X_T / SAT / 3DM / C4D）：商业专有格式，开源内核写不出来，交给本机授权桥接引擎。
+//     即便父进程（server.Manager.startLocked）在启动 worker 前已经拦过一次「未接入」，这里仍再检查一遍：
+//     engine 包是独立的库层，RunJob 也可以被测试或其他调用方直接执行，不能假设调用方已做过前置检查。
+//     子进程必须自己保证「没有桥接就不产出任何文件」。
+//   - ready（STL / IGES / WRL / DXF）：OpenCascade 读中间 STEP 后按目标格式写出。
+//
+// 结果摘要的来源分三块：源文件信息（sourceFormat / sourceUnit / sourceStats）从 stepData 继承，
+// 写出信息（engine / bytes / sha256 / triangles）由本函数产出，警告则把前半段的（如「STL 有开放边」）
+// 与本段的（如「网格类输出不保留参数化特征」）合并——用户需要同时看到两段的限制。
 func convertStepToOutput(job WorkerJob, stepPath string, out OutputFormat,
 	stepData map[string]any, emit ProgressEmitter) (map[string]any, error) {
 	emit(intPtr(86), "writing", "正在写出 "+out.Label+" 文件")
@@ -289,6 +317,8 @@ func convertStepToOutput(job WorkerJob, stepPath string, out OutputFormat,
 	}
 
 	emit(intPtr(96), "verifying", "正在校验 "+out.Label+" 输出")
+	// 64 字节是「至少有一个合法文件头」的经验下限：各格式的写出器在空场景下也会写几十字节的框架，
+	// 小于这个数说明写出器实际上什么都没写出来——这种情况按失败处理，不把空文件交付给用户。
 	stat, err := os.Stat(job.TempOutputPath)
 	if err != nil || stat.Size() < 64 {
 		return nil, newError("E_OUTPUT_WRITE", fmt.Sprintf("%s 输出文件无效或为空。", out.Label), 500,

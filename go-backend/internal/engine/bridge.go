@@ -17,6 +17,10 @@ var bridgeVarRe = regexp.MustCompile(`\{(input|output|format|ext|sourceFormat|di
 const failedBridgeHint = "请确认本机已安装并合法授权 CrossManager Advanced（CLI 仅 Advanced 版提供），或配置自定义 CX_BRIDGE_CMD；文件不会离开本机。"
 
 // TokenizeCommand 轻量命令行分词：支持单/双引号包裹含空格的路径，不经过 shell。
+//
+// 之所以自己写而不用 shlex 之类的库：需求很简单——按空白切分、尊重引号——而且规则必须与
+// docs/bridge-engine.md 里给用户看的示例完全一致，自己实现几十行反而最可控。
+// 引号未闭合是配置错误，返回 E_BRIDGE_CONFIG 让用户去检查 CX_BRIDGE_CMD，而不是带着歧义去执行。
 func TokenizeCommand(template string) ([]string, error) {
 	var tokens []string
 	var current strings.Builder
@@ -148,6 +152,17 @@ func lastRunes(s string, max int) string {
 
 // RunBridgeConversion 调用桥接引擎把输入文件转换为 outFormat 指定的目标格式，并写入 tempOutputPath。
 // 中间文件放在短小的纯英文临时目录，规避 CrossManager 对中文/空格路径的已知限制。
+//
+// 为什么要把输入复制一份而不是直接把 uploads/ 里的路径交给桥接引擎：
+//   - 源文件名与数据目录可能含中文、空格或很长的路径，商业转换器对这类路径的兼容性参差不齐；
+//   - 固定叫 input.<ext> / output.<ext>，桥接命令模板里的 {input} {output} 占位符就有确定的含义；
+//   - 整个工作目录在函数返回时整体删除（defer RemoveAll），桥接引擎产生的任何中间文件都一并清掉。
+//
+// 安全边界：桥接命令由 TokenizeCommand 分词后直接 exec，不经过 shell，所以命令模板里的引号、
+// 分词规则是确定的，也不会被 {input} 里的特殊字符触发命令注入。
+//
+// 注意：defer 在 worker 子进程被父进程强杀（超时 / 取消）时不会执行，cx_bridge_* 目录可能残留在系统临时目录。
+// 它在系统 temp 下、不含源文件名的原始信息（只有 input.<ext>），影响有限；需要时可用 CX_BRIDGE_TMP 指向可定期清理的目录。
 func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext string, outFormat OutputFormat) error {
 	bridge := ResolveBridge()
 	if !bridge.Configured {
