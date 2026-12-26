@@ -81,8 +81,13 @@ func TestClosedCubeToStepAndVerify(t *testing.T) {
 	if len(res.SHA256) != 64 {
 		t.Fatalf("SHA-256 长度异常: %s", res.SHA256)
 	}
+	// 立方体 6 个平面各由 2 个共面三角面组成，合并后应为 6 个 ADVANCED_FACE。
+	if !res.Coplanar.Enabled || res.Coplanar.Faces != 6 || res.Coplanar.Patches != 6 ||
+		res.Coplanar.MergedTriangles != 12 {
+		t.Fatalf("共面合并统计异常: %+v", res.Coplanar)
+	}
 	verified, err := VerifyStepFile(out, "")
-	if err != nil || !verified.OK || verified.Faces != 12 || !verified.Closed {
+	if err != nil || !verified.OK || verified.Faces != 6 || !verified.Closed {
 		t.Fatalf("STEP 回读校验失败: %+v %v", verified, err)
 	}
 	sha, err := SHA256File(out)

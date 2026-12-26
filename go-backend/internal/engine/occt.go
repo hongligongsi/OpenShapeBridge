@@ -8,6 +8,7 @@ package engine
 int occt_iges_to_step(const char* inPath, const char* outPath, char* err, int errLen);
 int occt_step_to_step(const char* inPath, const char* outPath, char* err, int errLen);
 int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, int errLen);
+int occt_export_from_step(const char* inPath, const char* outPath, const char* format, int* triangles, char* err, int errLen);
 */
 import "C"
 
@@ -89,6 +90,37 @@ func OcctStepToStep(inPath, outPath string) error {
 	default:
 		return newError("E_STEP_ENGINE", fmt.Sprintf("OpenCascade 转换失败（%s）。", detail), 500,
 			"请确认 STEP 文件内容完整后重试。")
+	}
+}
+
+// OcctExportFromStep 读取中间 STEP 并按目标格式写出（IGES / STL / WRL / DXF）。
+// 返回三角面数（仅网格类输出有效）与错误。
+func OcctExportFromStep(inPath, outPath, format string) (int, error) {
+	cin := C.CString(inPath)
+	cout := C.CString(outPath)
+	cformat := C.CString(format)
+	defer C.free(unsafe.Pointer(cin))
+	defer C.free(unsafe.Pointer(cout))
+	defer C.free(unsafe.Pointer(cformat))
+	var triangles C.int
+	var errBuf [512]C.char
+	rc := C.occt_export_from_step(cin, cout, cformat, &triangles, &errBuf[0], C.int(len(errBuf)))
+	if rc == 0 {
+		return int(triangles), nil
+	}
+	detail := C.GoString(&errBuf[0])
+	switch detail {
+	case "E_STEP_READ":
+		return 0, newError("E_STEP_READ", "无法读取中间 STEP 模型，转换无法继续。", 400,
+			"请确认源文件包含有效的三维几何后重试。")
+	case "E_STEP_EMPTY":
+		return 0, newError("E_STEP_EMPTY", "源模型中没有可转换的三维几何体。", 400,
+			"请确认文件中包含实体或曲面，而不是空白或仅注释数据。")
+	case "E_IGES_TRANSFER":
+		return 0, newError("E_IGES_WRITE", "IGES 写出失败，模型不适合以 IGES 表达。", 500, "")
+	default:
+		return 0, newError("E_OUTPUT_WRITE", fmt.Sprintf("写出 %s 失败（%s）。", format, detail), 500,
+			"请重试；若仍失败，可先输出为 STP，再在目标软件中另存为所需格式。")
 	}
 }
 

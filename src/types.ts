@@ -2,12 +2,25 @@
 
 export type FormatKey = 'STL' | 'SLDPRT' | 'SLDASM' | 'PRT' | 'IGES' | 'STEP' | 'X_T' | 'JT' | 'SAT' | '3DM';
 
+export type OutputFormatKey = 'STP' | 'STL' | 'X_T' | 'IGES' | 'SAT' | 'WRL' | 'C4D' | 'DXF' | '3DM';
+
 export interface FormatInfo {
   key: FormatKey;
   label: string;
   name: string;
   exts: string[];
   builtin: boolean;
+  note: string;
+}
+
+/** 后端声明的可选输出格式；status 决定是否需要本机授权桥接。 */
+export interface OutputFormatInfo {
+  key: OutputFormatKey;
+  label: string;
+  ext: string;
+  name: string;
+  status: 'ready' | 'bridge-required';
+  badge?: string;
   note: string;
 }
 
@@ -20,7 +33,7 @@ export interface BridgeInfo {
 }
 
 export interface EngineInfo {
-  id: 'stl' | 'iges' | 'native';
+  id: 'stl' | 'iges' | 'step' | 'native';
   label: string;
   status: 'ready' | 'bridge-required';
   tag: string;
@@ -49,9 +62,10 @@ export interface Capabilities {
   allowedExts: string[];
   archiveExts: string[];
   formats: FormatInfo[];
+  outputFormats: OutputFormatInfo[];
   units: UnitInfo[];
   defaultUnit: string;
-  output: { ext: string; label: string; standard: string; schema: string; unit: string };
+  output: { key?: string; ext: string; label: string; standard: string; schema: string; unit: string };
   engines: EngineInfo[];
   bridge: BridgeInfo;
 }
@@ -94,6 +108,17 @@ export interface OutputStats {
   representation?: 'solid' | 'surface';
 }
 
+/** STL→STEP 共面三角面合并统计。 */
+export interface CoplanarStats {
+  enabled: boolean;
+  triangles: number;
+  faces: number;
+  patches: number;
+  mergedTriangles: number;
+  removedEdges: number;
+  removedVertices: number;
+}
+
 export interface JobResult {
   engine: string;
   engineDetail?: string;
@@ -104,10 +129,14 @@ export interface JobResult {
   representation?: 'solid' | 'surface';
   closed?: boolean;
   faces?: number;
+  triangles?: number;
+  outputFormat?: string;
+  outputExt?: string;
   bytes: number;
   sha256?: string;
   sourceStats?: SourceStats;
   outputStats?: OutputStats;
+  coplanar?: CoplanarStats;
   warnings?: string[];
 }
 
@@ -122,6 +151,8 @@ export interface Job {
   formatLabel: string;
   size: number;
   inputSha256: string | null;
+  outputFormat?: string;
+  outputExt?: string;
   downloadName: string;
   status: JobStatus;
   progress: number | null;
@@ -240,6 +271,8 @@ export interface WorkbenchItem {
   phase: string;
   stage: string;
   sha256?: string;
+  outputFormat?: string;
+  outputExt?: string;
   jobId?: string;
   needsBridge?: boolean;
   bridgeConfigured?: boolean;

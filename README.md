@@ -1,6 +1,6 @@
-# OpenShapeBridge · 本地三维模型转 STEP 工具
+# OpenShapeBridge · 本地三维模型格式转换工具
 
-一个**本地优先、无上传**的 STL / CAD → STEP（AP214）转换软件。解析、拓扑重建、写出与预览全部在运行它的电脑上完成，模型文件不会离开本机。
+一个**本地优先、无上传**的 STL / CAD 三维模型转换软件，默认输出 STEP（AP214），也可在工作台选择 IGES、STL、WRL、DXF 等格式。解析、拓扑重建、写出与预览全部在运行它的电脑上完成，模型文件不会离开本机。
 
 界面遵循 Apple Design 原则：暖白底色、克制的蓝色点缀、清晰的层级与即时反馈，兼顾桌面与窄屏操作。
 
@@ -8,9 +8,9 @@
 
 ## 1. 已支持的输入格式
 
-| 输入格式 | 扩展名 | 引擎 | 输出 | 说明 |
+| 输入格式 | 扩展名 | 引擎 | 默认输出 | 说明 |
 | --- | --- | --- | --- | --- |
-| STL | `.stl` | 内置流式网格转 B-Rep 引擎 | `.stp` (STEP AP214) | 支持二进制与 ASCII；自动焊点、重建边拓扑、判定封闭流形 |
+| STL | `.stl` | 内置流式网格转 B-Rep 引擎 | `.stp` (STEP AP214) | 支持二进制与 ASCII；自动焊点、重建边拓扑、共面三角面合并、判定封闭流形 |
 | IGES / IGS | `.igs`, `.iges` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 离线读取 IGES 并写回 STEP，无需 Node / WASM |
 | STEP / STP | `.step`, `.stp` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 读取后按 AP214 规范化重写，几何不变，顺带校验结构 |
 | SLDPRT / SLDASM | `.sldprt`, `.sldasm` | 本机桥接引擎 | `.stp` | 需已授权的 CrossManager Advanced 或自定义命令 |
@@ -21,6 +21,19 @@
 | 3DM | `.3dm` | 本机桥接引擎 | `.stp` | Rhino 3DM 模型（桥接引擎需支持 Rhino） |
 
 > **关于原生 CAD 格式**：本软件不捆绑、不破解任何商业 CAD 内核。未接入桥接引擎时，这些文件会明确报 `E_BRIDGE_REQUIRED` 并提供接入指引，绝不伪造转换结果。接入方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
+
+### 可选输出格式（工作台「选择输出格式」）
+
+| 输出格式 | 扩展名 | 方式 | 说明 |
+| --- | --- | --- | --- |
+| STP | `.stp` | 内置 | STEP AP214，STL 输出为共面合并后的平面 B-Rep（封闭网格为实体，开放网格为曲面壳体） |
+| IGES | `.igs` | 内置 | OpenCascade 写出 IGES 5.3，单位 mm |
+| STL | `.stl` | 内置 | OpenCascade 三角化后写出二进制 STL |
+| WRL | `.wrl` | 内置 | OpenCascade 写出 VRML 2.0 场景 |
+| DXF | `.dxf` | 内置 | 三角网格写出 DXF R12 `3DFACE` 实体 |
+| X_T / SAT / 3DM / C4D | `.x_t` / `.sat` / `.3dm` / `.c4d` | 本机授权桥接 | 商业专有格式，需已配置的 CrossManager Advanced 或自定义 `CX_BRIDGE_CMD`；未接入时明确报 `E_BRIDGE_REQUIRED`，不生成错误文件 |
+
+非 STP 输出统一先生成中间 STEP 再转写目标格式；网格类输出按三角面表达，不恢复原始 CAD 参数化曲面与特征历史。
 
 ---
 
@@ -72,6 +85,8 @@ npm run dev
 | `PORT` | 端口，默认 `5178` |
 | `CX_DATA_DIR` | 本地数据目录，默认项目内 `.openshapebridge/` |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限，默认 `2000000` |
+| `CX_COPLANAR_MERGE` | 设为 `0` 时关闭共面三角面合并（默认开启） |
+| `CX_COPLANAR_COS` / `CX_COPLANAR_DIST_RATIO` | 共面判定法向余弦阈值（默认 `0.9999995`）与顶点平面距离容差占包围盒对角线比例（默认 `1e-6`） |
 | `CX_RETENTION_HOURS` | 数据保留小时数，默认 `24` |
 | `CX_OPEN` | 设为 `1` 时启动后自动打开浏览器 |
 | `CX_BRIDGE_CMD` / `CX_CROSSMANAGER_CMD` | 原生 CAD 桥接引擎，见桥接指南 |
@@ -83,7 +98,7 @@ npm run dev
 ```text
 ├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade
 │   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker 进入单任务子进程模式
-│   ├── internal/engine/    STL 解析、焊点与边拓扑、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、压缩包、桥接
+│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、压缩包、桥接
 │   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理
 │   └── dist/               产物：OpenShapeBridge.exe + OpenCascade 运行库 DLL
 ├── server/                 旧 Node.js 后端（可回退，npm run start:node）
@@ -150,8 +165,8 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 
 ## 9. 已知限制
 
-1. STL 转出的 STEP 是**三角面 B-Rep（每个三角面为平面 `ADVANCED_FACE`）**，几何与网格一致，但不还原原始参数化 NURBS 曲面；封闭网格输出 `MANIFOLD_SOLID_BREP` 实体，开放网格输出开放曲面壳体并给出质量提示。
+1. STL 转出的 STEP 是**平面片 B-Rep**：相邻且共面的三角面会合并为多边形 `ADVANCED_FACE`，边界边与顶点仍逐条保留以维持 `CLOSED_SHELL` 拓扑；几何与网格一致，但不还原原始参数化 NURBS 曲面；封闭网格输出 `MANIFOLD_SOLID_BREP` 实体，开放网格输出开放曲面壳体并给出质量提示。
 2. 原生 CAD 格式（SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM）依赖用户自备合法授权的本机转换引擎；装配层级与参数特征是否保留取决于该引擎。
-3. 100 MB 体积上限与 2,000,000 面限制是为了保证本机稳定（每面约写出 0.72 KB STEP，满额 100 MB 输入约产出 1.4 GB）；更大的模型建议先做网格简化或分件处理。
+3. 100 MB 体积上限与 2,000,000 面限制是为了保证本机稳定；共面合并后 STEP 体积与写出耗时显著下降（实测 342,250 面 STL 由 246.9 MB / 12.8 s 降至 68.3 MB / 4.4 s，仍可被 OpenCascade 回读为同面数实体），但曲面密集或高度细碎的模型收益有限，更大的模型建议先做网格简化或分件处理。
 4. 目标 CAD 软件交叉兼容验收与 ISO/IEC 认证均待组织确认，当前不宣称已通过相关验收或认证。
 5. 本项目不提供、不促成任何商业软件的破解或授权绕过。

@@ -16,8 +16,8 @@ func TestOcctVerifyGoWrittenSolid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenCascade 回读失败: %v", err)
 	}
-	if !verified.IsSolid || verified.Faces != res.Mesh.Triangles {
-		t.Fatalf("OpenCascade 回读结果异常: %+v (期望 SOLID, %d 面)", verified, res.Mesh.Triangles)
+	if !verified.IsSolid || verified.Faces != res.Coplanar.Faces {
+		t.Fatalf("OpenCascade 回读结果异常: %+v (期望 SOLID, %d 面)", verified, res.Coplanar.Faces)
 	}
 }
 

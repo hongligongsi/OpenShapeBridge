@@ -22,16 +22,18 @@ type WorkerJob struct {
 	SourceUnit     string  `json:"sourceUnit"`
 	UnitScale      float64 `json:"unitScale"`
 	MaxTriangles   int     `json:"maxTriangles,omitempty"`
+	OutputFormat   string  `json:"outputFormat,omitempty"`
+	OutputExt      string  `json:"outputExt,omitempty"`
 }
 
 // WorkerMessage 是 worker 子进程向父进程上报的进度/结果 JSON 行。
 type WorkerMessage struct {
-	Type     string         `json:"type"`
-	Progress *int           `json:"progress,omitempty"`
-	Phase    string         `json:"phase,omitempty"`
-	Stage    string         `json:"stage,omitempty"`
-	OK       bool           `json:"ok,omitempty"`
-	Data     map[string]any `json:"data,omitempty"`
+	Type     string           `json:"type"`
+	Progress *int             `json:"progress,omitempty"`
+	Phase    string           `json:"phase,omitempty"`
+	Stage    string           `json:"stage,omitempty"`
+	OK       bool             `json:"ok,omitempty"`
+	Data     map[string]any   `json:"data,omitempty"`
 	Error    *ConversionError `json:"error,omitempty"`
 }
 
@@ -79,7 +81,8 @@ func RunWorkerCLI() int {
 	return 0
 }
 
-// RunJob 执行单个转换任务，返回与 Node 版 worker.mjs 完全一致的 result 字段。
+// RunJob 执行单个转换任务，返回与前端契约一致的 result 字段。
+// 非 STP 输出时先统一生成中间 STEP（复用内置与桥接输入链路），再转写目标格式。
 func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 	if emit == nil {
 		emit = func(*int, string, string) {}
@@ -88,7 +91,36 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 	if !ok {
 		return nil, newError("E_UNSUPPORTED_FORMAT", "不支持的输入格式："+job.Ext, 415, "")
 	}
+	outKey := job.OutputFormat
+	if outKey == "" {
+		outKey = "STP"
+	}
+	out, ok := OutputFormatForKey(outKey)
+	if !ok {
+		return nil, newError("E_UNSUPPORTED_OUTPUT", "不支持的输出格式："+outKey, 400, "")
+	}
 
+	stepPath := job.TempOutputPath
+	if out.Key != "STP" {
+		// 中间 STEP 仅作为格式转换的桥梁，任务结束后立即删除。
+		stepPath = job.TempOutputPath + ".step.tmp"
+		defer os.Remove(stepPath)
+	}
+	stepJob := job
+	stepJob.TempOutputPath = stepPath
+	data, err := produceStep(stepJob, format, emit)
+	if err != nil {
+		return nil, err
+	}
+	if out.Key == "STP" {
+		return data, nil
+	}
+	return convertStepToOutput(job, stepPath, out, data, emit)
+}
+
+// produceStep 把输入文件转换为 STEP AP214，写入 stepJob.TempOutputPath。
+// 这是所有输出格式的公共前半段：STL 自研流式 B-Rep，IGES/STEP 走 OCCT，原生 CAD 走桥接。
+func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string]any, error) {
 	switch job.FormatKey {
 	case "STL":
 		emit(intPtr(6), "reading", "正在读取 STL 网格")
@@ -149,6 +181,7 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 				"openEdges":         written.Mesh.OpenEdges,
 				"nonManifoldEdges":  written.Mesh.NonManifoldEdges,
 			},
+			"coplanar": written.Coplanar,
 			"outputStats": map[string]any{
 				"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation,
 			},
@@ -179,7 +212,8 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 	if !format.Builtin {
 		emit(nil, "reading", "正在调用桥接引擎处理 "+format.Label)
 		bridge := ResolveBridge()
-		if err := RunBridgeConversion(job.InputPath, job.TempOutputPath, format, job.Ext); err != nil {
+		stpOut, _ := OutputFormatForKey("STP")
+		if err := RunBridgeConversion(job.InputPath, job.TempOutputPath, format, job.Ext, stpOut); err != nil {
 			return nil, err
 		}
 		emit(nil, "verifying", "正在校验桥接输出")
@@ -216,7 +250,81 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 		strings.TrimSpace(ERROR_HINTS["E_BRIDGE_REQUIRED"]))
 }
 
-// occtWorkerResult 把 OpenCascade 转换摘要组装成与 Node 版一致的 result 字段。
+// convertStepToOutput 把中间 STEP 转成用户选择的输出格式，并组装结果摘要。
+func convertStepToOutput(job WorkerJob, stepPath string, out OutputFormat,
+	stepData map[string]any, emit ProgressEmitter) (map[string]any, error) {
+	emit(intPtr(86), "writing", "正在写出 "+out.Label+" 文件")
+	var engineLabel, engineDetail string
+	triangles := 0
+	warnings := []string{}
+
+	if out.Status == "bridge-required" {
+		bridge := ResolveBridge()
+		if !bridge.Configured {
+			hint := bridge.Hint
+			if out.Key == "C4D" {
+				hint = "Cinema 4D 输出需配置自定义 CX_BRIDGE_CMD（{format} 会传入 C4D）；文件不会离开本机。"
+			}
+			return nil, newError("E_BRIDGE_REQUIRED",
+				fmt.Sprintf("输出到「%s」需要本机已授权的桥接引擎；当前%s。", out.Label, bridge.Label), 422, hint)
+		}
+		stepFormat, _ := FormatForKey("STEP")
+		if err := RunBridgeConversion(stepPath, job.TempOutputPath, stepFormat, "stp", out); err != nil {
+			return nil, err
+		}
+		engineLabel = bridge.Label
+		engineDetail = "由本机已授权桥接引擎写出 " + out.Name + "，文件未离开本机"
+		warnings = append(warnings, "该格式为商业专有格式，几何与属性保真度取决于桥接引擎；请在目标 CAD 软件中复核。")
+	} else {
+		n, err := OcctExportFromStep(stepPath, job.TempOutputPath, out.Key)
+		if err != nil {
+			return nil, err
+		}
+		triangles = n
+		engineLabel = "OpenCascade (CGO 原生内核)"
+		engineDetail = "内置 OpenCascade 读取中间 STEP 并写出 " + out.Name + "（单位 mm）"
+		if out.Key != "IGES" {
+			warnings = append(warnings, "网格类输出按三角面表达，不保留原始 CAD 参数化曲面与特征历史。")
+		}
+	}
+
+	emit(intPtr(96), "verifying", "正在校验 "+out.Label+" 输出")
+	stat, err := os.Stat(job.TempOutputPath)
+	if err != nil || stat.Size() < 64 {
+		return nil, newError("E_OUTPUT_WRITE", fmt.Sprintf("%s 输出文件无效或为空。", out.Label), 500,
+			"请重试；若仍失败，可先输出 STP 再在目标软件中另存。")
+	}
+	sha, err := SHA256File(job.TempOutputPath)
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{
+		"engine":       engineLabel,
+		"engineDetail": engineDetail,
+		"outputFormat": out.Key,
+		"outputExt":    out.Ext,
+		"bytes":        stat.Size(),
+		"sha256":       sha,
+	}
+	for _, key := range []string{"sourceFormat", "sourceUnit", "outputUnit", "unitScale", "sourceStats"} {
+		if v := stepData[key]; v != nil {
+			result[key] = v
+		}
+	}
+	if v := stepData["warnings"]; v != nil {
+		if list, ok := v.([]string); ok {
+			warnings = append(list, warnings...)
+		}
+	}
+	if triangles > 0 {
+		result["triangles"] = triangles
+		result["outputStats"] = map[string]any{"triangles": triangles}
+	}
+	result["warnings"] = warnings
+	return result, nil
+}
+
+// occtWorkerResult 把 OpenCascade 转换摘要组装成与前端契约一致的 result 字段。
 // IGES 与 STEP 输入共用此结构；openWarning 在输出非封闭实体时作为提示信息上报。
 func occtWorkerResult(res *OCCTResult, sourceFormat, sourceKind, engineDetail, openWarning string) map[string]any {
 	warnings := []string{}
@@ -239,3 +347,4 @@ func occtWorkerResult(res *OCCTResult, sourceFormat, sourceKind, engineDetail, o
 		"warnings": warnings,
 	}
 }
+

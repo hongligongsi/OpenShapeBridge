@@ -302,8 +302,14 @@ func TestSTLFlow(t *testing.T) {
 		t.Fatalf("封闭网格应输出 solid：%v", result["representation"])
 	}
 	stats := subMap(result, "outputStats")
-	if stats["faces"].(float64) != 576 || stats["closed"] != true {
+	// 齿轮网格中存在大量共面齿面：576 个三角面合并为 146 个平面片，仍回读为封闭实体。
+	if stats["faces"].(float64) != 146 || stats["closed"] != true {
 		t.Fatalf("几何统计异常：%v", stats)
+	}
+	coplanar := subMap(result, "coplanar")
+	if coplanar["enabled"] != true || coplanar["faces"].(float64) != 146 ||
+		coplanar["triangles"].(float64) != 576 {
+		t.Fatalf("共面合并统计异常：%v", coplanar)
 	}
 	if job["outputAvailable"] != true || !strings.HasSuffix(job["downloadName"].(string), ".stp") {
 		t.Fatalf("输出信息异常：%v", job)

@@ -50,6 +50,8 @@ type Job struct {
 	FormatLabel  string         `json:"formatLabel"`
 	Size         int64          `json:"size"`
 	InputSha256  string         `json:"inputSha256,omitempty"`
+	OutputFormat string         `json:"outputFormat,omitempty"`
+	OutputExt    string         `json:"outputExt,omitempty"`
 	DownloadName string         `json:"downloadName"`
 	Status       string         `json:"status"`
 	Progress     *int           `json:"progress"`
@@ -244,7 +246,7 @@ func (m *Manager) fileInUse(id string) bool {
 
 /* ----------------------------- 任务创建与队列 ----------------------------- */
 
-func safeDownloadName(name string) string {
+func safeDownloadName(name, ext string) string {
 	base := filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	base = strings.Map(func(r rune) rune {
 		if r < 0x20 || r == 0x7f || r == '"' || r == '\\' || r == '/' || r == '*' || r == '?' || r == ':' || r == '|' || r == '<' || r == '>' {
@@ -252,17 +254,28 @@ func safeDownloadName(name string) string {
 		}
 		return r
 	}, base)
-	if !strings.HasSuffix(strings.ToLower(base), ".stp") {
-		base += ".stp"
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	if ext == "" {
+		ext = "stp"
 	}
-	return base
+	return base + "." + ext
 }
 
 // CreateJobs 为一批已上传文件创建串行转换任务。
-func (m *Manager) CreateJobs(fileIDs []string, unitKey string) ([]map[string]any, error) {
+// outputKey 决定目标输出格式；省略时按默认 STP 处理，保持旧接口兼容。
+func (m *Manager) CreateJobs(fileIDs []string, unitKey, outputKey string) ([]map[string]any, error) {
 	unit, err := engine.ResolveUnit(unitKey)
 	if err != nil {
 		return nil, err
+	}
+	if outputKey == "" {
+		outputKey = "STP"
+	}
+	output, ok := engine.OutputFormatForKey(outputKey)
+	if !ok {
+		return nil, engine.NewError("E_UNSUPPORTED_OUTPUT",
+			fmt.Sprintf("不支持的输出格式「%s」。", outputKey), 400,
+			"可选输出格式："+strings.Join(outputKeys(), "、"))
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -301,10 +314,12 @@ func (m *Manager) CreateJobs(fileIDs []string, unitKey string) ([]map[string]any
 		job := &Job{
 			ID: newID(), FileID: id, Name: rec.Name, Ext: rec.Ext,
 			FormatKey: rec.FormatKey, FormatLabel: rec.FormatLabel,
-			Size: rec.Size, InputSha256: rec.SHA256, DownloadName: safeDownloadName(rec.Name),
+			Size: rec.Size, InputSha256: rec.SHA256,
+			OutputFormat: output.Key, OutputExt: output.Ext,
+			DownloadName: safeDownloadName(rec.Name, output.Ext),
 			Status: "queued", Progress: ptrInt(0), Phase: "queued", Stage: "等待转换",
 			UnitScale: 1, OutputUnit: engine.OutputUnit,
-			CreatedAt: now, NeedsBridge: !format.Builtin,
+			CreatedAt: now, NeedsBridge: !format.Builtin || output.Status == "bridge-required",
 			Result: nil, Error: nil, InputPath: rec.InputPath,
 		}
 		if rec.FormatKey == "STL" {
@@ -370,27 +385,38 @@ func (m *Manager) startLocked(job *Job) {
 	m.emitJobLocked(job)
 	m.emitQueueLocked()
 
-	// 原生 CAD 格式：没有桥接引擎时立即失败，不启动无意义的子进程。
-	if !format.Builtin && !engine.ResolveBridge().Configured {
-		bridge := engine.ResolveBridge()
+	// 输入为原生 CAD 或目标为商业专有格式时，没有桥接引擎就立即失败，不启动无意义的子进程。
+	bridge := engine.ResolveBridge()
+	output, _ := engine.OutputFormatForKey(job.OutputFormat)
+	needsBridge := !format.Builtin || output.Status == "bridge-required"
+	if needsBridge && !bridge.Configured {
+		message := fmt.Sprintf("「%s」是原生 CAD 格式，需要桥接引擎才能转换为 STEP；当前%s。", job.FormatLabel, bridge.Label)
+		if output.Status == "bridge-required" {
+			message = fmt.Sprintf("输出到「%s」需要本机已授权的桥接引擎；当前%s。", output.Label, bridge.Label)
+		}
+		errCopy := message
+		hintCopy := bridge.Hint
+		if output.Key == "C4D" {
+			hintCopy = "Cinema 4D 输出需配置自定义 CX_BRIDGE_CMD（{format} 会传入 C4D）；文件不会离开本机。"
+		}
 		go func() {
 			m.mu.Lock()
-			if m.active != job {
-				m.mu.Unlock()
-				return
+			if m.active == job {
+				m.failJobLocked(job, &JobError{
+					Code: "E_BRIDGE_REQUIRED", Message: errCopy,
+					Hint: hintCopy, Docs: "docs/bridge-engine.md",
+				})
 			}
-			m.failJobLocked(job, &JobError{
-				Code: "E_BRIDGE_REQUIRED",
-				Message: fmt.Sprintf("「%s」是原生 CAD 格式，需要桥接引擎才能转换为 STEP；当前%s。", job.FormatLabel, bridge.Label),
-				Hint: bridge.Hint,
-				Docs: "docs/bridge-engine.md",
-			})
 			m.mu.Unlock()
 		}()
 		return
 	}
 
-	tempOutput := filepath.Join(m.tmpDir, job.ID+".stp")
+	ext := job.OutputExt
+	if ext == "" {
+		ext = "stp"
+	}
+	tempOutput := filepath.Join(m.tmpDir, job.ID+"."+ext)
 	_ = os.Remove(tempOutput)
 	job.TempOutput = tempOutput
 	unit := "mm"
@@ -401,6 +427,7 @@ func (m *Manager) startLocked(job *Job) {
 		InputPath: job.InputPath, TempOutputPath: tempOutput,
 		Name: job.Name, Ext: job.Ext, FormatKey: job.FormatKey,
 		FormatLabel: job.FormatLabel, SourceUnit: unit, UnitScale: job.UnitScale,
+		OutputFormat: job.OutputFormat, OutputExt: ext,
 	}
 	inputJSON, _ := json.Marshal(payload)
 	timeout := time.Duration(config.ConvertTimeoutMs) * time.Millisecond
@@ -510,7 +537,11 @@ func (m *Manager) finishJob(job *Job, data map[string]any) {
 	if m.active != job {
 		return
 	}
-	outputName := job.ID + ".stp"
+	ext := job.OutputExt
+	if ext == "" {
+		ext = "stp"
+	}
+	outputName := job.ID + "." + ext
 	finalPath := filepath.Join(m.outputsDir, outputName)
 	if err := os.Rename(job.TempOutput, finalPath); err != nil {
 		m.failJobLocked(job, &JobError{
@@ -672,6 +703,7 @@ func (m *Manager) toPublicJobLocked(job *Job) map[string]any {
 		"id": job.ID, "fileId": job.FileID, "name": job.Name, "ext": job.Ext,
 		"formatKey": job.FormatKey, "formatLabel": job.FormatLabel, "size": job.Size,
 		"inputSha256": nullString(job.InputSha256), "downloadName": job.DownloadName,
+		"outputFormat": job.OutputFormat, "outputExt": job.OutputExt,
 		"status": job.Status, "progress": job.Progress,
 		"sourceUnit": job.SourceUnit, "unitScale": job.UnitScale, "outputUnit": job.OutputUnit,
 		"phase": job.Phase, "stage": job.Stage,
@@ -688,6 +720,14 @@ func nullString(s string) any {
 		return nil
 	}
 	return s
+}
+
+func outputKeys() []string {
+	keys := make([]string, 0, len(engine.OUTPUT_FORMATS))
+	for _, f := range engine.OUTPUT_FORMATS {
+		keys = append(keys, f.Label)
+	}
+	return keys
 }
 
 func (m *Manager) GetHistory() []map[string]any {

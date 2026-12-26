@@ -38,6 +38,7 @@ import type { PreviewTarget } from '../components/PreviewSheet';
 const PreviewSheet = lazy(() => import('../components/PreviewSheet').then((module) => ({ default: module.PreviewSheet })));
 import { Modal } from '../components/Modal';
 import { BridgeGuideDialog } from '../components/BridgeGuideDialog';
+import { OutputFormatPicker } from '../components/OutputFormatPicker';
 import {
   ApiError,
   cancelAllJobs,
@@ -50,7 +51,12 @@ import {
 } from '../lib/api';
 import { extOf, formatBytes, formatDuration, quickBinaryStlTriangles, stripExt, triggerDownload } from '../lib/format';
 import { downloadOutputsAsZip } from '../lib/zip';
-import type { FormatInfo, FormatKey, Job, JobError, RejectedFile, WorkbenchItem as WorkItem } from '../types';
+import type { FormatInfo, FormatKey, Job, JobError, OutputFormatInfo, OutputFormatKey, RejectedFile, WorkbenchItem as WorkItem } from '../types';
+
+/** 由能力表解析当前输出格式对应的扩展名，供队列展示与打包下载使用。 */
+function outputExtOf(formats: OutputFormatInfo[] | undefined, key: OutputFormatKey): string {
+  return formats?.find((item) => item.key === key)?.ext || 'stp';
+}
 
 /** 一次添加里通过本机校验、等待上传的候选文件。 */
 interface Candidate {
@@ -135,6 +141,8 @@ function resolveView(item: WorkItem, jobs: Job[]): WorkItem {
     error: source.error,
     downloadUrl: source.downloadUrl,
     durationMs: source.durationMs,
+    outputFormat: source.outputFormat,
+    outputExt: source.outputExt,
   };
 }
 
@@ -165,10 +173,17 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
     ? null
     : Math.max(0, Math.min(100, Math.round(item.progress)));
   const triangles = item.result?.sourceStats?.triangles ?? item.localTriangles;
+  const coplanar = item.result?.coplanar;
+  const outputExt = (item.outputExt || 'stp').toUpperCase();
 
   const meta: string[] = [formatBytes(item.size), item.formatLabel];
   if (triangles) meta.push(`${triangles.toLocaleString('en-US')} 三角面`);
-  if (item.result?.faces) meta.push(`STEP ${item.result.faces.toLocaleString('en-US')} 面`);
+  if (item.result?.faces) {
+    meta.push(coplanar?.enabled && coplanar.mergedTriangles > 0
+      ? `共面合并 ${coplanar.triangles.toLocaleString('en-US')} → ${item.result.faces.toLocaleString('en-US')} 面`
+      : `STEP ${item.result.faces.toLocaleString('en-US')} 面`);
+  }
+  if (item.result?.triangles) meta.push(`输出 ${item.result.triangles.toLocaleString('en-US')} 三角面`);
   if (item.durationMs) meta.push(formatDuration(item.durationMs));
 
   const pill: Record<WorkItem['status'], { label: string; tone: string }> = {
@@ -219,13 +234,18 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
           <div className="file-row__stage file-row__stage--done">
             <CheckCircle2 size={13} />
             <span>
-              {item.result?.representation === 'solid'
-                ? '封闭实体（网格型 STEP），可在 CAD 中作为实体打开'
-                : item.result?.representation === 'surface'
-                  ? '曲面壳体（网格型 STEP）：源模型存在开放边或非流形边'
-                  : '转换完成（网格型 STEP）'}
+              {outputExt === 'STP'
+                ? item.result?.representation === 'solid'
+                  ? '封闭实体（网格型 STEP），可在 CAD 中作为实体打开'
+                  : item.result?.representation === 'surface'
+                    ? '曲面壳体（网格型 STEP）：源模型存在开放边或非流形边'
+                    : '转换完成（网格型 STEP）'
+                : `转换完成，已输出 ${outputExt} 文件；请在目标软件中复核几何与尺寸`}
               {item.result?.sourceUnit && item.result.sourceUnit !== 'mm'
-                ? ` · 源单位 ${item.result.sourceUnit} → STEP mm`
+                ? ` · 源单位 ${item.result.sourceUnit} → mm`
+                : ''}
+              {coplanar?.enabled && coplanar.mergedTriangles > 0
+                ? ` · 共面合并省去 ${coplanar.removedEdges.toLocaleString('en-US')} 条片内边`
                 : ''}
               {warnings > 0 ? ` · ${warnings} 条质量提示` : ''}
             </span>
@@ -245,7 +265,7 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
         {needsBridge ? (
           <div className="file-row__stage file-row__stage--bridge">
             <LockKeyhole size={13} />
-            <span>文件已暂存在本机。该格式需要接入你拥有合法授权的本机转换引擎后才能输出 STP。</span>
+            <span>文件已暂存在本机。该格式需要接入你拥有合法授权的本机转换引擎后才能输出 {outputExt}。</span>
           </div>
         ) : null}
       </div>
@@ -262,7 +282,7 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
               <FolderOpen size={15} /> 输出位置
             </button>
             <button type="button" className="button button--primary button--sm" onClick={onDownload}>
-              <Download size={15} /> 下载 STP
+              <Download size={15} /> 下载 {outputExt}
             </button>
           </>
         ) : null}
@@ -309,6 +329,7 @@ export function Workbench() {
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
   const [zipBusy, setZipBusy] = useState(false);
   const [unit, setUnit] = useState('mm');
+  const [outputFormat, setOutputFormat] = useState<OutputFormatKey>('STP');
   const [guideOpen, setGuideOpen] = useState(false);
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -322,11 +343,19 @@ export function Workbench() {
   capsRef.current = caps;
   const unitRef = useRef(unit);
   unitRef.current = unit;
+  const outputFormatRef = useRef(outputFormat);
+  outputFormatRef.current = outputFormat;
 
-  // 首次拿到 capabilities 后以服务端默认单位（mm）初始化。
+  // 首次拿到 capabilities 后以服务端默认值初始化单位与输出格式。
   useEffect(() => {
     if (caps?.defaultUnit) setUnit(caps.defaultUnit);
   }, [caps?.defaultUnit]);
+  useEffect(() => {
+    const key = caps?.output?.key;
+    if (key && caps?.outputFormats?.some((item) => item.key === key)) {
+      setOutputFormat(key as OutputFormatKey);
+    }
+  }, [caps?.output?.key, caps?.outputFormats]);
 
   /** 扩展名 → 格式定义（小写）。 */
   const formatByExt = useMemo(() => {
@@ -345,7 +374,7 @@ export function Workbench() {
   /** 为已上传的文件创建转换任务；结果先写入 snapshot，SSE 推送后由 jobs 覆盖。 */
   const startJob = useCallback(async (key: string, fileId: string) => {
     try {
-      const { jobs: created } = await createJobs([fileId], unitRef.current);
+      const { jobs: created } = await createJobs([fileId], unitRef.current, outputFormatRef.current);
       const job = created[0] || null;
       patchItem(key, { jobId: job?.id, snapshot: job });
       if (!job) throw new Error('本机服务没有返回任务信息');
@@ -369,6 +398,8 @@ export function Workbench() {
       ext: candidate.ext,
       formatKey: candidate.formatKey,
       formatLabel: candidate.formatLabel,
+      outputFormat: outputFormatRef.current,
+      outputExt: outputExtOf(capsRef.current?.outputFormats, outputFormatRef.current),
       status: 'uploading',
       progress: 0,
       phase: 'upload',
@@ -422,6 +453,8 @@ export function Workbench() {
         ext: record.ext,
         formatKey: record.formatKey,
         formatLabel: record.formatLabel,
+        outputFormat: outputFormatRef.current,
+        outputExt: outputExtOf(capsRef.current?.outputFormats, outputFormatRef.current),
         status: 'ready',
         progress: 100,
         phase: 'upload',
@@ -696,7 +729,7 @@ export function Workbench() {
       const result = await revealOutput(item.jobId);
       notify('success', '已打开输出所在位置', result.directory);
     } catch (error) {
-      notify('error', '无法打开输出位置', error instanceof Error ? error.message : '请直接下载 STP 文件');
+      notify('error', '无法打开输出位置', error instanceof Error ? error.message : '请直接下载输出文件');
     }
   };
 
@@ -718,11 +751,15 @@ export function Workbench() {
     if (downloadable.length < 2 || zipBusy) return;
     setZipBusy(true);
     try {
+      const ext = outputFormat.toLowerCase();
       await downloadOutputsAsZip(
-        downloadable.map((item) => ({ name: `${stripExt(item.name)}.stp`, url: item.downloadUrl as string })),
-        'openshapebridge-step.zip',
+        downloadable.map((item) => ({
+          name: `${stripExt(item.name)}.${item.outputExt || ext}`,
+          url: item.downloadUrl as string,
+        })),
+        `openshapebridge-${ext}.zip`,
       );
-      notify('success', `已打包 ${downloadable.length} 个 STP 文件`);
+      notify('success', `已打包 ${downloadable.length} 个 ${ext.toUpperCase()} 文件`);
     } catch (error) {
       notify('error', '打包下载失败', error instanceof Error ? error.message : '请稍后重试');
     } finally {
@@ -767,6 +804,7 @@ export function Workbench() {
   if (stats.waitingBridge) summaryParts.push(`待桥接 ${stats.waitingBridge}`);
   const smallCount = pendingLarge ? pendingLarge.candidates.length - pendingLarge.large.length : 0;
   const formatSummary = summarizeFormats(caps.formats);
+  const currentOutput = caps.outputFormats.find((item) => item.key === outputFormat) || caps.outputFormats[0];
   /** 打开系统文件选择框（卡片空白处、中央「点击此处」以及拖拽都走同一入口）。 */
   const openPicker = () => inputRef.current?.click();
 
@@ -775,14 +813,14 @@ export function Workbench() {
       <section className="hero">
         <div className="hero__copy">
           <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> 本地优先 · 零上传</div>
-          <h1 className="hero__title">把三维模型，<br />转成标准 <span className="hero__accent">STEP</span>。</h1>
+          <h1 className="hero__title">把三维模型，<br />转成需要的 <span className="hero__accent">格式</span>。</h1>
           <p className="hero__lede">
-            支持 STL、IGES/IGS、STEP/STP 内置直接转换；SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM 经本机授权桥接转换。
-            解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。
+            可选 STP、IGES、STL、WRL、DXF 内置直接输出，X_T、SAT、3DM、C4D 经本机授权桥接输出；
+            输入支持 STL、IGES/IGS、STEP/STP 与原生 CAD。解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。
           </p>
           <div className="hero__chips">
             <span className="chip"><Gauge size={14} /> 单文件 ≤ {limits.maxFileMB} MB，越大越慢</span>
-            <span className="chip"><Layers3 size={14} /> {caps.output.standard} · 网格型 STEP</span>
+            <span className="chip"><Layers3 size={14} /> {caps.outputFormats.length} 种输出格式 · 默认 {caps.output.standard}</span>
             <span className="chip"><ShieldCheck size={14} /> 无云端 · 无遥测</span>
           </div>
         </div>
@@ -810,12 +848,20 @@ export function Workbench() {
               >
                 {caps.units.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
               </select>
-              <span className="setup-strip__note">默认 {caps.units.find((item) => item.key === caps.defaultUnit)?.label || '毫米 (mm)'}；输出 STEP 统一为 mm，按所选比例换算坐标</span>
+              <span className="setup-strip__note">默认 {caps.units.find((item) => item.key === caps.defaultUnit)?.label || '毫米 (mm)'}；输出统一为 mm，按所选比例换算坐标</span>
             </div>
             <button type="button" className="setup-strip__link" onClick={() => setGuideOpen(true)}>
               <BookOpen size={14} /> 适用模型与保真度说明
             </button>
           </section>
+
+          <OutputFormatPicker
+            formats={caps.outputFormats}
+            value={outputFormat}
+            onChange={setOutputFormat}
+            bridgeConfigured={bridge.configured}
+            onBridgeGuide={() => setBridgeOpen(true)}
+          />
 
           <div
             className={`dropzone ${dragActive ? 'is-dragging' : ''}`}
@@ -875,7 +921,11 @@ export function Workbench() {
             </div>
             <p className="dropzone__hint">
               <Info size={13} />
-              STL 输出为三角面组成的「网格型 STEP」，不会恢复原始参数化曲面、尺寸约束或特征历史；文件越大、三角面越多耗时越长，达到 {limits.largeFileMB} MB 时会先请你确认。
+              {currentOutput?.status === 'bridge-required'
+                ? `当前目标格式为 ${currentOutput.label}，需本机已授权桥接引擎；未接入时会明确提示失败并给出接入指引。`
+                : outputFormat === 'STP'
+                  ? 'STL 输出为三角面组成的「网格型 STEP」，不会恢复原始参数化曲面、尺寸约束或特征历史；文件越大、三角面越多耗时越长，达到 ' + limits.largeFileMB + ' MB 时会先请你确认。'
+                  : `当前输出为 ${currentOutput?.label || outputFormat}（${currentOutput?.name || '三维模型'}），按三角面或曲面转写，不恢复原始参数化特征；建议在目标软件中复核几何与尺寸。`}
             </p>
             <p className="dropzone__privacy">
               <ShieldCheck size={14} />
@@ -978,12 +1028,12 @@ export function Workbench() {
               <div className="step-card">
                 <span className="step-card__num">02</span>
                 <h3>本机重建</h3>
-                <p>STL 经焊点与边拓扑封装为网格型 STEP AP214 B-Rep；IGES 与 STEP 由 OpenCascade 内核读取并规范化写出。不会重建参数化特征。</p>
+                <p>STL 经焊点与边拓扑封装为网格型 STEP AP214 B-Rep；IGES 与 STEP 由 OpenCascade 内核读取并规范化写出，再按所选格式输出。不会重建参数化特征。</p>
               </div>
               <div className="step-card">
                 <span className="step-card__num">03</span>
                 <h3>检查与保存</h3>
-                <p>完成后可旋转查看、核对输出指纹、定位输出位置并下载 .stp；建议在目标 CAD 软件中复核尺寸与细节。</p>
+                <p>完成后可旋转查看、核对输出指纹、定位输出位置并下载 .{(currentOutput?.ext || 'stp').toLowerCase()}；建议在目标 CAD 软件中复核尺寸与细节。</p>
               </div>
             </section>
           ) : null}

@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include <IGESControl_Reader.hxx>
+#include <IGESControl_Writer.hxx>
 #include <STEPControl_Writer.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_StepModelType.hxx>
@@ -14,8 +15,21 @@
 #include <Interface_Static.hxx>
 #include <TopExp_Explorer.hxx>
 #include <TopAbs_ShapeEnum.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Face.hxx>
+#include <BRep_Tool.hxx>
+#include <BRepMesh_IncrementalMesh.hxx>
+#include <Poly_Triangulation.hxx>
+#include <Poly_Array1OfTriangle.hxx>
+#include <TColgp_Array1OfPnt.hxx>
+#include <TopLoc_Location.hxx>
+#include <gp_Pnt.hxx>
+#include <StlAPI_Writer.hxx>
+#include <VrmlAPI_Writer.hxx>
+#include <VrmlAPI_RepresentationOfShape.hxx>
 #include <Standard_Failure.hxx>
 #include <cstring>
+#include <fstream>
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
 
@@ -50,6 +64,54 @@ static int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, c
     return 5;
   }
   return 0;
+}
+
+// 读取中间 STEP 文件，供多格式写出器复用。
+static int cx_read_step_shape(const char* inPath, TopoDS_Shape& shape, char* err, int errLen) {
+  STEPControl_Reader reader;
+  if (reader.ReadFile(inPath) != IFSelect_RetDone) {
+    cx_set_err(err, errLen, "E_STEP_READ");
+    return 2;
+  }
+  if (reader.TransferRoots() <= 0) {
+    cx_set_err(err, errLen, "E_STEP_EMPTY");
+    return 3;
+  }
+  shape = reader.OneShape();
+  if (shape.IsNull()) {
+    cx_set_err(err, errLen, "E_STEP_EMPTY");
+    return 3;
+  }
+  return 0;
+}
+
+// 把已三角化的形状按 DXF R12 3DFACE 实体写出（单位 mm）。
+// 3DFACE 的第 4 点与第 3 点重合即可表达三角面，绝大多数 CAD 与查看器都能读取。
+static bool cx_write_dxf_r12(const TopoDS_Shape& shape, const char* outPath) {
+  std::ofstream out(outPath, std::ios::out | std::ios::trunc);
+  if (!out) return false;
+  out << "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n0\nENDSEC\n";
+  out << "0\nSECTION\n2\nENTITIES\n";
+  for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+    TopoDS_Face face = TopoDS::Face(exp.Current());
+    TopLoc_Location loc;
+    Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+    if (tri.IsNull()) continue;
+    for (Standard_Integer t = 1; t <= tri->NbTriangles(); ++t) {
+      Standard_Integer n1, n2, n3;
+      tri->Triangle(t).Get(n1, n2, n3);
+      gp_Pnt p1 = tri->Node(n1).Transformed(loc);
+      gp_Pnt p2 = tri->Node(n2).Transformed(loc);
+      gp_Pnt p3 = tri->Node(n3).Transformed(loc);
+      out << "0\n3DFACE\n8\n0\n"
+          << "10\n" << p1.X() << "\n20\n" << p1.Y() << "\n30\n" << p1.Z() << "\n"
+          << "11\n" << p2.X() << "\n21\n" << p2.Y() << "\n31\n" << p2.Z() << "\n"
+          << "12\n" << p3.X() << "\n22\n" << p3.Y() << "\n32\n" << p3.Z() << "\n"
+          << "13\n" << p3.X() << "\n23\n" << p3.Y() << "\n33\n" << p3.Z() << "\n";
+    }
+  }
+  out << "0\nENDSEC\n0\nEOF\n";
+  return out.good();
 }
 
 // 返回 0 表示成功；非零时 err 写入简短错误码或 OCCT 异常文本。
@@ -129,6 +191,79 @@ int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, i
     if (faces) *faces = count;
     if (shapeType) *shapeType = static_cast<int>(shape.ShapeType());
     return 0;
+  } catch (const Standard_Failure& e) {
+    cx_set_err(err, errLen, e.GetMessageString());
+    return 1;
+  } catch (...) {
+    cx_set_err(err, errLen, "OCCT unknown exception");
+    return 1;
+  }
+}
+
+// 从中间 STEP 读取几何并按目标格式写出：IGES 5.3 / 二进制 STL / VRML 2.0 / DXF R12。
+// 成功返回 0；非零时 err 写入简短错误码。
+int occt_export_from_step(const char* inPath, const char* outPath, const char* format,
+                          int* triangles, char* err, int errLen) {
+  cx_silence_occt();
+  try {
+    TopoDS_Shape shape;
+    int rc = cx_read_step_shape(inPath, shape, err, errLen);
+    if (rc != 0) return rc;
+    std::string fmt = format ? format : "";
+    if (fmt == "IGES") {
+      Interface_Static::SetCVal("write.iges.unit", "MM");
+      IGESControl_Writer writer("MM", 0);
+      if (!writer.AddShape(shape)) {
+        cx_set_err(err, errLen, "E_IGES_TRANSFER");
+        return 4;
+      }
+      writer.ComputeModel();
+      if (!writer.Write(outPath)) {
+        cx_set_err(err, errLen, "E_IGES_WRITE");
+        return 5;
+      }
+      return 0;
+    }
+
+    // 网格类输出统一先做三角化，线性偏转 0.5 mm 兼顾精度与体积。
+    BRepMesh_IncrementalMesh mesher(shape, 0.5, Standard_False, 0.5, Standard_True);
+    mesher.Perform();
+    if (triangles) {
+      int count = 0;
+      for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+        TopLoc_Location loc;
+        Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(exp.Current()), loc);
+        if (!tri.IsNull()) count += tri->NbTriangles();
+      }
+      *triangles = count;
+    }
+    if (fmt == "STL") {
+      StlAPI_Writer writer;
+      writer.ASCIIMode() = Standard_False;
+      if (!writer.Write(shape, outPath)) {
+        cx_set_err(err, errLen, "E_STL_WRITE");
+        return 5;
+      }
+      return 0;
+    }
+    if (fmt == "WRL") {
+      VrmlAPI_Writer writer;
+      writer.SetRepresentation(VrmlAPI_ShadedRepresentation);
+      if (!writer.Write(shape, outPath, 2)) {
+        cx_set_err(err, errLen, "E_WRL_WRITE");
+        return 5;
+      }
+      return 0;
+    }
+    if (fmt == "DXF") {
+      if (!cx_write_dxf_r12(shape, outPath)) {
+        cx_set_err(err, errLen, "E_DXF_WRITE");
+        return 5;
+      }
+      return 0;
+    }
+    cx_set_err(err, errLen, "E_OUTPUT_FORMAT");
+    return 6;
   } catch (const Standard_Failure& e) {
     cx_set_err(err, errLen, e.GetMessageString());
     return 1;

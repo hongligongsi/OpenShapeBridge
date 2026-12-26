@@ -22,7 +22,7 @@ import tarfile
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOLS = os.path.join(HERE, ".runtime-tools")
+TOOLS = os.environ.get("RUNTIME_TOOLS_DIR", os.path.join(HERE, ".runtime-tools"))
 FILES_DB_DIR = os.path.join(TOOLS, "ucrt64_files_db")
 PKG_DB_DIR = os.path.join(TOOLS, "ucrt64_db")
 CACHE_DIR = os.path.join(TOOLS, "pkg_cache")
@@ -96,6 +96,13 @@ def package_name_from_dir(dirname):
     if len(rest) <= 2:
         return dirname
     return dirname[:idx + len(marker)] + "-".join(rest[:-2])
+
+
+def copy_if_needed(src, dst):
+    """已存在且大小一致的 DLL 不覆盖，避免占用中的运行期文件触发 PermissionError。"""
+    if os.path.exists(dst) and os.path.getsize(dst) == os.path.getsize(src):
+        return
+    shutil.copyfile(src, dst)
 
 
 def imports_of(path):
@@ -175,7 +182,7 @@ def main():
     for n in ("libgcc_s_seh-1.dll", "libstdc++-6.dll", "libwinpthread-1.dll"):
         src = os.path.join(MINGW_BIN, n)
         if MINGW_BIN and os.path.exists(src):
-            shutil.copyfile(src, os.path.join(out_bin, n))
+            copy_if_needed(src, os.path.join(out_bin, n))
 
     seen, unknown, queue, rounds = set(), set(), [exe], 0
     while queue and rounds < 40:
@@ -192,7 +199,7 @@ def main():
                     dst = os.path.join(out_bin, os.path.basename(local))
                     if os.path.abspath(local).lower() != os.path.abspath(dst).lower():
                         # 本地 OCCT/MinGW 目录里的库拷进交付目录，保证 dist 自包含
-                        shutil.copyfile(local, dst)
+                        copy_if_needed(local, dst)
                     next_queue.append(dst)
                     continue
                 pkgdir = file_map.get(low)

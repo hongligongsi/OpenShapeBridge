@@ -241,8 +241,10 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"units":       engine.PublicUnits(),
 		"defaultUnit": engine.DefaultUnit,
 		"output": map[string]any{
-			"ext": "stp", "label": "STP", "standard": "STEP AP214", "schema": "AUTOMOTIVE_DESIGN", "unit": engine.OutputUnit,
+			"key": "STP", "ext": "stp", "label": "STP", "standard": "STEP AP214",
+			"schema": "AUTOMOTIVE_DESIGN", "unit": engine.OutputUnit,
 		},
+		"outputFormats": engine.PublicOutputFormats(),
 		"engines": engines,
 		"bridge":  bridge,
 	})
@@ -385,14 +387,15 @@ func (a *App) handleArchive(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleConvert(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 	var body struct {
-		FileIDs []string `json:"fileIds"`
-		Unit    string   `json:"unit"`
+		FileIDs      []string `json:"fileIds"`
+		Unit         string   `json:"unit"`
+		OutputFormat string   `json:"outputFormat"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&body); err != nil {
 		writeErrCode(w, 400, "E_BAD_REQUEST", "请求格式不正确或内容过大。", "")
 		return
 	}
-	jobs, err := a.Manager.CreateJobs(body.FileIDs, body.Unit)
+	jobs, err := a.Manager.CreateJobs(body.FileIDs, body.Unit, body.OutputFormat)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -456,7 +459,7 @@ func (a *App) handleDownload(w http.ResponseWriter, r *http.Request) {
 		return r
 	}, downloadName)
 	h := w.Header()
-	h.Set("Content-Type", "model/step")
+	h.Set("Content-Type", downloadContentType(strings.ToLower(filepath.Ext(downloadName))))
 	h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"; filename*=UTF-8''%s",
 		asciiFallback, url.PathEscape(downloadName)))
 	h.Set("Cache-Control", "no-store")
@@ -609,6 +612,24 @@ func (a *App) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", ct)
 	}
 	_, _ = w.Write(data)
+}
+
+// downloadContentType 按输出格式返回下载响应的 MIME 类型。
+func downloadContentType(ext string) string {
+	switch ext {
+	case ".stp", ".step":
+		return "model/step"
+	case ".igs", ".iges":
+		return "model/iges"
+	case ".stl":
+		return "model/stl"
+	case ".wrl":
+		return "model/vrml"
+	case ".dxf":
+		return "image/vnd.dxf"
+	default:
+		return "application/octet-stream"
+	}
 }
 
 // staticContentType 补充 Windows 注册表缺少 MIME 映射的常见前端类型。

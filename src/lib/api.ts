@@ -122,12 +122,12 @@ export function uploadArchiveWithProgress(
   });
 }
 
-/** 提交转换任务；unit 为 STL 源坐标单位假设（默认 mm，输出 STEP 统一为 mm）。 */
-export function createJobs(fileIds: string[], unit?: string): Promise<{ jobs: Job[] }> {
+/** 提交转换任务；unit 为 STL 源坐标单位假设，outputFormat 为目标输出格式（默认 STP）。 */
+export function createJobs(fileIds: string[], unit?: string, outputFormat?: string): Promise<{ jobs: Job[] }> {
   return request<{ jobs: Job[] }>('/api/convert', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ fileIds, unit }),
+    body: JSON.stringify({ fileIds, unit, outputFormat }),
   });
 }
 

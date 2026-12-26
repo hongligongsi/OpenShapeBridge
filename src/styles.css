@@ -758,6 +758,84 @@ svg { flex: none; }
 }
 .setup-strip__link:hover { text-decoration: underline; }
 
+/* 输出格式选择区：5 列卡片网格，选中蓝框 + 浅蓝底，角标标注热门/桥接 */
+.output-picker {
+  padding: 14px 16px 15px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+}
+.output-picker__head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+}
+.output-picker__title-wrap { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.output-picker__title { font-size: 14px; font-weight: 660; color: var(--ink); }
+.output-picker__count { font-size: 11.5px; color: var(--faint); }
+.output-picker__selected { font-size: 12px; font-weight: 620; color: var(--accent-deep); }
+.output-picker__grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.of-card {
+  position: relative;
+  display: flex; align-items: center; gap: 8px;
+  min-width: 0; height: 44px; padding: 0 9px;
+  border-radius: 11px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-soft);
+  font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ink-2);
+  cursor: pointer; text-align: left;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.of-card:hover { border-color: rgba(47, 107, 240, 0.45); background: var(--accent-tint); }
+.of-card:active { transform: scale(0.985); }
+.of-card.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 2px rgba(47, 107, 240, 0.12);
+}
+.of-card__icon {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 7px;
+  color: #fff; font-size: 9px; font-weight: 760; letter-spacing: -0.03em;
+}
+.of-card__icon--stp { background: #e8682c; }
+.of-card__icon--stl { background: #2f6bf0; }
+.of-card__icon--x_t { background: #7b5cd6; }
+.of-card__icon--iges { background: #3aa76d; }
+.of-card__icon--sat { background: #d14646; }
+.of-card__icon--wrl { background: #1596a8; }
+.of-card__icon--c4d { background: #4a6fa5; }
+.of-card__icon--dxf { background: #e05252; }
+.of-card__icon--3dm { background: #2c6bc4; }
+.of-card__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.of-card__check {
+  position: absolute; top: -6px; right: -5px;
+  width: 16px; height: 16px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent); color: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+.of-card__badge {
+  position: absolute; right: 6px; bottom: -7px;
+  padding: 1px 5px; border-radius: 4px;
+  background: var(--accent); color: #fff;
+  font-size: 9px; font-weight: 700; line-height: 1.45;
+}
+.of-card__badge--bridge { background: #c05621; }
+.output-picker__note {
+  display: flex; align-items: flex-start; gap: 6px;
+  margin-top: 12px; padding: 8px 11px; border-radius: 10px;
+  background: var(--bg-soft); font-size: 11.5px; color: var(--muted); line-height: 1.55;
+}
+.output-picker__note svg { margin-top: 2px; color: var(--accent); }
+.output-picker__note.is-warn { background: var(--warn-soft); color: var(--warn); }
+.output-picker__note.is-warn svg { color: var(--warn); }
+.output-picker__link {
+  margin-left: auto; flex: none; border: 0; background: none; padding: 0;
+  font: inherit; font-size: 11.5px; font-weight: 650; color: var(--accent); cursor: pointer;
+}
+.output-picker__link:hover { text-decoration: underline; }
+
 /* 上传卡片：白底圆角，整卡可点击；中央「点击此处 或拖拽上传」+ 规格说明 + 保底样例 */
 .dropzone {
   position: relative;
@@ -1162,6 +1240,7 @@ svg { flex: none; }
   .privacy-columns { grid-template-columns: minmax(0, 1fr); }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .steps-strip { grid-template-columns: minmax(0, 1fr); }
+  .output-picker__grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .modal-overlay { padding: 14px; }
   .modal { max-height: calc(100vh - 28px); border-radius: 20px; }
 }
@@ -1171,6 +1250,7 @@ svg { flex: none; }
   .hero__art { display: none; }
   .main__inner { padding: 20px 16px 72px; }
   .page-head { flex-direction: column; align-items: flex-start; gap: 12px; }
+  .output-picker__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dropzone { padding: 28px 18px 22px; }
   .dropzone__title { font-size: 19px; }
   .panel { padding: 18px 16px; border-radius: 20px; }

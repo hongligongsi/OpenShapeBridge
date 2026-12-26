@@ -124,10 +124,22 @@ async function main() {
     await page.waitForSelector('.dropzone');
     await page.waitForSelector('.sidebar__trust-meta .live-dot.is-on', { timeout: 8000 });
     const heroTitle = await page.locator('.hero__title').innerText();
-    record('工作台首屏渲染', heroTitle.includes('STEP'), heroTitle.replace(/\s+/g, ' '));
+    record('工作台首屏渲染', heroTitle.includes('把三维模型') && heroTitle.includes('格式'), heroTitle.replace(/\s+/g, ' '));
     const unitOptions = await page.locator('[data-testid=unit-select] option').allTextContents();
     const unitNote = await page.locator('.setup-strip__note').innerText();
-    record('单位策略：默认毫米且可选源单位', unitOptions.length === 4 && unitOptions[0].includes('毫米') && /输出 STEP 统一为 mm/.test(unitNote), unitOptions.join(' / '));
+    record('单位策略：默认毫米且可选源单位', unitOptions.length === 4 && unitOptions[0].includes('毫米') && /输出统一为 mm/.test(unitNote), unitOptions.join(' / '));
+
+    /* 输出格式选择区：9 种卡片全部可选，选中态与桥接提示如实联动 */
+    const formatCards = page.locator('.of-card');
+    const cardCount = await formatCards.count();
+    await page.locator('[data-testid="output-format-IGES"]').click();
+    const igesSelected = await page.locator('[data-testid="output-format-IGES"]').getAttribute('aria-checked');
+    await page.locator('[data-testid="output-format-3DM"]').click();
+    const bridgeNote = await page.locator('.output-picker__note').innerText();
+    await page.locator('[data-testid="output-format-STP"]').click();
+    record('输出格式选择区：9 种卡片可选且桥接提示准确',
+      cardCount === 9 && igesSelected === 'true' && /3DM/.test(bridgeNote) && /桥接引擎/.test(bridgeNote),
+      `${cardCount} 种格式，选中 IGES 后切到 3DM 提示桥接`);
     const dropzoneHint = await page.locator('.dropzone__hint').innerText();
     record('上传前网格型 STEP 告知', /网格型 STEP/.test(dropzoneHint) && /不会恢复原始参数化/.test(dropzoneHint), '');
     await sleep(500); // 等待首屏入场动画结束再截图
@@ -147,6 +159,7 @@ async function main() {
     const stlRow = page.locator('.file-row--done').first();
     const stlText = await stlRow.innerText();
     record('STL 转换完成', /封闭实体/.test(stlText), stlText.replace(/\s+/g, ' ').slice(0, 120));
+    record('共面三角形合并生效', /共面合并 576 → 146 面/.test(stlText), stlText.replace(/\s+/g, ' ').slice(0, 160));
     record('结果行提供输出位置入口', (await stlRow.getByRole('button', { name: '输出位置' }).count()) === 1, '');
     await page.screenshot({ path: path.join(SHOTS, '02-stl-done.png'), fullPage: true });
 

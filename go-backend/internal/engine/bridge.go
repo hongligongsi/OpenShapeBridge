@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-var bridgeVarRe = regexp.MustCompile(`\{(input|output|format|ext|sourceFormat|dir)\}`)
+var bridgeVarRe = regexp.MustCompile(`\{(input|output|format|ext|sourceFormat|dir|outputFormat|outputExt)\}`)
 
 const failedBridgeHint = "请确认本机已安装并合法授权 CrossManager Advanced（CLI 仅 Advanced 版提供），或配置自定义 CX_BRIDGE_CMD；文件不会离开本机。"
 
@@ -146,14 +146,21 @@ func lastRunes(s string, max int) string {
 	return string(r[len(r)-max:])
 }
 
-// RunBridgeConversion 调用桥接引擎把原生 CAD 文件转换为 STEP，并写入 tempOutputPath。
+// RunBridgeConversion 调用桥接引擎把输入文件转换为 outFormat 指定的目标格式，并写入 tempOutputPath。
 // 中间文件放在短小的纯英文临时目录，规避 CrossManager 对中文/空格路径的已知限制。
-func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext string) error {
+func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext string, outFormat OutputFormat) error {
 	bridge := ResolveBridge()
 	if !bridge.Configured {
 		return newError("E_BRIDGE_REQUIRED",
-			fmt.Sprintf("「%s」是原生 CAD 格式，需要桥接引擎才能转换为 STEP；当前%s。", format.Label, bridge.Label),
+			fmt.Sprintf("「%s」需要桥接引擎才能转换；当前%s。", outFormat.Label, bridge.Label),
 			422, bridge.Hint)
+	}
+	if outFormat.Ext == "" {
+		outFormat, _ = OutputFormatForKey("STP")
+	}
+	outCode := outFormat.BridgeCode
+	if outCode == "" {
+		outCode = "STEP"
 	}
 	baseTmp := os.Getenv("CX_BRIDGE_TMP")
 	if baseTmp == "" {
@@ -163,7 +170,7 @@ func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext st
 	_, _ = rand.Read(rnd[:])
 	workDir := filepath.Join(baseTmp, fmt.Sprintf("cx_bridge_%d_%s", os.Getpid(), hex.EncodeToString(rnd[:])))
 	inFile := filepath.Join(workDir, "input."+ext)
-	outFile := filepath.Join(workDir, "output.stp")
+	outFile := filepath.Join(workDir, "output."+outFormat.Ext)
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		return newError("E_BRIDGE_FAILED", "无法创建桥接临时目录。", 500, "请检查系统临时目录权限。")
 	}
@@ -193,6 +200,7 @@ func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext st
 		vars := map[string]string{
 			"input": inFile, "output": outFile, "format": inputFormat,
 			"ext": ext, "sourceFormat": format.Label, "dir": workDir,
+			"outputFormat": outCode, "outputExt": outFormat.Ext,
 		}
 		for i, token := range tokens {
 			tokens[i] = bridgeVarRe.ReplaceAllStringFunc(token, func(match string) string {
@@ -216,7 +224,7 @@ func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext st
 			schema = filepath.Join(dir, "schema")
 		}
 		// 文档记载的参数顺序：[输入文件] [输出文件] [配置文件] [schema 目录] [输入格式] [输出格式]
-		cmd = exec.Command(bin, inFile, outFile, config, schema, inputFormat, "STEP")
+		cmd = exec.Command(bin, inFile, outFile, config, schema, inputFormat, outCode)
 		cmd.Dir = workDir
 	}
 	var stderr, stdout bytes.Buffer
@@ -234,9 +242,9 @@ func RunBridgeConversion(inputPath, tempOutputPath string, format Format, ext st
 	}
 
 	stat, err := os.Stat(outFile)
-	if err != nil || stat.Size() < 200 {
-		return newError("E_BRIDGE_FAILED", "桥接引擎已结束，但没有生成有效的 STEP 文件。", 500,
-			failedBridgeHint+" 另请确认当前 CrossManager 为 Advanced 版（CLI 为其功能），且输入格式名称与已安装版本一致。")
+	if err != nil || stat.Size() < 64 {
+		return newError("E_BRIDGE_FAILED", fmt.Sprintf("桥接引擎已结束，但没有生成有效的 %s 文件。", outFormat.Label), 500,
+			failedBridgeHint+" 另请确认当前 CrossManager 为 Advanced 版（CLI 为其功能），且输入/输出格式名称与已安装版本一致。")
 	}
 	out, err := os.ReadFile(outFile)
 	if err != nil {
