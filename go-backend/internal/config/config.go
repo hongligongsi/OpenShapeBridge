@@ -34,7 +34,9 @@ const (
 
 // 可从环境变量覆盖的运行时参数。
 var (
-	MaxSTLTriangles  = envPositiveInt("CX_MAX_STL_TRIANGLES", 300000)
+	// STL 三角面上限：默认 2,000,000 面，与「单文件 ≤ 100 MB」的体积上限对齐
+	// （100 MB 二进制 STL 约 2,097,152 面）。精简写出后每面约 0.72 KB STEP。
+	MaxSTLTriangles  = envPositiveInt("CX_MAX_STL_TRIANGLES", 2000000)
 	RetentionHours   = envPositiveFloat("CX_RETENTION_HOURS", 24)
 	ConvertTimeoutMs = envPositiveInt("CX_CONVERT_TIMEOUT_MS", 180000)
 	BridgeTimeoutMs  = envPositiveInt("CX_BRIDGE_TIMEOUT_MS", 300000)

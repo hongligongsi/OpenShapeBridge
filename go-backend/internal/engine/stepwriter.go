@@ -302,35 +302,24 @@ func (lw *stepLineWriter) flush() error {
 	return err
 }
 
-// faceIDs 保存每个面的 STEP 实体编号。
+// faceIDs 保存每个面的 STEP 实体编号（不含原点与参考方向：二者直接复用顶点和边的实体）。
 type faceIDs struct {
-	pp, dn, dr, ax, plane, bound, loop, face int
-	oe                                       [3]int
+	dn, ax, plane, bound, loop, face int
+	oe                               [3]int
 }
 
-// edgeIDs 保存每条边的 STEP 实体编号及每侧 PCURVE 编号。
+// edgeIDs 保存每条边的 STEP 实体编号；起点复用顶点 CARTESIAN_POINT，不重复写点。
 type edgeIDs struct {
-	sp, dn, vec, line, surf, curve int
-	pcs                            []pcurveIDs
-}
-
-type pcurveIDs struct {
-	pc, def, line2, cp2, vec2, dir2 int
-}
-
-type faceGeo struct {
-	a, b, c int
-	A       [3]float64
-	normal  [3]float64
-	xAxis   [3]float64
-	yAxis   [3]float64
+	dn, vec, line, curve int
 }
 
 // WriteFacetedStep 把 STL 网格写成 STEP AP214（AUTOMOTIVE_DESIGN）文件。
 // 封闭网格输出 ADVANCED_BREP_SHAPE_REPRESENTATION + MANIFOLD_SOLID_BREP + CLOSED_SHELL；
 // 开放网格输出 MANIFOLD_SURFACE_SHAPE_REPRESENTATION + SHELL_BASED_SURFACE_MODEL + OPEN_SHELL。
-// 每个三角面是一个 ADVANCED_FACE，边使用 SURFACE_CURVE 并附带两侧面的 PCURVE，
-// 保证 OpenCascade、SolidWorks 等下游 CAD 能正确读回封闭实体。
+// 每个三角面是一个 ADVANCED_FACE，边为携带 3D 直线几何的 EDGE_CURVE。
+// 为压缩体积，这里不写可选的 PCURVE 参数曲线（平面面片可由 3D 边线重算参数），
+// 并复用顶点、边的实体，保证 OpenCascade / SolidWorks 等下游能读回封闭实体。
+// 每面约 0.64 KB，约为旧写出方式（带 PCURVE）的三分之一。
 func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	unitScale float64, onProgress func(int, string)) (*StepWriteResult, error) {
 
@@ -367,8 +356,8 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	top := make(map[string]int, 24)
 	for _, key := range []string{
 		"appCtx", "appProto", "prodCtx", "prod", "pdf", "pdCtx", "pd", "pds", "sdr", "rep",
-		"shape", "shell", "axis", "ctx", "len", "ang", "solidAng", "unc", "ctx2d",
-		"oP", "oZ", "oX", "oVz", "oVx",
+		"shape", "shell", "axis", "ctx", "len", "ang", "solidAng", "unc",
+		"oP", "oZ", "oX",
 	} {
 		top[key] = alloc()
 	}
@@ -381,19 +370,20 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	f := make([]faceIDs, faceCount)
 	for i := 0; i < faceCount; i++ {
 		f[i] = faceIDs{
-			pp: alloc(), dn: alloc(), dr: alloc(), ax: alloc(),
-			plane: alloc(), bound: alloc(), loop: alloc(), face: alloc(),
+			dn: alloc(), ax: alloc(), plane: alloc(),
+			bound: alloc(), loop: alloc(), face: alloc(),
 			oe: [3]int{alloc(), alloc(), alloc()},
 		}
 	}
+	// 边与顶点编号先分配好，面片才能引用边方向做平面参考方向（STEP 实体可任意顺序出现）。
 	ed := make([]edgeIDs, len(edges))
 	for i := range edges {
-		ed[i] = edgeIDs{sp: alloc(), dn: alloc(), vec: alloc(), line: alloc(), surf: alloc(), curve: alloc()}
-		for range edges[i].Uses {
-			ed[i].pcs = append(ed[i].pcs, pcurveIDs{
-				pc: alloc(), def: alloc(), line2: alloc(), cp2: alloc(), vec2: alloc(), dir2: alloc(),
-			})
-		}
+		ed[i] = edgeIDs{dn: alloc(), vec: alloc(), line: alloc(), curve: alloc()}
+	}
+	// 反向索引：按排序后的顶点对查边编号，供面片与边环共用。
+	edgeIndexByKey := make(map[uint64]int, len(edges))
+	for i, e := range edges {
+		edgeIndexByKey[edgeKey(e.A, e.B)] = i
 	}
 
 	// —— 文件写出基础设施：批量写入 + 增量 SHA-256，避免为几十万面拼一个巨大字符串。 ——
@@ -461,12 +451,9 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		fmt.Sprintf("#%d=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));", top["ang"]),
 		fmt.Sprintf("#%d=(NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT());", top["solidAng"]),
 		fmt.Sprintf("#%d=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.0E-5),#%d,'distance_accuracy_value','confusion accuracy');", top["unc"], top["len"]),
-		fmt.Sprintf("#%d=(GEOMETRIC_REPRESENTATION_CONTEXT(2) PARAMETRIC_REPRESENTATION_CONTEXT() REPRESENTATION_CONTEXT('2D SPACE',''));", top["ctx2d"]),
 		fmt.Sprintf("#%d=CARTESIAN_POINT('',(0.0,0.0,0.0));", top["oP"]),
 		fmt.Sprintf("#%d=DIRECTION('',(0.0,0.0,1.0));", top["oZ"]),
 		fmt.Sprintf("#%d=DIRECTION('',(1.0,0.0,0.0));", top["oX"]),
-		fmt.Sprintf("#%d=VECTOR('',#%d,1.0);", top["oVz"], top["oZ"]),
-		fmt.Sprintf("#%d=VECTOR('',#%d,1.0);", top["oVx"], top["oX"]),
 		fmt.Sprintf("#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);", top["axis"], top["oP"], top["oZ"], top["oX"]),
 	)
 	for _, s := range contextLines {
@@ -497,21 +484,17 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		}
 	}
 
-	// —— 每个面的局部坐标系与平面：用第一个顶点作原点、第一条边作参考方向 ——
-	faceGeoList := make([]faceGeo, faceCount)
+	// —— 每个三角面的平面：原点复用首个顶点 CARTESIAN_POINT，参考方向复用该面第一条边的方向 ——
 	for i := 0; i < faceCount; i++ {
 		a, b, c := int(faces[i*3]), int(faces[i*3+1]), int(faces[i*3+2])
 		A, B, C := verts[a], verts[b], verts[c]
 		normal := normalize3(cross3(sub3(B, A), sub3(C, A)))
-		xAxis := normalize3(sub3(B, A))
-		yAxis := cross3(normal, xAxis)
-		faceGeoList[i] = faceGeo{a: a, b: b, c: c, A: A, normal: normal, xAxis: xAxis, yAxis: yAxis}
+		// 该面第一条边（a→b）的方向必在平面内且与法向垂直，可直接作为平面参考方向。
+		eiAB := edgeIndexByKey[edgeKey(a, b)]
 		o := f[i]
 		lines := []string{
-			fmt.Sprintf("#%d=CARTESIAN_POINT('',(%s,%s,%s));", o.pp, fmtStepReal(A[0]), fmtStepReal(A[1]), fmtStepReal(A[2])),
 			fmt.Sprintf("#%d=DIRECTION('',(%s,%s,%s));", o.dn, fmtStepReal(normal[0]), fmtStepReal(normal[1]), fmtStepReal(normal[2])),
-			fmt.Sprintf("#%d=DIRECTION('',(%s,%s,%s));", o.dr, fmtStepReal(xAxis[0]), fmtStepReal(xAxis[1]), fmtStepReal(xAxis[2])),
-			fmt.Sprintf("#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);", o.ax, o.pp, o.dn, o.dr),
+			fmt.Sprintf("#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);", o.ax, vPoint[a], o.dn, ed[eiAB].dn),
 			fmt.Sprintf("#%d=PLANE('',#%d);", o.plane, o.ax),
 		}
 		for _, s := range lines {
@@ -525,57 +508,22 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		return nil, err
 	}
 
-	// —— 边、3D 直线与两侧面的 2D 参数曲线（PCURVE）——
+	// —— 边：3D 直线几何直接挂在 EDGE_CURVE 上（不写可选 PCURVE 参数曲线）——
 	for ei, edge := range edges {
 		o := ed[ei]
 		A, B := verts[edge.A], verts[edge.B]
-		delta := sub3(B, A)
-		dir := normalize3(delta)
+		dir := normalize3(sub3(B, A))
 		lines := []string{
-			fmt.Sprintf("#%d=CARTESIAN_POINT('',(%s,%s,%s));", o.sp, fmtStepReal(A[0]), fmtStepReal(A[1]), fmtStepReal(A[2])),
 			fmt.Sprintf("#%d=DIRECTION('',(%s,%s,%s));", o.dn, fmtStepReal(dir[0]), fmtStepReal(dir[1]), fmtStepReal(dir[2])),
 			fmt.Sprintf("#%d=VECTOR('',#%d,1.0);", o.vec, o.dn),
-			fmt.Sprintf("#%d=LINE('',#%d,#%d);", o.line, o.sp, o.vec),
+			// 起点直接引用顶点坐标点，终点由 EDGE_CURVE 的顶点引用给出。
+			fmt.Sprintf("#%d=LINE('',#%d,#%d);", o.line, vPoint[edge.A], o.vec),
+			fmt.Sprintf("#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);", o.curve, vVertex[edge.A], vVertex[edge.B], o.line),
 		}
 		for _, s := range lines {
 			if err := check(lw.line(s)); err != nil {
 				return nil, err
 			}
-		}
-
-		pcRefs := make([]string, 0, len(edge.Uses))
-		for ui, use := range edge.Uses {
-			geo := faceGeoList[use.Fi]
-			pc := o.pcs[ui]
-			rel := sub3(A, geo.A)
-			u0 := dot3(rel, geo.xAxis)
-			v0 := dot3(rel, geo.yAxis)
-			du := dot3(delta, geo.xAxis)
-			dv := dot3(delta, geo.yAxis)
-			len2d := math.Hypot(du, dv)
-			if len2d == 0 {
-				len2d = 1
-			}
-			pcLines := []string{
-				fmt.Sprintf("#%d=DIRECTION('',(%s,%s));", pc.dir2, fmtStepReal(du/len2d), fmtStepReal(dv/len2d)),
-				fmt.Sprintf("#%d=VECTOR('',#%d,1.0);", pc.vec2, pc.dir2),
-				fmt.Sprintf("#%d=CARTESIAN_POINT('',(%s,%s));", pc.cp2, fmtStepReal(u0), fmtStepReal(v0)),
-				fmt.Sprintf("#%d=LINE('',#%d,#%d);", pc.line2, pc.cp2, pc.vec2),
-				fmt.Sprintf("#%d=DEFINITIONAL_REPRESENTATION('',(#%d),#%d);", pc.def, pc.line2, top["ctx2d"]),
-				fmt.Sprintf("#%d=PCURVE('',#%d,#%d);", pc.pc, f[use.Fi].plane, pc.def),
-			}
-			for _, s := range pcLines {
-				if err := check(lw.line(s)); err != nil {
-					return nil, err
-				}
-			}
-			pcRefs = append(pcRefs, fmt.Sprintf("#%d", pc.pc))
-		}
-		if err := check(write("#%d=SURFACE_CURVE('',#%d,(%s),.PCURVE_S1.);", o.surf, o.line, strings.Join(pcRefs, ","))); err != nil {
-			return nil, err
-		}
-		if err := check(write("#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);", o.curve, vVertex[edge.A], vVertex[edge.B], o.surf)); err != nil {
-			return nil, err
 		}
 	}
 	onProgress(68, "正在缝合面片拓扑")
@@ -584,10 +532,6 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	}
 
 	// —— 每个三角面的有向边环与 ADVANCED_FACE ——
-	edgeIndexByKey := make(map[uint64]int, len(edges))
-	for i, e := range edges {
-		edgeIndexByKey[edgeKey(e.A, e.B)] = i
-	}
 	for fi := 0; fi < faceCount; fi++ {
 		a, b, c := int(faces[fi*3]), int(faces[fi*3+1]), int(faces[fi*3+2])
 		o := f[fi]

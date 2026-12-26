@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"openshapebridge/internal/config"
 )
 
 // STLResult 是 STL 解析结果，Triangles 为连续的 9 元组（每 9 个数一个三角面）。
@@ -48,7 +50,8 @@ var (
 // ParseSTL 解析 STL（自动识别二进制 / ASCII），返回每 9 个 float64 为一面的连续切片。
 func ParseSTL(data []byte, maxTriangles int) (*STLResult, error) {
 	if maxTriangles <= 0 {
-		maxTriangles = 300000
+		// 与 config.MaxSTLTriangles 的默认值保持一致，避免调用方漏传时回落到旧上限。
+		maxTriangles = config.MaxSTLTriangles
 	}
 	if len(data) == 0 {
 		return nil, newError("E_STL_FORMAT", "STL 文件为空，无法解析。", 400, "")

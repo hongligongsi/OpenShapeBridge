@@ -4,7 +4,7 @@
 
 | 输入格式 | 输出格式 | 支持状态 | 适用范围 / 限制 | 验证环境与版本 |
 | --- | --- | --- | --- | --- |
-| STL（ASCII / 二进制） | STEP / STP (AP214) | **支持（核心方向）** | 三角面网格型 B-Rep 表达；封闭流形输出 `MANIFOLD_SOLID_BREP`，开放网格输出 `OPEN_SHELL`；单文件 ≤100 MB、≤300,000 面；默认毫米，可选源单位 mm/cm/m/in 换算为 mm 输出；不恢复参数化曲面/特征 | 本机引擎 + OpenCascade 回读；`scripts/acceptance.mjs` 代表性样本 |
+| STL（ASCII / 二进制） | STEP / STP (AP214) | **支持（核心方向）** | 三角面网格型 B-Rep 表达；封闭流形输出 `MANIFOLD_SOLID_BREP`，开放网格输出 `OPEN_SHELL`；单文件 ≤100 MB、≤2,000,000 面；默认毫米，可选源单位 mm/cm/m/in 换算为 mm 输出；不恢复参数化曲面/特征 | 本机引擎 + OpenCascade 回读；`scripts/acceptance.mjs` 代表性样本 |
 | IGES / IGS | STEP / STP (AP214) | **支持** | OpenCascade 读取并原样转写曲面/壳体，不强行缝合为实体；沿用源文件单位；仅含曲线/点/二维图形时拒绝 | OpenCascade 7.9 (CGO)；`tests/fixtures/mounting_block.igs` 6 面回读通过（`TestIGESFlow`） |
 | STEP / STP | STEP / STP (AP214) | **支持（规范化）** | OpenCascade 读取后按 AP214 重新写出，几何不变；用于统一版本/结构并校验源文件可读性 | OpenCascade 7.9 (CGO)；`tests/fixtures/reference_block.stp` 4 面封闭实体回读通过（`TestStepNormalizeFlow`） |
 | SLDPRT | STEP / STP | **有限支持（需桥接）** | 需用户自备合法授权的 CrossManager Advanced CLI 或自定义本机命令；未接入时明确报 `E_BRIDGE_REQUIRED`，不伪造结果 | 依赖用户本机桥接引擎，未内置；以 mock-bridge 验证调度链路 |
