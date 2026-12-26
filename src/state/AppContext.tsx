@@ -79,7 +79,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // 首次加载：能力、历史记录、隐私姿态并行获取。
+  /**
+   * 首次加载：能力、历史记录、隐私姿态并行获取。
+   * capabilities 必须先到——Workbench 在 caps 为 null 时直接 return null（不渲染），
+   * 因为所有格式 / 限额 / 单位选项都来自它。jobs 与 posture 不阻塞首屏，并行取即可。
+   * cancelled 标记防止组件已卸载后还 setState（React 18 虽然不再警告，但这是正确的习惯）。
+   */
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -94,7 +99,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [refreshJobs, refreshPosture]);
 
-  // 事件流：本机服务推送任务进度、队列变化与清除事件。
+  /**
+   * 事件流：本机服务推送任务进度、队列变化与清除事件。
+   *
+   * 这是页面与后端之间的唯一实时通道。EventSource 断线后浏览器会按服务端给的 retry: 2000 自动重连，
+   * 不需要手写重连逻辑；重连成功后 onopen / hello 事件会把 connected 置回 true。
+   *
+   * 四种事件类型（与 server/app.go handleEvents 的注释对应）：
+   *   hello  连接建立时服务端主动推的第一条，带队列快照，让页面立刻有正确的队列状态
+   *   queue  队列快照变化（排队数 / 转换中数 / 活跃任务 id）
+   *   job    单个任务的状态更新——按 id 合并进本地列表；新任务插到最前面
+   *   reset  服务端执行了「彻底清除」，本地列表与队列状态全部清空，并自增 resetToken 让工作台跟着清
+   *
+   * jobs 最多保留 200 条，与服务端 MaxHistory 一致：SSE 只推增量，不推全量，所以这里不需要裁剪策略，
+   * slice 只是一个防御上限。
+   * 任务结束时顺带节流刷新一次隐私姿态（本地数据统计会变），350ms 合并多个任务同时结束的情况。
+   */
   useEffect(() => {
     let source: EventSource | null = null;
     try {

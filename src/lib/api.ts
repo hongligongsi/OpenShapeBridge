@@ -15,6 +15,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 所有 JSON 接口的统一出口。与服务端的契约（见 server/app.go 的 writeJSON / writeError）：
+ *   - 成功：2xx 且 body.ok !== false，原样返回 JSON
+ *   - 失败：非 2xx 或 body.ok === false，抛 ApiError，code / message / hint 全部来自服务端
+ *
+ * 两种「不是服务端说的」失败也在这里归一化：
+ *   - fetch 本身抛异常（服务没启动、端口不对）→ E_NETWORK，提示用户重启应用
+ *   - 响应不是 JSON（比如端口上跑的是别的服务，返回了 HTML）→ E_BAD_RESPONSE
+ * 这保证了调用方拿到的永远是 ApiError，可以直接读 .code 做分支，不用再 try/catch 判类型。
+ */
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -34,18 +44,22 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+/** 能力表：前端渲染首屏所需的全部信息。Workbench 在它到达前不渲染。 */
 export function getCapabilities(): Promise<Capabilities> {
   return request<Capabilities>('/api/capabilities');
 }
 
+/** 安全姿态与本地数据概览，供「隐私与安全」页使用。 */
 export function getPosture(): Promise<{ posture: Posture }> {
   return request<{ posture: Posture }>('/api/security/posture');
 }
 
+/** 全部任务 + 队列快照。首次加载、手动刷新、SSE 重连后用它拉全量。 */
 export function getJobs(): Promise<{ jobs: Job[]; queue: QueueState }> {
   return request<{ jobs: Job[]; queue: QueueState }>('/api/jobs');
 }
 
+/** 不带进度的上传（测试或小文件用）。生产路径走下面的 uploadFileWithProgress。 */
 export function uploadFile(file: File): Promise<{ file: FileRecord }> {
   return request<{ file: FileRecord }>(`/api/files?name=${encodeURIComponent(file.name)}`, {
     method: 'POST',
@@ -57,6 +71,10 @@ export function uploadFile(file: File): Promise<{ file: FileRecord }> {
 /**
  * 带上传进度的文件上传。用 XMLHttpRequest 而不是 fetch，
  * 因为只有 XHR 能提供稳定的 upload.onprogress 事件。
+ *
+ * 文件走请求体而不是 multipart 表单：服务端用流式读取 + 边读边算 SHA-256，不需要解析 multipart 边界，
+ * 也不会把整个文件先攒在内存里。原始文件名放 query（服务端只拿它识别扩展名与展示）。
+ * 错误处理与 request() 对齐：网络错误 → E_NETWORK，非 JSON → E_BAD_RESPONSE，服务端错误码原样透传。
  */
 export function uploadFileWithProgress(
   file: File,
@@ -95,7 +113,11 @@ export interface ArchiveResult {
   maxArchiveFiles: number;
 }
 
-/** 导入 ZIP / RAR / 7Z 压缩包（带上传进度）。 */
+/**
+ * 导入 ZIP / RAR / 7Z 压缩包（带上传进度）。
+ * 返回值是「部分成功」结构：files 是解出来并入列的模型，rejected 是包里被拒绝的条目（各带原因）。
+ * 只有整包级别的失败（加密、嵌套、损坏、超限）才会 reject，由 Workbench 的 ingestArchive 分发处理。
+ */
 export function uploadArchiveWithProgress(
   file: File,
   onProgress: (loaded: number, total: number) => void,
@@ -122,7 +144,13 @@ export function uploadArchiveWithProgress(
   });
 }
 
-/** 提交转换任务；unit 为 STL 源坐标单位假设，outputFormat 为目标输出格式（默认 STP）。 */
+/**
+ * 提交转换任务；unit 为 STL 源坐标单位假设，outputFormat 为目标输出格式（默认 STP）。
+ * 返回 202 与任务的初始快照（status=queued）。真正的进度走 SSE，这里不等转换完成。
+ *
+ * 错误码里最需要调用方关心的是 E_FILE_NOT_FOUND (410)：表示暂存副本已不在服务端，
+ * Workbench.retryItem 收到它会回退为重新上传源文件。
+ */
 export function createJobs(fileIds: string[], unit?: string, outputFormat?: string): Promise<{ jobs: Job[] }> {
   return request<{ jobs: Job[] }>('/api/convert', {
     method: 'POST',
@@ -131,22 +159,27 @@ export function createJobs(fileIds: string[], unit?: string, outputFormat?: stri
   });
 }
 
+/** 取消单个任务，返回取消后的任务状态（调用方可据此立即更新该行，不等 SSE）。 */
 export function cancelJob(jobId: string): Promise<{ ok: true; job: Job }> {
   return request<{ ok: true; job: Job }>(`/api/jobs/${jobId}/cancel`, { method: 'POST' });
 }
 
+/** 取消整个批次，返回实际取消的数量。 */
 export function cancelAllJobs(): Promise<{ ok: true; cancelled: number }> {
   return request<{ ok: true; cancelled: number }>('/api/jobs/cancel-all', { method: 'POST' });
 }
 
+/** 在系统文件管理器中定位某个任务的输出文件，返回输出目录的绝对路径（用于通知文案）。 */
 export function revealOutput(jobId: string): Promise<{ ok: true; directory: string; platform: string }> {
   return request<{ ok: true; directory: string; platform: string }>(`/api/jobs/${jobId}/reveal`, { method: 'POST' });
 }
 
+/** 移除一个尚未入队的暂存文件（用户从列表删掉它时调用）。已在队列中的文件服务端会回 409。 */
 export function deleteUploadedFile(fileId: string): Promise<{ ok: true }> {
   return request<{ ok: true }>(`/api/files/${fileId}`, { method: 'DELETE' });
 }
 
+/** 一键彻底清除本机全部数据。不可逆，调用前应由 UI 弹确认框。 */
 export function clearAllData(): Promise<{ ok: true; cleared: boolean; message: string }> {
   return request('/api/maintenance/clear', { method: 'POST' });
 }

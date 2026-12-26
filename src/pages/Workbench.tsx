@@ -34,7 +34,8 @@ import { FormatBadge } from '../components/FormatBadge';
 import { MeshToSolidArt } from '../components/MeshToSolidArt';
 import type { PreviewTarget } from '../components/PreviewSheet';
 
-// Three.js（约 600 KB）只在真正打开预览时才加载，首屏不为它付出代价。
+// Three.js（构建后约 500 KB）只在真正打开预览时才加载，首屏不为它付出代价。
+// 代价是预览弹窗第一次打开会有短暂的加载延迟（Suspense fallback 为 null，用户看不到任何占位）。
 const PreviewSheet = lazy(() => import('../components/PreviewSheet').then((module) => ({ default: module.PreviewSheet })));
 import { Modal } from '../components/Modal';
 import { BridgeGuideDialog } from '../components/BridgeGuideDialog';
@@ -53,12 +54,18 @@ import { extOf, formatBytes, formatDuration, quickBinaryStlTriangles, stripExt, 
 import { downloadOutputsAsZip } from '../lib/zip';
 import type { FormatInfo, FormatKey, Job, JobError, OutputFormatInfo, OutputFormatKey, RejectedFile, WorkbenchItem as WorkItem } from '../types';
 
-/** 由能力表解析当前输出格式对应的扩展名，供队列展示与打包下载使用。 */
+/** 由能力表解析当前输出格式对应的扩展名，供队列展示与打包下载使用。能力表未就绪时回落到 stp。 */
 function outputExtOf(formats: OutputFormatInfo[] | undefined, key: OutputFormatKey): string {
   return formats?.find((item) => item.key === key)?.ext || 'stp';
 }
 
-/** 源文件本身是否还在内存里、可用来重新上传（压缩包内解出的条目只有压缩包本身，不能这样重传）。 */
+/**
+ * 源文件本身是否还在内存里、可用来重新上传。
+ *
+ * 为什么不直接判断 item.file 存在：从压缩包解出的条目也带一个 file 字段，但那是压缩包本身，
+ * 不是解出来的模型——拿它去「重新上传」会把整个 zip 当成一个 .stl 发给服务端。
+ * 所以用两个条件一起判断：大小一致（解出的文件大小 ≠ 压缩包大小）且扩展名一致（zip ≠ stl）。
+ */
 function canReupload(item: WorkItem): boolean {
   return item.file.size === item.size && extOf(item.file.name).toLowerCase() === item.ext.toLowerCase();
 }
@@ -131,7 +138,18 @@ function summarizeFormats(formats: FormatInfo[]): string {
   return ordered.map((key) => FORMAT_SUMMARY_ALIAS[key] || byKey.get(key)?.label || key).join('、');
 }
 
-/** 把后端 Job 的实时状态投射到列表行上（SSE 推送的 jobs 始终是最新数据源）。 */
+/**
+ * 把后端 Job 的实时状态投射到列表行上（SSE 推送的 jobs 始终是最新数据源）。
+ *
+ * 列表里每一行（WorkbenchItem）有两份可能的状态来源，按优先级取：
+ *   1. AppContext 里由 SSE 维护的 jobs：任务一旦创建，后续所有进度都从这里来，永远是最新。
+ *   2. item.snapshot：创建任务接口同步返回的那份快照。SSE 事件有可能比 HTTP 响应晚到几毫秒，
+ *      这段时间用快照渲染可以避免状态短暂回退（例如先显示 ready 再跳到 queued）。
+ * 都没有（还没上传完 / 上传失败）就直接用 item 自身的本地状态（uploading / error）。
+ *
+ * status=done 时进度强制为 100：worker 最后一条 progress 可能是 96（校验阶段），done 事件里 progress
+ * 字段虽然也是 100，但这里不依赖它，保证视觉上进度条一定走满。
+ */
 function resolveView(item: WorkItem, jobs: Job[]): WorkItem {
   const job = item.jobId ? jobs.find((entry) => entry.id === item.jobId) : undefined;
   const source = job || item.snapshot;
@@ -151,6 +169,11 @@ function resolveView(item: WorkItem, jobs: Job[]): WorkItem {
   };
 }
 
+/**
+ * 把任意异常归一化成可展示的 JobError。
+ * ApiError（api.ts 抛出的）保留服务端给的 code / hint——前端靠 code 做分支（如 E_FILE_NOT_FOUND 触发重新上传）；
+ * 其他异常（网络错误、JSON 解析失败等）统一记为 E_UNKNOWN，只保证有一句人话可显示。
+ */
 function toJobError(error: unknown, fallback: string): JobError {
   if (error instanceof ApiError) return { code: error.code, message: error.message, hint: error.hint };
   const message = error instanceof Error && error.message ? error.message : fallback;
@@ -377,7 +400,11 @@ export function Workbench() {
     setItems((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
   }, []);
 
-  /** 按当前选中的单位与输出格式提交一个已上传文件；失败时抛出异常，由调用方决定如何呈现。 */
+  /**
+   * 按当前选中的单位与输出格式提交一个已上传文件；失败时抛出异常，由调用方决定如何呈现。
+   * 用 ref 读取而不是把 unit / outputFormat 放进依赖：这两人是用户随时可改的设置，
+   * 如果作为依赖，每次切换都会让 startUploads / retryItem 等下游回调全部重建，没有必要。
+   */
   const submitJob = useCallback(async (fileId: string): Promise<Job> => {
     const { jobs: created } = await createJobs([fileId], unitRef.current, outputFormatRef.current);
     const job = created[0];
@@ -385,7 +412,11 @@ export function Workbench() {
     return job;
   }, []);
 
-  /** 为已上传的文件创建转换任务；结果先写入 snapshot，SSE 推送后由 jobs 覆盖。 */
+  /**
+   * 为已上传的文件创建转换任务；结果先写入 snapshot，SSE 推送后由 jobs 覆盖（见 resolveView）。
+   * 失败时把该行标为 error 并弹通知——这是「上传成功但没能入队」的情况，文件仍在暂存区，
+   * 用户看到的错误提示会说明原因，点重试会再次尝试入队。
+   */
   const startJob = useCallback(async (key: string, fileId: string) => {
     try {
       const job = await submitJob(fileId);
@@ -400,6 +431,17 @@ export function Workbench() {
   /**
    * 逐个上传候选文件：上传完成立即创建转换任务，
    * 这样第一个文件开始转换时，后面的文件仍在安静地上传。
+   *
+   * 为什么上传是串行（for + await）而不是并行：
+   *   - 浏览器对同一主机只允许有限并发连接（通常 6 个），并行传多个大文件会互相挤占，单个进度反而更慢；
+   *   - 串行让进度条一个接一个地走，用户能清楚知道「现在在传哪个」；
+   *   - 服务端本来就是串行转换，先传完的先转换，整体吞吐与并行上传基本一致。
+   *
+   * 上传进度上限钉在 99：只有服务端返回 201 才算真的完成，避免进度条走到 100 却紧接着显示失败。
+   * 原生 CAD 格式若未接入桥接引擎，文件仍会上传暂存（needsBridge），但不创建任务——
+   * 这样用户接入桥接后可以直接重试，不必重新找文件。
+   *
+   * 同 key 的旧行会被替换：retryItem 走重新上传路径时复用原 key，列表里不会多出一行。
    */
   const startUploads = useCallback(async (candidates: Candidate[]) => {
     const fresh: WorkItem[] = candidates.map((candidate) => ({
@@ -453,7 +495,18 @@ export function Workbench() {
     }
   }, [notify, patchItem, startJob]);
 
-  /** 解包 ZIP / RAR / 7Z，把包内每个受支持文件登记为独立上传项并依次加入队列。 */
+  /**
+   * 解包 ZIP / RAR / 7Z，把包内每个受支持文件登记为独立上传项并依次加入队列。
+   *
+   * 解包完全在服务端完成（见 archive.go）：浏览器只负责把压缩包发过去，再按返回的 files / rejected
+   * 两张列表分别渲染。所以这些条目一出生就是 ready 状态、带着服务端分配的 id，不经过 uploading。
+   *
+   * 每个条目的 file 字段存的是压缩包本身（浏览器拿不到解出来的 File 对象），因此：
+   *   - 预览按钮对它们不可用（openPreview 里按大小 / 扩展名判断后会把 file 置空）；
+   *   - 暂存副本丢失后不能靠 canReupload 重新上传，只能让用户重新拖压缩包。
+   *
+   * rejected 列表最多保留 40 条，避免一个装了几百个无关文件的压缩包把页面撑爆。
+   */
   const ingestArchive = useCallback(async (file: File) => {
     try {
       const result = await uploadArchiveWithProgress(file, () => {});
@@ -509,7 +562,21 @@ export function Workbench() {
     }
   }, [notify, startJob]);
 
-  /** 在添加到队列前做完整本机校验：格式、空文件、大小、重复、数量、STL 面数。 */
+  /**
+   * 在添加到队列前做完整本机校验：格式、空文件、大小、重复、数量、STL 面数。
+   *
+   * 所有校验都在浏览器里完成，被拦下的文件一个字节都不会发给服务端（隐私页「本机校验阶段就被拦截」的说法由此而来）。
+   * 校验顺序按「越便宜越先」排：扩展名与大小只看元数据，STL 面数需要读文件头（quickBinaryStlTriangles），
+   * 所以放在最后、且只对二进制 STL 做（ASCII STL 的面数要解析全文，成本高，交给服务端）。
+   *
+   * 去重签名是「文件名 + 大小」：不做内容哈希——对 100 MB 文件算哈希要读完整文件，不值得；
+   * 同名同大小在实际使用中已经足够区分「用户重复拖了同一个文件」这种情况。
+   *
+   * 压缩包不占 maxBatchFiles 名额：它的文件数由服务端按 maxArchiveFiles 单独限制，这里只做去重。
+   * ingestArchive 是 fire-and-forget（void）：压缩包上传与解包耗时长，不该阻塞其他文件的校验与上传。
+   *
+   * 只要有任何一个候选文件达到「大文件」阈值，整批都先不传，交给确认弹窗（pendingLarge）让用户决定。
+   */
   const handleFiles = useCallback(async (fileList: File[]) => {
     const current = capsRef.current;
     if (!current || fileList.length === 0) return;
@@ -663,6 +730,12 @@ export function Workbench() {
     }
   };
 
+  /**
+   * 从列表移除一行（行尾的 × 按钮）。正在上传 / 排队 / 转换中的行不允许移除——那会给用户
+   * 「任务已停止」的错觉，而服务端其实还在跑；想停止应当用「取消」。
+   * 已上传但尚未成功转换的文件顺手通知服务端删掉暂存副本；已完成的不用删，服务端成功时已经删了。
+   * 失败 / 取消但有 jobId 的也不删：它们的暂存副本是「重试」的前提，交给服务端按保留期处理。
+   */
   const removeItem = useCallback((item: WorkItem) => {
     if (item.status === 'uploading' || item.status === 'queued' || item.status === 'converting') return;
     // 已上传但尚未成功转换的文件，同时通知服务端删除暂存副本，避免占用磁盘。
@@ -670,7 +743,20 @@ export function Workbench() {
     setItems((prev) => prev.filter((entry) => entry.key !== item.key));
   }, []);
 
-  /** 重试失败或已取消的条目。 */
+  /**
+   * 重试失败或已取消的条目。三条路径，按「尽量少让用户等待」排序：
+   *
+   *   1. 有 id（文件已上传过）→ 直接重新提交任务。失败与取消都不会删服务端的输入副本，这是最快的路径。
+   *      提交前把 jobId / snapshot 清掉：否则 resolveView 会继续用旧任务的 error / cancelled 状态覆盖
+   *      我们刚设置的 ready，行看起来像没反应。
+   *   2. 提交时服务端回 E_FILE_NOT_FOUND（410）→ 暂存副本已不在（服务重启、超过保留期、磁盘清理）。
+   *      此前这里会原样报错，而 id 又不会被清掉，用户再点还是同一个错——永远修不好。
+   *      现在只要源文件还在内存里（canReupload）就自动走重新上传，用户无感。
+   *   3. 没有 id（当初上传就失败）→ 重新上传。
+   *
+   * 重试用的是「当前」选中的单位与输出格式，而不是原任务的：用户可能正是为了换个格式才重试。
+   * 成功后用返回的 job 同步 outputFormat / outputExt，让行上的「下载 XX」按钮立即反映新格式。
+   */
   const retryItem = useCallback(async (item: WorkItem) => {
     if (item.status !== 'error' && item.status !== 'cancelled') return;
     if (item.id) {
@@ -707,7 +793,14 @@ export function Workbench() {
     await startUploads([candidate]);
   }, [notify, patchItem, startUploads, submitJob]);
 
-  /** 需求 §22.1 第 5 条：一键重试全部失败项。逐个串行提交，暂存副本已清理的会自动重新上传。 */
+  /**
+   * 需求 §22.1 第 5 条：一键重试全部失败项。逐个串行提交，暂存副本已清理的会自动重新上传。
+   *
+   * 从 itemsRef 读而不是 items：这是事件处理器，拿到的 items 可能是上一次渲染的闭包；
+   * ref 每次渲染都同步更新，保证看到的失败列表是最新的。
+   * retryBusy 锁防止重复点击：retryItem 一开始就把行改成 ready，但 React 状态更新是异步的，
+   * 连点两下会让同一行被提交两次（服务端会去重返回同一任务，但前端会多弹一次通知）。
+   */
   const retryFailed = useCallback(async () => {
     if (retryBusy) return;
     const failed = itemsRef.current.filter((item) => item.status === 'error');
@@ -720,7 +813,16 @@ export function Workbench() {
     }
   }, [retryBusy, retryItem]);
 
-  /** 移除所有已结束的条目（完成 / 失败 / 已取消 / 待桥接 / 上传失败）；仍在处理的保留。 */
+  /**
+   * 移除所有已结束的条目（完成 / 失败 / 已取消 / 待桥接 / 上传失败）；仍在处理的保留。
+   *
+   * 与「继续转换」的区别只有一点：这里不清空下方的「未加入队列」提示、也不聚焦文件选择框，
+   * 纯粹是整理列表。「继续转换」则是完整的「回到初始状态」。两者对已结束条目的处理完全一致。
+   *
+   * 只对「有暂存 id 但从未成功入队」的条目调删除接口：这类文件在服务端只有暂存登记、没有任务记录，
+   * 服务不重启的话保留期清理不会碰它们（登记本身就算「仍被引用」），不清就会一直躺在 uploads/ 里。
+   * 有 jobId 的条目交给服务端按保留期处理。
+   */
   const clearList = () => {
     const keep = (item: WorkItem) =>
       item.status === 'uploading' || item.status === 'queued' || item.status === 'converting';
@@ -733,7 +835,11 @@ export function Workbench() {
     if (kept.length > 0) notify('info', '已清空已结束的条目', '正在上传或转换的文件会继续完成。');
   };
 
-  /** 需求 §4.4「继续转换」：清理已完成/失败/取消的条目，回到初始选择状态。 */
+  /**
+   * 需求 §4.4「继续转换」：清理已完成/失败/取消的条目，回到初始选择状态。
+   * 清理逻辑与 clearList 相同，额外做两件事：清空「未加入队列」提示、把焦点放回文件选择框——
+   * 用户点这个按钮的意图就是「我还要转别的」，直接把下一步递到手边。
+   */
   const continueConverting = () => {
     const active = items.filter((item) =>
       item.status === 'uploading' || item.status === 'queued' || item.status === 'converting');

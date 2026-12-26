@@ -8,6 +8,8 @@ clean/
 .e2e/
 .tmp-test/
 .workbuddy/
+# 项目更名前（澄形）遗留的本地数据目录，与 .openshapebridge/ 同样不入库
+.chengxing/
 *.exe
 *.exe~
 # ZCode 会话记录（.miora）与本机测试模型目录（text/）属于个人数据，不入库
