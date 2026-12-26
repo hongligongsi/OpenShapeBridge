@@ -17,6 +17,11 @@ occt.go 是 CGO 绑定层的 Go 一侧；C++ 一侧在 occt_bridge.cpp。
 编译要求：需要 OCCT 头文件（CGO_CXXFLAGS 由构建脚本注入 -I<occt>/include/opencascade）
 与导入库（CGO_LDFLAGS 注入 libTK*.dll.a）。运行期需要同目录的 libTK*.dll。
 
+注意：本说明块与下面的 import "C" 之间必须空一行。紧邻 import "C" 的注释块会被 cgo 当作 C 前言
+传给 gcc，里面的中文会成为裸字符导致编译失败；空行隔开后它只是普通的 Go 注释。
+*/
+
+/*
 #cgo CXXFLAGS: -std=c++17
 #include <stdlib.h>
 
