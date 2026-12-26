@@ -2,7 +2,7 @@
 
 这里是项目全部文档的索引。按你的角色找到对应的阅读路线，不必从头读到尾。
 
-> 项目主页与快速开始见仓库根目录的 [`README.md`](../README.md)。
+> 项目主页与快速开始见仓库根目录的 [`README.md`](../README.md)；英文 / 中文双语版见 [`README.bilingual.md`](../README.bilingual.md)。
 > 发现文档与代码不一致时，以代码为准，并顺手修正文档。
 
 ---
@@ -20,7 +20,7 @@
 ### 我是开发者，第一次接手这个项目
 
 1. [`project-structure.md`](project-structure.md) —— **先读这个。** 每个文件 / 目录是干什么的、谁依赖谁、改东西该动哪里。
-2. [`../README.md`](../README.md) 第 3、4、5 节 —— 快速开始、目录结构、API。
+2. [`../README.md`](../README.md) 第 3、5、6 节 —— 快速开始、目录结构、API。
 3. [`go-backend.md`](go-backend.md) —— Go 后端的关键设计、构建步骤、与 Node 版的差异。
 4. 需要加一种格式？→ `project-structure.md` §10.3「扩展点」给了完整清单。
 5. 需要理解「为什么这样设计」？→ `project-structure.md` §12「设计逻辑与注意事项」。
@@ -31,7 +31,7 @@
 1. [`test-baseline.md`](test-baseline.md) —— 测试基线、代表性样本、通过标准、验收结论。
 2. [`acceptance-results.json`](acceptance-results.json) —— 验收脚本的机器可读原始数据。
 3. [`folder-test-report.md`](folder-test-report.md) —— 真实样本批量转换测试报告。
-4. 怎么跑测试：`../README.md` 第 7 节；`project-structure.md` §12.4 有「改了什么至少要跑什么」的对照表。
+4. 怎么跑测试：`../README.md` 第 8 节；`project-structure.md` §12.4 有「改了什么至少要跑什么」的对照表。
 
 ### 我负责合规、法务或对外发布
 
@@ -40,7 +40,7 @@
 3. [`../compliance/certificate.json`](../compliance/certificate.json) —— 认证状态的唯一数据源（当前 `not_certified`）。
 4. [`third-party-notices.md`](third-party-notices.md) —— 第三方依赖清单与许可证；全文在 [`../licenses/`](../licenses/)。
 5. [`../NOTICE`](../NOTICE) —— 版权、Open CASCADE LGPL 声明、商标与认证声明。
-6. 对外文案：[`official-readme.md`](official-readme.md)（官网 / 发行页）、[`wiki-entry-draft.md`](wiki-entry-draft.md)（百科条目）。
+6. 对外文案：[`official-readme.md`](official-readme.md)（官网 / 发行页）、[`wiki-entry-draft.md`](wiki-entry-draft.md)（百科条目）、[`../README.bilingual.md`](../README.bilingual.md)（英文 / 中文双语 README）。
 7. [`opensource-benchmark.md`](opensource-benchmark.md) —— 参考了哪些开源项目、如何避免许可证污染。
 
 ---
@@ -50,6 +50,7 @@
 | 文档 | 一句话说明 | 主要读者 | 什么时候必须更新 |
 | --- | --- | --- | --- |
 | [`../README.md`](../README.md) | 项目主页：功能、格式、限制、快速开始、API | 所有人 | 功能、格式、限制、API 有任何变化 |
+| [`../README.bilingual.md`](../README.bilingual.md) | 英文 / 中文双语版 README：概述、功能、快速开始、安装、使用、配置、API、贡献指南、许可证 | 国际用户 / 对外发布 | **与 `README.md` 同步**：功能、格式、限制、配置项、API 变化时两种语言一起改 |
 | [`../SECURITY.md`](../SECURITY.md) | 安全设计与隐私承诺 | 用户 / 合规 | 安全机制或数据策略变化 |
 | [`../需求文档.md`](../需求文档.md) | 产品需求文档（PRD），章节号被代码注释引用 | 开发者 / 产品 | 需求变更时（历史文档，一般不改） |
 | [`project-structure.md`](project-structure.md) | 项目结构说明：每个文件的作用、依赖、扩展点 | 开发者 | **新增 / 删除 / 移动任何文件或目录** |
@@ -74,5 +75,5 @@
 1. **代码改动带动文档更新**：改了格式表就更新 `format-matrix.md` 与 `README.md` 的格式表；改了文件结构就更新 `project-structure.md`；改了安全机制就更新 `SECURITY.md`。上表「什么时候必须更新」一列是硬要求。
 2. **不写没落实的承诺**：隐私页与 `SECURITY.md` 的每一条都应当是可核验的。认证状态只认 `compliance/certificate.json`，不展示虚构证书。
 3. **数字要有来源**：体积、耗时、面数等实测数据注明测试条件（见 `test-baseline.md`、`README.md` 已知限制一节）。
-4. **中文为主**：全部面向用户的文档使用中文；代码标识符、命令、格式名保持原文。
+4. **中文为主，英文对照**：全部面向用户的文档使用中文；代码标识符、命令、格式名保持原文。`README.bilingual.md` 是唯一的英文对照版，先写中文再写英文，两半的章节编号、表格行数与数字必须一一对应，不要只改一种语言。
 5. **行尾**：与仓库其他文件一致，工作区 CRLF（`core.autocrlf=true`）。

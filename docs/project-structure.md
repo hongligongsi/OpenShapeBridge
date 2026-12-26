@@ -154,6 +154,7 @@ OpenShapeBridge/
 | `index.html` | 核心 | Vite 的 HTML 模板：`<div id="root">` 挂载点 + 引用 `/src/main.tsx`。`lang="zh-CN"`、主题色、SEO 描述。 | — |
 | `start-openshapebridge.bat` | 脚本 | Windows 用户的双击启动入口。**刻意只含 ASCII**（避免批处理的编码问题），全部逻辑转交给 `scripts/start-openshapebridge.ps1`。可带一个端口参数。 | 需要 PowerShell；否则提示直接运行 exe |
 | `README.md` | **文档** | 项目主页：功能、格式矩阵、限制、快速开始、API、隐私说明、测试、已知限制。GitHub 仓库首页展示的就是它。 | — |
+| `README.bilingual.md` | **文档** | 英文 / 中文双语版 README：先完整中文、再完整英文，顶部有语言切换锚点；11 个章节（概述、功能、快速开始、安装、使用、配置、API、项目结构、FAQ、贡献指南、许可证）两半一一对应。面向国际用户与对外发布，**改动需与 `README.md` 同步**。 | — |
 | `SECURITY.md` | **文档** | 安全设计说明与隐私承诺：仅回环监听、CSP、Host 白名单、数据保留与清除策略、漏洞上报方式。 | — |
 | `LICENSE` | **合规** | Apache License 2.0 全文。项目自身的许可证。 | — |
 | `NOTICE` | **合规** | 版权声明、第三方组件（特别是 Open CASCADE Technology 的 LGPL 2.1 + Exception）声明、商标与认证声明。**有法律意义，改动需复核。** | — |

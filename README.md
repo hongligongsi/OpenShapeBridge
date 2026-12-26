@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="docs/README.md"><strong>📚 全部文档</strong></a>
+  · <a href="README.bilingual.md">README (English / 简体中文)</a>
   · <a href="docs/project-structure.md">项目结构说明</a>
   · <a href="docs/format-matrix.md">格式兼容矩阵</a>
   · <a href="docs/bridge-engine.md">桥接引擎接入</a>
@@ -71,7 +72,7 @@
 
 **默认后端是纯 Go 单二进制**（`go-backend/dist/OpenShapeBridge.exe`）：转换引擎、HTTP 服务、串行队列与 SSE 全部在同一个可执行文件里，前端页面已内嵌其中；运行期只需同目录的 OpenCascade 运行库 DLL，**不再需要 Node.js**。旧的 Node 版后端仍保留在 `server/`，可随时回退。
 
-要求：Node.js 18+（推荐 22）仅用于前端构建与测试脚本；运行 Go 版只需现有的 `dist/`。
+要求：Node.js 18+（推荐 22）仅用于前端构建与测试脚本。`go-backend/dist/` 是本机构建产物，**不纳入 Git**（`.gitignore` 中的 `dist/` 与 `*.exe`）：全新克隆的仓库需要先 `npm run build:go` 生成，或使用发行包。
 
 ```bash
 npm install
@@ -82,7 +83,7 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 
 也可以直接双击或运行 `go-backend/dist/OpenShapeBridge.exe`；`npm run start:node` 可切回旧 Node 后端对照。
 
-编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN` 覆盖，详见 `go-backend/README.md` 与 `scripts/build-go.ps1`。
+编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN` 覆盖，详见 `docs/go-backend.md` 与 `scripts/build-go.ps1`。
 
 开发模式（Node 后端 + Vite 热更新，便于改前端）：
 
@@ -110,6 +111,7 @@ npm run dev
 | `CX_7ZA_CMD` | 7-Zip `7za.exe` 路径，解 RAR / 7Z 用（仅 Go；ZIP 不需要） | 自动查找 |
 | `CX_CERT_FILE` | 认证登记 JSON 的替代路径（仅 Go） | `compliance/certificate.json` |
 | `CX_OPEN` | 设为 `1` 时启动后自动打开浏览器（仅 Node 版） | 关 |
+| `CX_DEBUG` | 设为非空值时在控制台输出 API 与引擎子进程的调试日志（仅 Node 版） | 关 |
 
 桥接引擎的详细配置方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
 
@@ -211,6 +213,7 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 - 项目自身采用 **Apache License 2.0**（`LICENSE`、`NOTICE`）。
 - 第三方依赖清单、许可证文本与 OCCT 的 LGPL 2.1 + Open CASCADE Exception 声明见 `docs/third-party-notices.md` 与 `licenses/`。
 - **全部文档的索引与按角色的阅读路线**：[`docs/README.md`](docs/README.md)。
+- **英文 / 中文双语版 README**（同等的 11 个章节，供非中文读者使用）：[`README.bilingual.md`](README.bilingual.md)。
 - 项目结构说明（每个文件的作用、依赖关系、扩展点）：[`docs/project-structure.md`](docs/project-structure.md)。
 - Go 版后端与 OpenCascade 运行库的说明见 `docs/go-backend.md`。
 - 格式兼容矩阵：`docs/format-matrix.md`；测试基线与代表性样本验收报告：`docs/test-baseline.md`（原始数据 `docs/acceptance-results.json`）；合规自评：`docs/compliance-self-assessment.md`。
