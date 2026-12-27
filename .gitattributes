@@ -1,0 +1,15 @@
+# Git 属性：只影响 GitHub Linguist 的语言统计与差异（diff）显示，不含任何 eol / text 设置。
+# 行尾仍由仓库的 core.autocrlf=true 管理（工作区 CRLF、仓库内 LF），与 docs/README.md 的维护约定一致。
+#
+# 为什么需要这个文件：
+#   GitHub 的语言占比按「被追踪源文件的字节数」统计，并且会靠启发式规则自动猜测哪些是生成文件。
+#   猜测并不保证稳定——如果某次前端构建产物没有被识别为压缩代码，语言统计条会突然多出几百 KB 的
+#   「JavaScript / CSS」，把 Go 的占比压下去。显式声明后不再依赖猜测。
+
+# 内嵌进 Go 二进制的前端构建产物：由 `npm run build:go` 从 dist/ 同步而来，供 go:embed 使用，不是手写代码。
+# 标为 generated 后：不计入语言统计；PR 与提交的差异视图里默认折叠，避免大段压缩代码淹没真正的改动。
+go-backend/internal/server/webdist/** linguist-generated
+
+# 第三方代码与许可证文本：opencascade.js 的 CommonJS 构建（仅把 ESM 导出语法改写为 CommonJS，未改内核逻辑）
+# 以及 LGPL 2.1 与 Open CASCADE Exception 的全文。标为 vendored 后：不计入语言统计；差异视图里带「Vendored」标记。
+server/engine/vendor/** linguist-vendored

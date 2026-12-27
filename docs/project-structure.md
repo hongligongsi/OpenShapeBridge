@@ -160,6 +160,7 @@ OpenShapeBridge/
 | `NOTICE` | **合规** | 版权声明、第三方组件（特别是 Open CASCADE Technology 的 LGPL 2.1 + Exception）声明、商标与认证声明。**有法律意义，改动需复核。** | — |
 | `需求文档.md` | **文档** | 产品需求文档（PRD），v0.2。代码注释里大量 `§x.y` 引用（如 §4.3 不伪造百分比、§22.1 批量收尾）指的就是它。 | — |
 | `.gitignore` | 配置 | 忽略规则。每条规则对应哪个目录见 §9.2。 | — |
+| `.gitattributes` | 配置 | Git 属性，**只含 Linguist 标记、不含行尾设置**（行尾仍由 `core.autocrlf=true` 管理）。`go-backend/internal/server/webdist/**` 标为 `linguist-generated`（内嵌的前端构建产物），`server/engine/vendor/**` 标为 `linguist-vendored`（第三方代码与许可证）。作用：GitHub 语言统计不再依赖「自动猜测压缩文件」，PR 差异里这两类文件默认折叠。 | 新增被追踪的生成目录或第三方目录时同步加规则；不要给手写代码贴这两个标签 |
 
 ---
 
