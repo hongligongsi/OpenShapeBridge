@@ -64,7 +64,7 @@
 | [`third-party-notices.md`](third-party-notices.md) | 第三方依赖与许可证清单 | 合规 / 发布 | 任何依赖的增减或版本变化 |
 | [`opensource-benchmark.md`](opensource-benchmark.md) | 开源借鉴清单 | 开发者 | 新参考了某个开源项目时 |
 | [`official-readme.md`](official-readme.md) | 对外展示版 README（官网 / 发行页） | 用户 | 功能与格式矩阵变化 |
-| [`wiki-entry-draft.md`](wiki-entry-draft.md) | 维基百科风格条目草稿 | 对外发布 | 功能、许可、架构等基本事实变化 |
+| [`wiki-entry-draft.md`](wiki-entry-draft.md) | 维基百科风格条目草稿（含站内链接目标与规则页的核对记录） | 对外发布 | 功能、许可、架构等基本事实变化；**每次投稿前**按文末「核对记录」重新核对条目名与规则页（它们会随维基百科的编辑而变化） |
 
 仓库根目录的合规文件（不在本目录）：[`LICENSE`](../LICENSE)（Apache 2.0）、[`NOTICE`](../NOTICE)（版权与第三方声明）、[`compliance/certificate.json`](../compliance/certificate.json)（认证登记）、[`licenses/`](../licenses/)（第三方许可证全文）。
 
