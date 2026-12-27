@@ -346,7 +346,7 @@ OpenShapeBridge/
 
 | 文件 | 类别 | 功能 | 读者 |
 | --- | --- | --- | --- |
-| `README.md` | **文档** | **文档中心 / Wiki 首页**：全部文档的索引，按角色（使用者 / 开发者 / 合规审查）给出阅读路线。 | 所有人 |
+| `README.md` | **文档** | **文档中心**（仓库内全部文档的索引）：按角色（使用者 / 开发者 / 合规审查）给出阅读路线。注意仓库另有一个独立的 GitHub Wiki，见本节表格下方的说明。 | 所有人 |
 | `project-structure.md` | **文档** | 本文：项目结构说明。 | 新开发者 |
 | `go-backend.md` | 文档 | Go 后端详解：目录职责、关键设计、构建步骤、运行期 DLL、与 Node 版的差异。 | 开发者 |
 | `bridge-engine.md` | 文档 | 原生 CAD 格式桥接引擎接入指南：CrossManager Advanced CLI 与自定义 `CX_BRIDGE_CMD` 两种方式、占位符说明、常见问题。 | 需要转 SLDPRT 等格式的用户 |
@@ -357,8 +357,10 @@ OpenShapeBridge/
 | `third-party-notices.md` | 文档 | 第三方依赖清单：组件、版本、来源、许可证、用途。 | 合规审查 / 发布 |
 | `opensource-benchmark.md` | 文档 | 开源项目借鉴清单（STL2STP / 2STEP-Converter / mesh2cad / mayo）：参考了什么、没参考什么。 | 开发者 |
 | `official-readme.md` | 文档 | 对外展示版 README（官网 / 发行页用），侧重用户视角，不含开发细节。 | 用户 |
-| `wiki-entry-draft.md` | 文档 | 维基百科风格条目草稿（去宣传化体例）。 | 对外发布 |
+| `wiki-entry-draft.md` | 文档 | **维基百科（Wikipedia）**风格条目草稿（去宣传化体例），文末附站内链接与规则页的核对记录。它是写给维基百科的投稿底稿，与 GitHub Wiki 无关。 | 对外发布 |
 | `folder-test-report.md` | 文档 | 真实样本批量转换测试报告（基于本地 `text/` 目录的 STL，样本本身不入库）。 | 测试 |
+
+> **仓库之外的文档：GitHub Wiki**。`https://github.com/hongligongsi/OpenShapeBridge/wiki` 不在本仓库里，它是独立的 git 仓库 `https://github.com/hongligongsi/OpenShapeBridge.wiki.git`（`master` 分支，克隆后直接提交推送，不随主仓库提交）。目前只有 `Home.md`（面向使用者的精简首页）、`_Sidebar.md` 与 `_Footer.md`。首页内容跟随 `README.md` 与 `docs/README.md` 同步：功能、格式、限制、环境变量或文档索引变化时要一并更新，并把页末「最后核对」日期改成当天。
 
 ### 7.2 `compliance/certificate.json` —— 认证状态登记
 

@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="docs/README.md"><strong>📚 全部文档</strong></a>
+  · <a href="https://github.com/hongligongsi/OpenShapeBridge/wiki">GitHub Wiki</a>
   · <a href="README.bilingual.md">README (English / 简体中文)</a>
   · <a href="docs/project-structure.md">项目结构说明</a>
   · <a href="docs/format-matrix.md">格式兼容矩阵</a>

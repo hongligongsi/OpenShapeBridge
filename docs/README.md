@@ -2,7 +2,7 @@
 
 这里是项目全部文档的索引。按你的角色找到对应的阅读路线，不必从头读到尾。
 
-> 项目主页与快速开始见仓库根目录的 [`README.md`](../README.md)；英文 / 中文双语版见 [`README.bilingual.md`](../README.bilingual.md)。
+> 项目主页与快速开始见仓库根目录的 [`README.md`](../README.md)；英文 / 中文双语版见 [`README.bilingual.md`](../README.bilingual.md)；面向使用者的 [GitHub Wiki](https://github.com/hongligongsi/OpenShapeBridge/wiki) 是独立仓库，首页跟随本页与 README 同步（见下方维护约定第 6 条）。
 > 发现文档与代码不一致时，以代码为准，并顺手修正文档。
 
 ---
@@ -77,3 +77,4 @@
 3. **数字要有来源**：体积、耗时、面数等实测数据注明测试条件（见 `test-baseline.md`、`README.md` 已知限制一节）。
 4. **中文为主，英文对照**：全部面向用户的文档使用中文；代码标识符、命令、格式名保持原文。`README.bilingual.md` 是唯一的英文对照版，先写中文再写英文，两半的章节编号、表格行数与数字必须一一对应，不要只改一种语言。
 5. **行尾**：与仓库其他文件一致，工作区 CRLF（`core.autocrlf=true`）。
+6. **GitHub Wiki 同步**：<https://github.com/hongligongsi/OpenShapeBridge/wiki> 不在本仓库里，而在独立仓库 `https://github.com/hongligongsi/OpenShapeBridge.wiki.git`（`master` 分支），克隆后直接提交推送。`Home.md` 是面向使用者的精简首页：功能、格式、限制、环境变量或文档索引变化时一并更新，并把页末「最后核对」日期改成当天。它与 `wiki-entry-draft.md`（写给维基百科 Wikipedia 的投稿底稿）不是一回事。
