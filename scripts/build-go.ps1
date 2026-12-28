@@ -40,7 +40,7 @@ if (-not (Test-Path -LiteralPath $openNurbs)) {
 # 仅供链接阶段解析符号；运行期 DLL 放在 exe 同级目录，不需要这些 PATH。
 $env:PATH = "$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17"
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 
 # 排除可视化/测试类模块，只保留数据交换所需的 TK 库（减少链接体积与运行期依赖）
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"

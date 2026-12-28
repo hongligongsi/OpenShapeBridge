@@ -6,11 +6,11 @@ import { ConversionError } from './errors.mjs';
  *  数值 / 向量工具
  * ------------------------------------------------------------------ */
 
-/** STEP 实数：必须带小数点，且避免 -0.0 与科学计数法带来的兼容性问题。 */
+/** STEP 实数：必须带小数点，避免 -0.0 与科学计数法；保留 9 位小数提升细小特征精度。 */
 export function fmtStepReal(value) {
   if (!Number.isFinite(value)) value = 0;
-  if (Math.abs(value) < 1e-10) value = 0;
-  let s = value.toFixed(6).replace(/0+$/, '');
+  if (Math.abs(value) < 1e-12) value = 0;
+  let s = value.toFixed(9).replace(/0+$/, '');
   if (s.endsWith('.')) s += '0';
   return s === '-0.0' ? '0.0' : s;
 }
@@ -47,8 +47,10 @@ const normalize = (v) => {
 
 /**
  * 把原始三角面整理成共享顶点的拓扑结构，并判断是否为封闭流形。
- * - 顶点按包围盒对角线 × 5e-7 量化焊接，兼容 STL 中同一顶点坐标的细微浮点差异。
- * - 一条边恰好被两个方向相反的三角面使用时，才视为封闭流形的一部分。
+ * 与 Go 版 BuildMeshTopology 保持同一套准确率策略：
+ * - 容差感知焊接（27 邻格 + 每轴差 ≤ tol），消除量化格边界把同一点拆成两点的缺陷；
+ * - 焊接点取质心、剔除高度 ≤ tol 的细长退化面；
+ * - 对仅含少量反向面的封闭候选做一致性修复，并把整体朝内的实体翻转为朝外。
  *
  * @param {Float64Array} raw 每 9 个数一个三角面
  */
@@ -70,19 +72,43 @@ export function buildMeshTopology(raw) {
   const diag = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) || 1;
   const tol = Math.max(diag * 5e-7, 1e-9);
 
-  const vertexMap = new Map();
+  const cells = new Map(); // 格坐标 -> 该格首次落入的顶点 id 列表
   const verts = []; // [[x,y,z], ...]
+  const sums = [];
+  const counts = [];
   const faceList = []; // 展平的 [a,b,c,...]
   let dropped = 0;
 
   const vertexId = (x, y, z) => {
-    const key = `${Math.round(x / tol)},${Math.round(y / tol)},${Math.round(z / tol)}`;
-    let id = vertexMap.get(key);
-    if (id === undefined) {
-      id = verts.length;
-      vertexMap.set(key, id);
-      verts.push([x, y, z]);
+    const gx = Math.round(x / tol), gy = Math.round(y / tol), gz = Math.round(z / tol);
+    let bestId = -1, bestD2 = Infinity;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = cells.get(`${gx + dx},${gy + dy},${gz + dz}`);
+          if (!bucket) continue;
+          for (const id of bucket) {
+            const p = verts[id];
+            const ex = p[0] - x, ey = p[1] - y, ez = p[2] - z;
+            if (Math.abs(ex) > tol || Math.abs(ey) > tol || Math.abs(ez) > tol) continue;
+            const d2 = ex * ex + ey * ey + ez * ez;
+            if (d2 < bestD2) { bestD2 = d2; bestId = id; }
+          }
+        }
+      }
     }
+    if (bestId >= 0) {
+      sums[bestId][0] += x; sums[bestId][1] += y; sums[bestId][2] += z;
+      counts[bestId]++;
+      return bestId;
+    }
+    const id = verts.length;
+    verts.push([x, y, z]);
+    sums.push([x, y, z]);
+    counts.push(1);
+    const key = `${gx},${gy},${gz}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(id);
     return id;
   };
 
@@ -92,35 +118,114 @@ export function buildMeshTopology(raw) {
     const b = vertexId(raw[o + 3], raw[o + 4], raw[o + 5]);
     const c = vertexId(raw[o + 6], raw[o + 7], raw[o + 8]);
     if (a === b || b === c || a === c) { dropped++; continue; }
+    const pa = verts[a], pb = verts[b], pc = verts[c];
+    const cr = cross(sub(pb, pa), sub(pc, pa));
+    const area2 = Math.hypot(cr[0], cr[1], cr[2]);
+    const longest = Math.max(
+      Math.hypot(...sub(pb, pa)),
+      Math.hypot(...sub(pc, pb)),
+      Math.hypot(...sub(pa, pc)),
+    );
+    if (area2 <= longest * tol) { dropped++; continue; }
     faceList.push(a, b, c);
   }
-  const faces = Uint32Array.from(faceList);
-  if (faces.length === 0) throw new ConversionError('E_STL_FORMAT', 'STL 中只有退化三角面，无法重建实体。');
+  if (faceList.length === 0) throw new ConversionError('E_STL_FORMAT', 'STL 中只有退化三角面，无法重建实体。');
+  for (let i = 0; i < verts.length; i++) {
+    const n = counts[i];
+    verts[i] = [sums[i][0] / n, sums[i][1] / n, sums[i][2] / n];
+  }
+  let faces = Uint32Array.from(faceList);
 
   // 边表：键为排序后的顶点对，uses 记录“哪个面、朝哪个方向”使用了这条边。
   const edgeKey = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
-  const edgeMap = new Map();
-  const faceCount = faces.length / 3;
-  for (let fi = 0; fi < faceCount; fi++) {
-    const a = faces[fi * 3], b = faces[fi * 3 + 1], c = faces[fi * 3 + 2];
-    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
-      const key = edgeKey(u, v);
-      let edge = edgeMap.get(key);
-      if (!edge) {
-        edge = { a: Math.min(u, v), b: Math.max(u, v), uses: [] };
-        edgeMap.set(key, edge);
+  let edgeMap = new Map();
+  let edges = [];
+  let openEdges = 0, nonManifoldEdges = 0, inconsistentEdges = 0;
+  let repairedFaces = 0, invertedCorrected = false;
+
+  const rebuildEdges = () => {
+    edgeMap = new Map();
+    const faceCount = faces.length / 3;
+    for (let fi = 0; fi < faceCount; fi++) {
+      const a = faces[fi * 3], b = faces[fi * 3 + 1], c = faces[fi * 3 + 2];
+      for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+        const key = edgeKey(u, v);
+        let edge = edgeMap.get(key);
+        if (!edge) {
+          edge = { a: Math.min(u, v), b: Math.max(u, v), uses: [] };
+          edgeMap.set(key, edge);
+        }
+        edge.uses.push({ fi, dir: u < v ? 1 : -1 });
       }
-      edge.uses.push({ fi, dir: u < v ? 1 : -1 });
+    }
+    edges = [...edgeMap.values()];
+    openEdges = 0; nonManifoldEdges = 0; inconsistentEdges = 0;
+    for (const edge of edges) {
+      if (edge.uses.length === 1) openEdges++;
+      else if (edge.uses.length > 2) nonManifoldEdges++;
+      else if (edge.uses[0].dir === edge.uses[1].dir) inconsistentEdges++;
+    }
+    return openEdges === 0 && nonManifoldEdges === 0 && inconsistentEdges === 0;
+  };
+
+  let closed = rebuildEdges();
+  if (openEdges === 0 && nonManifoldEdges === 0 && inconsistentEdges > 0 &&
+      inconsistentEdges <= Math.max(6, Math.floor(edges.length / 50))) {
+    // BFS 传播绕序约束：同向共边说明需翻转其中一个面；有矛盾或非连通则保守放弃。
+    const faceCount = faces.length / 3;
+    const adj = Array.from({ length: faceCount }, () => []);
+    for (const edge of edges) {
+      if (edge.uses.length !== 2) continue;
+      const [u0, u1] = edge.uses;
+      const flip = u0.dir === u1.dir;
+      adj[u0.fi].push({ to: u1.fi, flip });
+      adj[u1.fi].push({ to: u0.fi, flip });
+    }
+    const signs = new Int8Array(faceCount).fill(0);
+    const queue = [0];
+    signs[0] = 1;
+    let conflict = false;
+    for (let head = 0; head < queue.length; head++) {
+      const cur = queue[head];
+      for (const link of adj[cur]) {
+        const want = signs[cur] * (link.flip ? -1 : 1);
+        if (signs[link.to] === 0) { signs[link.to] = want; queue.push(link.to); }
+        else if (signs[link.to] !== want) { conflict = true; break; }
+      }
+      if (conflict) break;
+    }
+    if (!conflict && queue.length === faceCount) {
+      const flipped = new Uint32Array(faces);
+      for (let fi = 0; fi < faceCount; fi++) {
+        if (signs[fi] < 0) {
+          const t = flipped[fi * 3 + 1];
+          flipped[fi * 3 + 1] = flipped[fi * 3 + 2];
+          flipped[fi * 3 + 2] = t;
+          repairedFaces++;
+        }
+      }
+      if (repairedFaces > 0) {
+        faces = flipped;
+        closed = rebuildEdges();
+      }
     }
   }
-  const edges = [...edgeMap.values()];
-  let openEdges = 0, nonManifoldEdges = 0, inconsistentEdges = 0;
-  for (const edge of edges) {
-    if (edge.uses.length === 1) openEdges++;
-    else if (edge.uses.length > 2) nonManifoldEdges++;
-    else if (edge.uses[0].dir === edge.uses[1].dir) inconsistentEdges++;
+  if (closed) {
+    let volume = 0;
+    for (let fi = 0; fi < faces.length / 3; fi++) {
+      const a = verts[faces[fi * 3]], b = verts[faces[fi * 3 + 1]], c = verts[faces[fi * 3 + 2]];
+      volume += dot(a, cross(b, c)) / 6;
+    }
+    if (volume < 0) {
+      for (let fi = 0; fi < faces.length / 3; fi++) {
+        const t = faces[fi * 3 + 1];
+        faces[fi * 3 + 1] = faces[fi * 3 + 2];
+        faces[fi * 3 + 2] = t;
+      }
+      invertedCorrected = true;
+      closed = rebuildEdges();
+    }
   }
-  const closed = openEdges === 0 && nonManifoldEdges === 0 && inconsistentEdges === 0;
 
   return {
     verts,
@@ -130,13 +235,15 @@ export function buildMeshTopology(raw) {
     edgeKey,
     closed,
     stats: {
-      triangles: faceCount,
+      triangles: faces.length / 3,
       vertices: verts.length,
       edges: edges.length,
       dropped,
       openEdges,
       nonManifoldEdges,
       inconsistentEdges,
+      repairedFaces,
+      invertedCorrected,
     },
   };
 }

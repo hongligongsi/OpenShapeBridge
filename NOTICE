@@ -25,9 +25,23 @@ Open CASCADE Technology 声明
 随包附带的其它第三方运行期 DLL（freeimage、freetype、ffmpeg 等）的许可证
 与分发义务见 docs/third-party-notices.md。
 
+openNURBS 声明
+---------------
+本软件的 Rhino 3DM 读取能力由 Robert McNeel & Associates 的 openNURBS Toolkit
+（v9.2）提供，依据 openNURBS License（MIT 风格宽松许可）使用，许可证全文见
+licenses/opennurbs-LICENSE.txt，其中亦包含其自带 zlib 的许可条款。
+
+Go 版通过 CGO 静态链接由 scripts/build-opennurbs.ps1 在本机编出的 libopennurbs.a；
+源码与静态库不随本仓库分发。编译时通过兼容头文件补齐 MinGW 缺失的 MSVC 胶水函数，
+并对 opennurbs_internal_defines.h 做 1 行 MSVC 私有预处理语法替换，除此之外未改动源码。
+详细归属与再分发说明见 docs/third-party-notices.md 第 4 节。
+tests/fixtures/opennurbs/ 下的 .3dm 测试样本取自 openNURBS 仓库自带 example_files，
+按同一许可随项目分发。
+
 商标与认证声明
 ---------------
-"OpenShapeBridge" 为本项目名称；SolidWorks、Creo、NX、Parasolid、JT、ACIS、
+"OpenShapeBridge" 为本项目名称；Rhino / Rhinoceros 为 Robert McNeel & Associates 的商标；
+SolidWorks、Creo、NX、Parasolid、JT、ACIS、
 DATKIT CrossManager 等均为各自权利人的商标或产品名称，本软件与之无隶属关系。
 本软件当前未取得 ISO/IEC 27001 或 ISO/IEC 27701 认证，详见
 compliance/certificate.json 与 docs/compliance-self-assessment.md。

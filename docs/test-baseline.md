@@ -56,8 +56,10 @@
 
 ## 4. 自动化测试汇总
 
-- `npm test`：24/24 通过（引擎 + API）
-- `npm run e2e`：24/24 通过（真实浏览器，含截图 `screenshots/`）
+- `npm test`：25/25 通过（引擎 + API）
+- `npm run e2e`：30/30 通过（真实浏览器，含截图 `screenshots/`）
+- `npm run test:go`：`go test ./...` 全部通过（引擎单测 + 接口回归）
+- `npm run acceptance`：12/12 通过（代表性样本验收）
 
 ## 5. 待确认的测试基线（需求 §18.5）
 
@@ -71,10 +73,11 @@
 
 | 项目 | 实测值 |
 | --- | --- |
-| 后端形态 | 纯 Go 单二进制 `go-backend/dist/OpenShapeBridge.exe`（8.44 MB，前端已内嵌） |
-| 工具链 | Go 1.27.5 + MinGW-w64 (UCRT) g++ 16.2.0，CGO 链接 OpenCascade 7.9.3（MSYS2 UCRT 构建） |
-| 运行期依赖 | `go-backend/dist/` 同级 139 个 DLL（约 200 MB），由 `scripts/assemble-runtime.py` 按导入闭包裁剪 |
-| 引擎单测 | `go test ./internal/engine` 全部通过：STL 解析/单位、封闭与开放网格写出、OCCT 回读 Go 写出的实体、OCCT 读取 IGES 并写出 STEP |
+| 后端形态 | 纯 Go 单二进制 `go-backend/dist/OpenShapeBridge.exe`（15.16 MB，前端已内嵌；含静态链接的 openNURBS） |
+| 工具链 | Go 1.27.5 + MinGW-w64 (UCRT) g++ 16.2.0，CGO 链接 OpenCascade 7.9.3（MSYS2 UCRT 构建）与 openNURBS v9.2 静态库 |
+| 运行期依赖 | `go-backend/dist/` 同级 139 个 DLL（约 200 MB），由 `scripts/assemble-runtime.py` 按导入闭包裁剪；openNURBS 为静态链接，不增加运行期 DLL |
+| 引擎单测 | `go test ./internal/engine` 全部通过：STL 解析/单位、封闭与开放网格写出、网格修复准确率回归、OCCT 回读 Go 写出的实体、OCCT 读取 IGES 并写出 STEP、4 个官方 Rhino 3DM 样本的内置解码与错误码 |
+| 内置 3DM 解码 | `tests/fixtures/opennurbs/` 覆盖 B-rep / 挤出 / 网格 / SubD 四类几何；转换结果经 OCCT 回读校验，单位统一换算为 mm |
 | 接口回归 | `go test ./internal/server` 全部通过（含真实子进程转换，见 `docs/go-backend.md` 第 4 节清单） |
 | 浏览器端到端 | `node scripts/e2e.mjs` 默认拉起 Go 版：24/24 通过，截图已更新至 `screenshots/` |
 | STL 齿轮样本 | 576 面、封闭实体、下载 STEP 约 872 KB，与 Node 版输出结构一致 |

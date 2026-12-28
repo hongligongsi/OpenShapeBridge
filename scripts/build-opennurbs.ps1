@@ -38,7 +38,11 @@ $objects = [Collections.Generic.List[string]]::new()
 $defines = @("-DON_COMPILING_OPENNURBS", "-DON_RUNTIME_WIN", "-DON_COMPILER_MSC", "-DON_CMAKE_BUILD", "-DWIN64", "-DUNICODE", "-D_UNICODE", "-DNOMINMAX", "-D_M_X64")
 foreach ($file in $sources) {
   $obj = Join-Path $objectDir ($file.BaseName + ".o")
-  & $gxx -std=gnu++17 -O2 -DNDEBUG -D_CRT_SECURE_NO_WARNINGS @defines "-include" $compat "-I$source" -c $file.FullName -o $obj
+  # -fno-strict-aliasing 是必需的：openNURBS 大量使用 (ON_3dVector*)&x 这类把 double 成员
+  # 当作 3D 向量 reinterpret 的类型双关写法（如 ON_PlaneEquation::Create）。MSVC 不做严格别名
+  # 优化所以没问题，但 GCC 16 在 -O2 下会据此把 z 的写入优化掉，导致所有平面方程常量变成 0，
+  # 进而 ON_RevSurface / ON_PlaneSurface 的 GetNurbForm 全部失败。
+  & $gxx -std=gnu++17 -O2 -fno-strict-aliasing -DNDEBUG -D_CRT_SECURE_NO_WARNINGS @defines "-include" $compat "-I$source" -c $file.FullName -o $obj
   if ($LASTEXITCODE -ne 0) { throw "openNURBS compile failed: $($file.Name)" }
   $objects.Add($obj)
 }

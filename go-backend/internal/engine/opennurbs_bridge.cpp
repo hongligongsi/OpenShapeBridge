@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
 // openNURBS 桥接层：读取 Rhino 3DM 文件，转成 OpenCascade 拓扑，再交给
+// （构建说明：静态库需以 -fno-strict-aliasing 编译，见 scripts/build-opennurbs.ps1）
 // occt_bridge.cpp 的 STEP 写出器生成 STEP AP214。
 //
 // 为什么要有这个文件：
@@ -40,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
@@ -233,7 +235,7 @@ bool NurbsForm(const ON_Surface& surface, ON_NurbsSurface& nurbs) {
     nurbs = *native;
     return true;
   }
-  // 同上：先精确，后按模型级公差 1e-6 mm 逼近，避免整张面因解析曲面无法精确转换而丢失。
+  // 先要求精确 NURBS；极少数解析曲面在默认 0 容差下无法表示时，放宽到 1e-6 mm 再试一次。
   if (surface.GetNurbForm(nurbs)) return true;
   return surface.GetNurbForm(nurbs, 1e-6) != 0;
 }

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseStlBuffer } from '../server/engine/stl.mjs';
-import { writeFacetedStep, fmtStepReal } from '../server/engine/step-writer.mjs';
+import { writeFacetedStep, fmtStepReal, buildMeshTopology } from '../server/engine/step-writer.mjs';
 import { verifyStepFile } from '../server/engine/step-verify.mjs';
 import { convertIgesToStep, loadOpenCascade } from '../server/engine/iges.mjs';
 import { resolveBridge, tokenizeCommand } from '../server/engine/bridge.mjs';
@@ -59,7 +59,7 @@ test('格式化 STEP 实数时总带小数点且没有 -0.0', () => {
   assert.equal(fmtStepReal(0), '0.0');
   assert.equal(fmtStepReal(-0.00000000001), '0.0');
   assert.equal(fmtStepReal(12), '12.0');
-  assert.equal(fmtStepReal(1.23456789), '1.234568');
+  assert.equal(fmtStepReal(1.23456789), '1.23456789');
   assert.equal(fmtStepReal(-3.5), '-3.5');
 });
 
@@ -206,4 +206,39 @@ test('桥接配置解析：默认未接入，自定义模板需要 {input} 与 {
   const cm = resolveBridge({ CX_CROSSMANAGER_CMD: path.join(TMP, 'missing.exe') });
   assert.equal(cm.configured, false);
   assert.match(cm.detail, /缺少/);
+});
+
+test('网格准确率：噪声焊点、翻反面修复与朝外法向', () => {
+  const size = 10;
+  const tol = size * Math.sqrt(3) * 5e-7;
+  // 构造边长 10 的封闭立方体（12 面），并给同一几何点施加跨量化格边界的抖动。
+  const v = [
+    [0, 0, 0], [size, 0, 0], [size, size, 0], [0, size, 0],
+    [0, 0, size], [size, 0, size], [size, size, size], [0, size, size],
+  ];
+  const quad = (a, b, c, d) => [v[a], v[b], v[c], v[a], v[c], v[d]].flat();
+  const cube = [
+    ...quad(0, 3, 2, 1), ...quad(4, 5, 6, 7),
+    ...quad(0, 1, 5, 4), ...quad(1, 2, 6, 5),
+    ...quad(2, 3, 7, 6), ...quad(3, 0, 4, 7),
+  ];
+  const noisy = cube.map((val, i) => {
+    const axis = i % 3;
+    const sign = Math.floor(i / 3) % 2 === 0 ? -1 : 1;
+    return val + sign * tol * (axis === 0 ? 0.45 : axis === 1 ? -0.4 : 0.35);
+  });
+  const mesh = buildMeshTopology(Float64Array.from(noisy));
+  assert.equal(mesh.closed, true);
+  assert.equal(mesh.stats.vertices, 8);
+  assert.equal(mesh.stats.openEdges, 0);
+
+  // 翻反一个三角面后应自动修复为一致朝外实体
+  const flipped = Float64Array.from(cube);
+  [flipped[3], flipped[6]] = [flipped[6], flipped[3]];
+  [flipped[4], flipped[7]] = [flipped[7], flipped[4]];
+  [flipped[5], flipped[8]] = [flipped[8], flipped[5]];
+  const repaired = buildMeshTopology(flipped);
+  assert.equal(repaired.closed, true);
+  assert.equal(repaired.stats.inconsistentEdges, 0);
+  assert.equal(repaired.stats.repairedFaces > 0, true);
 });

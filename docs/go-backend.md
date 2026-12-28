@@ -65,8 +65,31 @@ npm run build:go   # 镜像 webdist 并编译 go-backend\dist\OpenShapeBridge.ex
 | Go 1.22+ | `GO_EXE` | 默认取 PATH 中的 `go` |
 | OpenCascade 7.9 开发包 | `OCCT_ROOT` | 需含 `include/opencascade` 与 `lib/libTK*.dll.a`（MSYS2 UCRT 包 `mingw-w64-ucrt-x86_64-opencascade`） |
 | MinGW-w64 (UCRT) | `MINGW_BIN` | 提供 `g++` 与链接器 |
+| openNURBS 源码 | `OPENNURBS_SOURCE` | `opennurbs.h` 所在目录，默认 `~/.workbuddy/binaries/opennurbs/src`（仓库外，由构建脚本按需克隆） |
+| openNURBS 静态库 | `OPENNURBS_LIB` | 默认 `~/.workbuddy/binaries/opennurbs/build-mingw-ucrt/libopennurbs.a` |
 
-脚本只把数据交换相关的 `libTK*.dll.a` 编进链接组，并排除 Draw/可视化/测试模块。
+脚本只把数据交换相关的 `libTK*.dll.a` 编进链接组，并排除 Draw/可视化/测试模块；
+openNURBS 静态库与这些导入库一起放进 `-Wl,--start-group / --end-group`，避免静态库之间的循环依赖。
+
+### 内置 3DM 解码（openNURBS）
+
+首次构建时若 `OPENNURBS_LIB` 不存在，`scripts/build-go.ps1` 会自动调用 `scripts/build-opennurbs.ps1`：
+
+- 源码与静态库都放在仓库外的工具链目录（与 OCCT、MinGW 同级），**不把第三方源码塞进仓库**；
+  仓库内只保留 `go-backend/third_party/opennurbs/opennurbs_mingw_compat.h` 兼容头。
+- MinGW 下走「静态库」分支：定义 `ON_COMPILING_OPENNURBS` / `ON_RUNTIME_WIN` / `ON_COMPILER_MSC` 等宏，
+  排除平台专属图形后端，编入自带的 zlib（`Z_PREFIX` 把符号加 `z_` 前缀，避免与 OCCT 冲突）。
+- 兼容头补齐 MinGW 缺失的 MSVC 胶水函数；构建脚本另对 `opennurbs_internal_defines.h` 做
+  **1 行** MSVC 私有预处理语法（`L#c`）替换，除此之外不改动第三方源码。
+- 编译必须带 `-fno-strict-aliasing`：openNURBS 大量使用 `(ON_3dVector*)&x` 式类型双关，
+  GCC 16 在 `-O2` 下会据此把平面方程的写入优化掉，导致 `ON_RevSurface` / `ON_PlaneSurface`
+  的 `GetNurbForm` 全部失败。该开关同时写在 `build-opennurbs.ps1`、`build-go.ps1` 与 `test-go.ps1`，
+  三处必须保持一致。
+- 构建成功后把 openNURBS 的 `LICENSE` 复制到 `licenses/opennurbs-LICENSE.txt`。
+
+`go-backend/internal/engine/opennurbs_bridge.cpp` 负责读取 `ONX_Model` 并把 B-rep、挤出体、
+曲面、网格、块实例与 SubD 极限曲面逐类转成 OpenCascade 拓扑，再复用同一套 STEP AP214 写出器；
+Go 侧入口是 `occt.go` 的 `OpenNURBSThreeDMToStep`。
 
 ### 运行期 DLL
 
@@ -84,8 +107,10 @@ npm run test:go    # scripts/test-go.ps1：go test ./...（引擎单测 + 接口
 npm run e2e        # 浏览器端到端（默认拉起 Go 版；E2E_SERVER=node 切回 Node 版）
 ```
 
-- 引擎单测：STL 解析与单位、封闭/开放网格的 STEP 写出、SHA-256、OCCT 回读 Go 写出的实体、
-  OCCT 读取 IGES 并写出 STEP。
+- 引擎单测：STL 解析与单位、封闭/开放网格的 STEP 写出、SHA-256、网格修复准确率回归、
+  OCCT 回读 Go 写出的实体、OCCT 读取 IGES 并写出 STEP、以及
+  `threedm_test.go` 用 `tests/fixtures/opennurbs/` 下 4 个官方 Rhino 样例
+  （B-rep / 挤出 / 网格 / SubD）验证内置 3DM 解码与错误码。
 - 接口回归：基础接口与安全头、内嵌首页、Host 白名单、空文件/不支持格式/超 200 MB 拒绝、
   STL 全流程、IGES 全流程、原生格式桥接提示、自定义桥接命令、隐私姿态、删除上传、
   英寸换算、取消排队任务、ZIP 导入与加密/嵌套拒绝、定位与彻底清除。

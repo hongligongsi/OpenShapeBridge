@@ -21,7 +21,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $dist "OpenShapeBridge.exe"))) {
 $env:PATH = "$dist;$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
 # CGO 编译参数必须与 scripts/build-go.ps1 完全一致：openNURBS 的宏决定类内存布局。
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17"
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |

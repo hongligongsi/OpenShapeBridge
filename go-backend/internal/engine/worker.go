@@ -221,7 +221,10 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 				"degenerateDropped": written.Mesh.Dropped,
 				"openEdges":         written.Mesh.OpenEdges,
 				"nonManifoldEdges":  written.Mesh.NonManifoldEdges,
+				"repairedFaces":     written.Mesh.RepairedFaces,
+				"invertedCorrected": written.Mesh.InvertedCorrected,
 			},
+			"kernelCheck": kernelCheck,
 			"coplanar": written.Coplanar,
 			"outputStats": map[string]any{
 				"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation,

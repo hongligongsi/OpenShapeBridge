@@ -25,7 +25,7 @@
 
 | 输入格式 | 扩展名 | 引擎 | 默认输出 | 说明 |
 | --- | --- | --- | --- | --- |
-| STL | `.stl` | 内置流式网格转 B-Rep 引擎 | `.stp` (STEP AP214) | 支持二进制与 ASCII；自动焊点、重建边拓扑、共面三角面合并、判定封闭流形 |
+| STL | `.stl` | 内置流式网格转 B-Rep 引擎 | `.stp` (STEP AP214) | 支持二进制与 ASCII；容差感知焊点与质心化坐标、剔除细长退化面、修复少量反向面与朝内法向、重建边拓扑、共面三角面合并、判定封闭流形 |
 | IGES / IGS | `.igs`, `.iges` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 离线读取 IGES 并写回 STEP，无需 Node / WASM |
 | STEP / STP | `.step`, `.stp` | OpenCascade 7.9（CGO 直连本机动态库） | `.stp` (STEP AP214) | 读取后按 AP214 规范化重写，几何不变，顺带校验结构 |
 | SLDPRT / SLDASM | `.sldprt`, `.sldasm` | 本机桥接引擎 | `.stp` | 需已授权的 CrossManager Advanced 或自定义命令 |

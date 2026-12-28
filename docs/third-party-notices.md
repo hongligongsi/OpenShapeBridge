@@ -21,6 +21,8 @@
 | 7zip-bin | 5.2.0 | MIT | npm / github.com/7zip-bin | 随包提供本机 `7za` 二进制，用于 ZIP / 7Z 解包 | 无 | `licenses/7zip-bin-LICENSE.txt` |
 | node-unrar-js | 2.0.2 | MIT（封装层）；内含 unrar C++ 源码编出的 WASM | npm / github.com/YuJianrong/node-unrar.js | RAR 压缩包只读解压 | 无 | `licenses/node-unrar-js-LICENSE.md` |
 | OpenCascade（Go 版，CGO 动态库） | 7.9.3（MSYS2 UCRT 构建） | LGPL-2.1 + Open CASCADE Exception 1.0 | MSYS2 `mingw-w64-ucrt-x86_64-opencascade` | Go 版 `go-backend/dist` 下的 `libTK*.dll`：IGES→STEP 与 STEP 回读校验 | 无（仅按需复制动态库，未修改二进制） | `server/engine/vendor/OPEN_CASCADE_JS_LICENSE.txt`、`OPEN_CASCADE_EXCEPTION.txt` |
+| openNURBS（Go 版，CGO 静态库） | v9.2（McNeel 官方 tag） | openNURBS License（MIT 风格宽松许可，无 copyleft 义务） | github.com/mcneel/opennurbs | 内置 Rhino 3DM 解码：NURBS / B-rep / 挤出 / 网格 / 块实例 / SubD 转 OCCT 拓扑与 STEP AP214 | 源码与静态库不入库；编译时使用 `go-backend/third_party/opennurbs/opennurbs_mingw_compat.h` 兼容头，并对 `opennurbs_internal_defines.h` 做 1 行 MSVC 私有预处理语法替换 | `licenses/opennurbs-LICENSE.txt` |
+| openNURBS 自带 zlib | 随 openNURBS v9.2 | zlib License | openNURBS 仓库 `zlib/` | 3DM 解压，随 `libopennurbs.a` 一起静态链接 | 仅以 `Z_PREFIX` / `MY_ZCALLOC` 编译选项重编，无源码改动 | `licenses/opennurbs-LICENSE.txt`（含 zlib 条款说明） |
 | OpenCascade 运行期传递依赖 | 随 MSYS2 仓库快照 | 各自上游许可证（含 LGPL-2.1、GPL-2.0-or-later、BSD、MIT、zlib 等） | MSYS2 UCRT64 仓库（`repo.msys2.org/mingw/ucrt64`） | Go 版 `go-backend/dist` 下与 OCCT 同目录的 DLL（如 freeimage、freetype、ffmpeg/x264/x265、tbb 等，由 `scripts/assemble-runtime.py` 按导入表裁剪） | 无 | 各上游包的许可证随 MSYS2 包分发，再分发前需逐项复核 |
 | Go 标准库 | 1.22+（本项目用 1.27.5 构建） | BSD-3-Clause | go.dev | Go 版后端运行时与 HTTP/SSE/压缩包等实现 | 无 | https://go.dev/LICENSE |
 
@@ -54,11 +56,31 @@
 
 ---
 
-## 4. 发布前合规检查清单
+## 4. openNURBS 归属与再分发说明
+
+Go 版内置 3DM 解码使用 Robert McNeel & Associates 的 openNURBS Toolkit（v9.2）。
+按 `licenses/opennurbs-LICENSE.txt`（含其自带 zlib 的条款）：
+
+1. 该许可为 MIT 风格宽松许可、无 copyleft 义务：允许商用、修改与再分发，
+   前提是保留版权与「按现状提供、不作担保」声明；本项目在 `NOTICE` 与本节中保留归属声明。
+2. 源码与静态库 `libopennurbs.a` 不随仓库分发，由 `scripts/build-opennurbs.ps1` 在
+   本机工具链目录按需拉取与编译；发布包内只有最终可执行文件及其链接进来的目标代码。
+3. 源码未被改动：仅通过 `-include` 注入 `go-backend/third_party/opennurbs/opennurbs_mingw_compat.h`
+   兼容头补齐 MinGW 缺失的 MSVC 胶水函数，并把 `opennurbs_internal_defines.h` 中
+   1 行 MSVC 私有预处理语法 `L#c` 替换为 MinGW 可接受的形式；编译选项增加
+   `-fno-strict-aliasing`（避免 GCC 严格别名优化误编译 openNURBS 的类型双关代码）。
+4. `tests/fixtures/opennurbs/` 下 4 个 `.3dm` 样本取自 openNURBS 仓库自带的
+   `example_files`，用于自动化回归测试；按同一许可随项目分发，归属见上。
+5. 「Rhino」「Rhinoceros」为 Robert McNeel & Associates 的商标，本项目与之无隶属关系。
+
+---
+
+## 5. 发布前合规检查清单
 
 - [x] 项目自身许可证文件 `LICENSE`（Apache-2.0）与 `NOTICE`
 - [x] 直接运行时依赖第三方许可证文本集中在 `licenses/`
 - [x] OCCT 的 LGPL 2.1 与 Open CASCADE Exception 文本及归属声明
+- [x] openNURBS 许可文本（`licenses/opennurbs-LICENSE.txt`）与归属、修改记录
 - [x] `opencascade.cjs` 的修改记录
 - [x] 商业 CAD 桥接引擎（CrossManager 等）明确为外部可选组件，不随包分发、不破解
 - [ ] 实际发布仓库/安装包中再次核对完整依赖树（含传递依赖）的许可证文本
