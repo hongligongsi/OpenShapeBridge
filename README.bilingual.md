@@ -157,6 +157,17 @@ npm run dev          # Vite：http://127.0.0.1:5173，/api 代理到 127.0.0.1:5
 
 `npm run start:node` 可单独启动 Node 版后端做对照。
 
+### 4.5 Docker 服务器部署
+
+把 Go 完整链路（OCCT + openNURBS 内置）部署到 Linux 服务器供团队或公网访问：
+
+```bash
+echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT 7.9.3）
+```
+
+浏览器打开 `http://<服务器>:5178`，输入 `.env` 里的令牌登录。此时隐私模型如实切换为「文件仅上传到你的服务器处理」，界面文案同步变化；公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`。完整指南（环境变量、备份升级、已知限制）见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
+
 ## 5. 使用说明
 
 > 界面文案目前为简体中文，下文在按钮与栏目名称后的括号内给出英文释义。

@@ -53,6 +53,7 @@ import {
 import { collectDroppedFiles, readDroppedEntries } from '../lib/drop';
 import { extOf, formatBytes, formatDuration, quickBinaryStlTriangles, stripExt, triggerDownload } from '../lib/format';
 import { downloadOutputsAsZip } from '../lib/zip';
+import { privacyCopy } from '../lib/deploy';
 import type { FormatInfo, FormatKey, Job, JobError, OutputFormatInfo, OutputFormatKey, RejectedFile, WorkbenchItem as WorkItem } from '../types';
 
 /** 由能力表解析当前输出格式对应的扩展名，供队列展示与打包下载使用。能力表未就绪时回落到 stp。 */
@@ -933,11 +934,14 @@ export function Workbench() {
     <div className="page workbench">
       <section className="hero">
         <div className="hero__copy">
-          <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> 本地优先 · 零上传</div>
+          <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> {privacyCopy(caps?.deployMode).hero}</div>
           <h1 className="hero__title">把三维模型，<br />转成需要的 <span className="hero__accent">格式</span>。</h1>
           <p className="hero__lede">
             可选 STP、IGES、STL、WRL、DXF 内置直接输出，X_T、SAT、3DM、C4D 经本机授权桥接输出；
-            输入支持 STL、IGES/IGS、STEP/STP 与原生 CAD。解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。
+            输入支持 STL、IGES/IGS、STEP/STP 与原生 CAD。
+            {caps?.deployMode === 'server'
+              ? '解析、重建拓扑与写出文件全部在你的服务器上完成，模型不会转发到其他网络。'
+              : '解析、重建拓扑与写出文件全部在这台电脑上完成，模型不会离开本机。'}
           </p>
           <div className="hero__chips">
             <span className="chip"><Gauge size={14} /> 单文件 ≤ {limits.maxFileMB} MB，越大越慢</span>

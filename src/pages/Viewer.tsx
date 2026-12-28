@@ -26,6 +26,7 @@ import type { ViewerMode, ViewerSource, ViewerStats } from '../components/Viewer
 import { collectDroppedFiles, readDroppedEntries } from '../lib/drop';
 import { extOf, formatBytes, formatTone } from '../lib/format';
 import { ApiError, fetchPreview, fetchRawFile, uploadArchiveWithProgress, uploadFileWithProgress } from '../lib/api';
+import { privacyCopy } from '../lib/deploy';
 import type { Capabilities, FormatInfo, FormatKey, RejectedFile } from '../types';
 
 // Three.js + 各格式 loader 约 600 KB，只有真正打开查看器页面时才加载。
@@ -362,11 +363,13 @@ export function Viewer() {
     <div className="page viewer-page">
       <section className="hero">
         <div className="hero__copy">
-          <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> 本地优先 · 零上传</div>
+          <div className="eyebrow"><span className="eyebrow__dot" aria-hidden="true" /> {privacyCopy(caps?.deployMode).hero}</div>
           <h1 className="hero__title">3D 模型 / 2D 图纸，<br /><span className="hero__accent">直接查看</span>。</h1>
           <p className="hero__lede">
-            点击选择或拖入模型与图纸，在本机浏览器与 CAD 内核中解析渲染。无需登录，文件不会离开这台电脑。
-            可直读的格式即时打开；专有 CAD 格式如实标注所需解码器，不伪造预览。
+            {caps?.deployMode === 'server'
+              ? '点击选择或拖入模型与图纸，文件只上传到你的服务器，在服务器的 CAD 内核中解析渲染，按保留期自动清理。'
+              : '点击选择或拖入模型与图纸，在本机浏览器与 CAD 内核中解析渲染。无需登录，文件不会离开这台电脑。'}
+            {' '}可直读的格式即时打开；专有 CAD 格式如实标注所需解码器，不伪造预览。
           </p>
           <div className="hero__chips">
             <span className="chip"><Box size={14} /> 三维模型 + 二维图纸</span>

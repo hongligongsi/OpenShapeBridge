@@ -483,6 +483,9 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 | --- | --- | --- | --- |
 | `PORT` | HTTP 服务端口；被占用时自动顺延 | `5178` | 两版 |
 | `CX_DATA_DIR` | 本地数据目录（uploads / outputs / tmp / history.json） | 可执行文件同级 `.openshapebridge/` | 两版 |
+| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` | `127.0.0.1` | **仅 Go** |
+| `CX_AUTH_TOKEN` | 访问令牌；非空即进入服务器部署模式，除 `/api/health` 外的 API 需携带 `Authorization: Bearer` / `X-Auth-Token` / `?token=` | 未设置 | **仅 Go** |
+| `CX_ALLOWED_HOSTS` | Host 头白名单（逗号分隔，支持 `*` 通配）；空 = 仅本机回环（防 DNS 重绑定） | 空 | **仅 Go** |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | Go：`4000000`；Node：`300000` | 两版 |
 | `CX_RETENTION_HOURS` | 文件保留小时数 | `24` | 两版 |
 | `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时（毫秒） | `180000` | 两版 |

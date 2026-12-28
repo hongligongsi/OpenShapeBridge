@@ -31,12 +31,20 @@ openNURBS 声明
 （v9.2）提供，依据 openNURBS License（MIT 风格宽松许可）使用，许可证全文见
 licenses/opennurbs-LICENSE.txt，其中亦包含其自带 zlib 的许可条款。
 
-Go 版通过 CGO 静态链接由 scripts/build-opennurbs.ps1 在本机编出的 libopennurbs.a；
-源码与静态库不随本仓库分发。编译时通过兼容头文件补齐 MinGW 缺失的 MSVC 胶水函数，
+Go 版通过 CGO 静态链接由 scripts/build-opennurbs.ps1（Windows）或 scripts/build-linux.sh
+（Linux / Docker，走上游 CMake）在本机编出的 libopennurbs.a；
+源码与静态库不随本仓库分发。Windows 编译时通过兼容头文件补齐 MinGW 缺失的 MSVC 胶水函数，
 并对 opennurbs_internal_defines.h 做 1 行 MSVC 私有预处理语法替换，除此之外未改动源码。
-详细归属与再分发说明见 docs/third-party-notices.md 第 4 节。
+详细归属与再分发说明见 docs/third-party-notices.md。
 tests/fixtures/opennurbs/ 下的 .3dm 测试样本取自 openNURBS 仓库自带 example_files，
 按同一许可随项目分发。
+
+Docker 镜像分发
+---------------
+docker/Dockerfile 构建的镜像随附本 NOTICE 与 licenses/ 目录（含 docs/third-party-notices.md）。
+镜像内 OpenCascade 以动态库形式链接（LGPL-2.1 + Open CASCADE Exception 1.0），
+openNURBS 以静态库形式编入二进制（openNURBS License），另含 Debian 基础镜像与
+p7zip 等系统组件，各自许可证见镜像内 /usr/share/doc/*/copyright。
 
 商标与认证声明
 ---------------

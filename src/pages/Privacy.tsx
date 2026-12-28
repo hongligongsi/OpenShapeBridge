@@ -17,6 +17,7 @@ import {
 import { useApp } from '../state/AppContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { formatBytes, formatFullDateTime } from '../lib/format';
+import { privacyCopy } from '../lib/deploy';
 
 /**
  * 隐私与安全页：如实展示本机处理架构、控制项、认证状态与数据保留策略。
@@ -103,14 +104,20 @@ export function Privacy() {
       </header>
 
       <div className="privacy-top">
-        <section className="panel statement-card" aria-label="本机处理声明">
+        <section className="panel statement-card" aria-label="处理声明">
           <div className="statement-card__head">
             <span className="statement-card__icon"><LockKeyhole size={24} strokeWidth={1.9} /></span>
             <div>
-              <h2>本机处理 · 零上传</h2>
+              {/* 随部署模式切换：本地模式是「零上传」承诺；服务器模式如实说明文件仅在部署者的服务器上处理。 */}
+              <h2>{privacyCopy(caps?.deployMode).statementTitle}</h2>
               <p>
-                文件从浏览器直连 <code>127.0.0.1</code> 上的本机服务，解析、转换与下载全部在这台设备内完成。
-                应用不包含任何统计 SDK、远程字体或第三方脚本，也无法把模型发送到外部网络。
+                {caps?.deployMode === 'server' ? (
+                  <>文件从浏览器上传到你部署的这台服务器，解析、转换与下载全部在服务器内完成，按保留期自动清理。</>
+                ) : (
+                  <>文件从浏览器直连 <code>127.0.0.1</code> 上的本机服务，解析、转换与下载全部在这台设备内完成。</>
+                )}
+                {' '}应用不包含任何统计 SDK、远程字体或第三方脚本，也
+                {caps?.deployMode === 'server' ? '不会把模型转发到其他网络' : '无法把模型发送到外部网络'}。
               </p>
             </div>
           </div>

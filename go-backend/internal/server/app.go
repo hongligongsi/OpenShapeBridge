@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -26,7 +27,7 @@ import (
 
 // App 是 HTTP 服务与 SSE 广播的容器。
 //
-// 请求处理链：Handler()（Host 校验 + 安全响应头）→ mux 路由 → 各 handle* 方法。
+// 请求处理链：Handler()（Host 校验 + 访问令牌 + 安全响应头）→ mux 路由 → 各 handle* 方法。
 // 任务状态变化通过 Manager.emit 回调进入 broadcast，再分发给所有 SSE 客户端。
 type App struct {
 	Manager *Manager
@@ -38,16 +39,9 @@ type App struct {
 	clients map[chan []byte]struct{} // 每个已连接的 SSE 客户端一个带缓冲 channel
 }
 
-// isLoopbackHost 判断请求的 Host 头是否指向本机回环地址。
-//
-// 这是防 DNS 重绑定的关键：恶意网页可以把某个域名解析到 127.0.0.1，然后浏览器就会带着那个域名
-// 向本服务发请求；而浏览器对跨域响应有同源限制，攻击者拿不到数据——除非服务自己把 Host 当作无所谓。
-// 只放行 127.0.0.1 / localhost / ::1，其他一律 403。空 Host 也拒绝（HTTP/1.1 必须带 Host）。
-// 兼容 IPv6 字面量 [::1]:port 的写法，以及带端口的 host:port。
-func isLoopbackHost(hostHeader string) bool {
-	if hostHeader == "" {
-		return false
-	}
+// hostOnly 从 Host 头中剥离端口与 IPv6 方括号，返回小写主机名。
+// 兼容 IPv6 字面量 [::1]:port 与 host:port 两种写法。
+func hostOnly(hostHeader string) string {
 	host := strings.ToLower(strings.TrimSpace(hostHeader))
 	if strings.HasPrefix(host, "[") {
 		if end := strings.IndexByte(host, ']'); end > 0 {
@@ -58,7 +52,70 @@ func isLoopbackHost(hostHeader string) bool {
 			host = host[:i]
 		}
 	}
+	return host
+}
+
+// isLoopbackHost 判断请求的 Host 头是否指向本机回环地址。
+//
+// 这是防 DNS 重绑定的关键：恶意网页可以把某个域名解析到 127.0.0.1，然后浏览器就会带着那个域名
+// 向本服务发请求；而浏览器对跨域响应有同源限制，攻击者拿不到数据——除非服务自己把 Host 当作无所谓。
+// 只放行 127.0.0.1 / localhost / ::1，其他一律 403。空 Host 也拒绝（HTTP/1.1 必须带 Host）。
+func isLoopbackHost(hostHeader string) bool {
+	if hostHeader == "" {
+		return false
+	}
+	host := hostOnly(hostHeader)
 	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// hostAllowed 按部署模式校验 Host 头：
+//   - 本地模式（CX_ALLOWED_HOSTS 未配置）：仅本机回环，见 isLoopbackHost；
+//   - 服务器模式（CX_ALLOWED_HOSTS 已配置）：按白名单放行（逗号分隔，支持 * 通配全部）。
+//
+// 空 Host 一律拒绝（HTTP/1.1 必须带 Host）。
+func hostAllowed(hostHeader string) bool {
+	if config.AllowedHosts == "" {
+		return isLoopbackHost(hostHeader)
+	}
+	if hostHeader == "" {
+		return false
+	}
+	host := hostOnly(hostHeader)
+	for _, allowed := range strings.Split(config.AllowedHosts, ",") {
+		a := strings.ToLower(strings.TrimSpace(allowed))
+		if a == "" {
+			continue
+		}
+		if a == "*" || a == host {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenValid 校验请求是否携带正确的访问令牌（服务器模式，config.AuthToken 非空时启用）。
+// 令牌按优先级从三处读取：Authorization: Bearer <token>、X-Auth-Token 头、?token= 查询参数
+// （SSE EventSource 与直接打开的下载链接无法自定义请求头，只能走查询参数）。
+// 比较用 subtle.ConstantTimeCompare，避免时序侧信道。
+func tokenValid(r *http.Request) bool {
+	want := config.AuthToken
+	if want == "" {
+		return true
+	}
+	got := ""
+	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+		got = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	}
+	if got == "" {
+		got = strings.TrimSpace(r.Header.Get("X-Auth-Token"))
+	}
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	if got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // SanitizeUploadName 清洗上传文件名：去掉路径、控制字符与首尾空白，只保留展示名。
@@ -208,12 +265,24 @@ func (a *App) broadcast(event map[string]any) {
 // 注意这里没有 CORS 头：本服务只应被自己的页面访问，任何跨域请求都该被浏览器拦下。
 func (a *App) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 1) Host 校验：只接受本机回环 Host，防 DNS 重绑定与局域网访问。
-		if !isLoopbackHost(r.Host) {
-			writeErrCode(w, http.StatusForbidden, "E_FORBIDDEN_HOST", "仅允许通过本机回环地址访问。", "")
+		// 1) Host 校验：本地模式只接受本机回环 Host（防 DNS 重绑定）；服务器模式按 CX_ALLOWED_HOSTS 白名单放行。
+		if !hostAllowed(r.Host) {
+			writeErrCode(w, http.StatusForbidden, "E_FORBIDDEN_HOST", "该 Host 不在允许列表内。", "")
 			return
 		}
-		// 2) 安全响应头：CSP 限制在同源，禁止任何外部连接与内联脚本。
+		// 2) 访问令牌（服务器模式）：设置了 CX_AUTH_TOKEN 时，除健康检查外的全部 API 需携带正确令牌。
+		//    静态页面不拦（登录页需要先加载），敏感数据一律只在 API 后面。
+		if config.AuthToken != "" && strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" {
+			if r.Header.Get("Authorization") == "" && r.Header.Get("X-Auth-Token") == "" && r.URL.Query().Get("token") == "" {
+				writeErrCode(w, http.StatusUnauthorized, "E_AUTH_REQUIRED", "需要访问令牌。", "请输入部署者提供的访问令牌。")
+				return
+			}
+			if !tokenValid(r) {
+				writeErrCode(w, http.StatusUnauthorized, "E_AUTH_INVALID", "访问令牌不正确。", "")
+				return
+			}
+		}
+		// 3) 安全响应头：CSP 限制在同源，禁止任何外部连接与内联脚本。
 		h := w.Header()
 		h.Set("Content-Security-Policy", strings.Join([]string{
 			"default-src 'self'",
@@ -320,6 +389,10 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "app": map[string]any{"name": config.AppName, "version": config.AppVersion},
+		// 部署模式：local = 本机回环零上传；server = 需访问令牌、文件仅在部署者的服务器上处理。
+		// 前端据此渲染登录门与隐私文案（见 src/lib/deploy.ts）。
+		"authRequired": config.AuthToken != "",
+		"deployMode":   config.DeployMode(),
 		"limits": map[string]any{
 			"maxFileMB": config.MaxFileMB, "maxFileBytes": config.MaxFileBytes,
 			"largeFileMB": config.LargeFileMB, "maxStlTriangles": config.MaxSTLTriangles,

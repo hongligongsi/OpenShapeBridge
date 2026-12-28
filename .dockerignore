@@ -1,0 +1,15 @@
+# Docker 构建上下文裁剪（docker/Dockerfile 的 build context 是仓库根）。
+# 只保留源码与构建所需文件，避免把 .git、依赖目录与本地产物发给 dockerd。
+.git
+.gitignore
+.workbuddy
+.toolchain
+node_modules
+dist
+go-backend/dist
+screenshots
+tests
+compliance
+*.log
+start-openshapebridge.bat
+需求文档.md

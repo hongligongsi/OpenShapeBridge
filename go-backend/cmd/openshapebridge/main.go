@@ -35,6 +35,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 安全策略：监听非回环地址（0.0.0.0 等，即服务器 / 容器部署）时，
+	// 必须显式设置 CX_AUTH_TOKEN 访问令牌，否则拒绝启动——公网裸奔是不可接受的默认值。
+	if !config.IsLoopbackBind() && config.AuthToken == "" {
+		fmt.Fprintln(os.Stderr, "安全策略：监听非回环地址（如 0.0.0.0）时必须设置 CX_AUTH_TOKEN 访问令牌。")
+		fmt.Fprintln(os.Stderr, "示例：CX_AUTH_TOKEN=$(openssl rand -hex 32) CX_HOST=0.0.0.0 ./OpenShapeBridge")
+		os.Exit(1)
+	}
+
 	port := config.Port()
 	var listener net.Listener
 	for attempt := 0; attempt < 12; attempt++ {
@@ -56,12 +64,20 @@ func main() {
 		// 不做全局 WriteTimeout，避免大文件下载被提前截断。
 	}
 	bridge := engine.ResolveBridge()
+	// 隐私文案随部署模式切换：本地模式是「零上传」承诺；服务器模式如实说明文件上传到部署者的服务器。
+	privacy := "仅本机回环 · 零上传 · 零遥测"
+	if config.DeployMode() == "server" {
+		privacy = "服务器部署 · 文件仅在本服务器处理 · 按保留期自动清理 · 零遥测"
+	}
 	fmt.Printf("\n  OpenShapeBridge %s 已就绪\n", config.AppVersion)
 	fmt.Printf("  地址:        http://%s:%d\n", config.Host, port)
 	fmt.Printf("  数据目录:    %s\n", config.DataDir())
 	fmt.Printf("  保留策略:    %.0f 小时（成功即删除输入副本）\n", config.RetentionHours)
 	fmt.Printf("  原生桥接:    %s\n", bridge.Label)
-	fmt.Printf("  隐私策略:    仅本机回环 · 零上传 · 零遥测\n\n")
+	if config.AuthToken != "" {
+		fmt.Printf("  访问令牌:    已启用（CX_AUTH_TOKEN）\n")
+	}
+	fmt.Printf("  隐私策略:    %s\n\n", privacy)
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)

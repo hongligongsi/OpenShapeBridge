@@ -4,6 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { ToastViewport } from './components/ToastViewport';
 import { BrandMark } from './components/BrandMark';
+import { LoginGate } from './components/LoginGate';
 import { Workbench } from './pages/Workbench';
 import { Viewer } from './pages/Viewer';
 import { HistoryPage } from './pages/History';
@@ -36,7 +37,12 @@ function ScrollToTop() {
  * 注意 <App> 本身不包 <AppProvider>：那在 main.tsx 里。这里假定 useApp() 总能拿到上下文。
  */
 export function App() {
-  const { caps, capsError } = useApp();
+  const { caps, capsError, authNeeded } = useApp();
+
+  // 服务器模式未登录（或令牌错误）：显示登录门，而不是「无法连接本机服务」错误页。
+  if (!caps && authNeeded) {
+    return <LoginGate error={capsError} />;
+  }
 
   // 启动阶段读取能力信息；若失败则给出可重试的说明页。
   if (!caps) {

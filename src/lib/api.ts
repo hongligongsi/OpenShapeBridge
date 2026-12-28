@@ -1,4 +1,5 @@
 import type { Capabilities, FileRecord, Job, Posture, QueueState } from '../types';
+import { authHeaders } from './deploy';
 
 /** 带稳定错误码的接口异常，便于界面区分“桥接未接入”“超过 200 MB”等情况。 */
 export class ApiError extends Error {
@@ -28,7 +29,11 @@ export class ApiError extends Error {
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    // 服务器模式（CX_AUTH_TOKEN）下统一附带 Authorization 头；本地模式 authHeaders() 返回空对象。
+    response = await fetch(url, {
+      ...init,
+      headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+    });
   } catch {
     throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '重新启动 OpenShapeBridge 后重试。', 0);
   }
@@ -84,6 +89,8 @@ export function uploadFileWithProgress(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/files?name=${encodeURIComponent(file.name)}`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    // 服务器模式下附带访问令牌（本地模式为空，行为不变）。
+    for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };
@@ -126,6 +133,8 @@ export function uploadArchiveWithProgress(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/archive?name=${encodeURIComponent(file.name)}`);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    // 服务器模式下附带访问令牌（本地模式为空，行为不变）。
+    for (const [k, v] of Object.entries(authHeaders())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(event.loaded, event.total);
     };
@@ -210,7 +219,7 @@ async function binaryError(response: Response): Promise<ApiError> {
 export async function fetchRawFile(fileId: string): Promise<ArrayBuffer> {
   let response: Response;
   try {
-    response = await fetch(`/api/files/${fileId}/raw`, { cache: 'no-store' });
+    response = await fetch(`/api/files/${fileId}/raw`, { cache: 'no-store', headers: authHeaders() });
   } catch {
     throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
   }
@@ -225,7 +234,7 @@ export async function fetchRawFile(fileId: string): Promise<ArrayBuffer> {
 export async function fetchPreview(fileId: string): Promise<PreviewPayload> {
   let response: Response;
   try {
-    response = await fetch(`/api/preview?fileId=${encodeURIComponent(fileId)}`, { cache: 'no-store' });
+    response = await fetch(`/api/preview?fileId=${encodeURIComponent(fileId)}`, { cache: 'no-store', headers: authHeaders() });
   } catch {
     throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
   }

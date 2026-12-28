@@ -1,13 +1,16 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutGrid, Eye, History, ShieldCheck, Lock } from 'lucide-react';
+import { LayoutGrid, Eye, History, ShieldCheck, Lock, LogOut } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { useApp } from '../state/AppContext';
+import { clearToken, getToken, privacyCopy } from '../lib/deploy';
 
-/** 左侧导航：安静、克制，只保留三个主入口与一块“本机处理”信任提示。 */
+/** 左侧导航：安静、克制，只保留三个主入口与一块随部署模式切换的信任提示。 */
 export function Sidebar() {
   const { caps, connected, queue } = useApp();
   const version = caps?.app.version || '1.0.0';
   const busy = queue.converting > 0 || queue.queued > 0;
+  const privacy = privacyCopy(caps?.deployMode);
+  const showLogout = caps?.deployMode === 'server' && getToken() !== '';
 
   return (
     <aside className="sidebar">
@@ -45,9 +48,18 @@ export function Sidebar() {
       <div className="sidebar__trust" aria-label="隐私状态">
         <div className="sidebar__trust-head">
           <span className="trust-icon"><Lock size={14} strokeWidth={2.2} /></span>
-          <span>本机处理 · 零上传</span>
+          <span>{privacy.badge}</span>
         </div>
-        <p>模型只在这台设备上完成转换与查看，不经过任何云端服务器。</p>
+        <p>{privacy.badgeDesc}</p>
+        {showLogout ? (
+          <button
+            type="button"
+            className="button button--ghost sidebar__logout"
+            onClick={() => { clearToken(); window.location.reload(); }}
+          >
+            <LogOut size={13} /> 退出登录
+          </button>
+        ) : null}
         <div className="sidebar__trust-meta">
           <span className={`live-dot ${connected ? 'is-on' : ''}`} />
           <span>{connected ? '本地服务已连接' : '正在连接本地服务'}</span>

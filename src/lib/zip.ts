@@ -54,6 +54,8 @@ function dosDateTime(date: Date): { time: number; date: number } {
 const encoder = new TextEncoder();
 
 /** ZIP 里的一个条目：文件名（可含中文）与原始字节。 */
+import { authHeaders } from './deploy';
+
 export interface ZipEntry {
   name: string;
   data: Uint8Array;
@@ -154,7 +156,7 @@ export async function downloadOutputsAsZip(items: { name: string; url: string }[
   const entries: ZipEntry[] = [];
   const used = new Set<string>();
   for (const item of items) {
-    const response = await fetch(item.url);
+    const response = await fetch(item.url, { headers: authHeaders() });
     if (!response.ok) throw new Error(`读取「${item.name}」的输出失败（HTTP ${response.status}）`);
     const data = new Uint8Array(await response.arrayBuffer());
     // 避免同名文件在压缩包内互相覆盖

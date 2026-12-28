@@ -2,10 +2,13 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react';
 import type { Capabilities, Job, Posture, QueueState, ToastMessage, ToastTone } from '../types';
 import { clearAllData, getCapabilities, getJobs, getPosture } from '../lib/api';
+import { authUrl, isAuthError } from '../lib/deploy';
 
 interface AppContextValue {
   caps: Capabilities | null;
   capsError: string | null;
+  /** 服务器模式下未登录（或令牌错误）时为 true，App 据此渲染登录门而不是错误页。 */
+  authNeeded: boolean;
   jobs: Job[];
   queue: QueueState;
   connected: boolean;
@@ -32,6 +35,7 @@ export function useApp(): AppContextValue {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
+  const [authNeeded, setAuthNeeded] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [queue, setQueue] = useState<QueueState>({ activeId: null, queued: 0, converting: 0 });
   const [connected, setConnected] = useState(false);
@@ -92,7 +96,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const capabilities = await getCapabilities();
         if (!cancelled) setCaps(capabilities);
       } catch (error: any) {
-        if (!cancelled) setCapsError(error?.message || '无法读取应用能力信息');
+        if (cancelled) return;
+        // 服务器模式下 401 表示未登录或令牌错误：交给登录门处理，而不是「无法连接本机服务」错误页。
+        if (isAuthError(error?.status ?? 0, error?.code ?? '')) {
+          setAuthNeeded(true);
+          setCapsError(error?.code === 'E_AUTH_INVALID' ? '访问令牌不正确，请重新输入。' : null);
+        } else {
+          setCapsError(error?.message || '无法读取应用能力信息');
+        }
       }
       await Promise.all([refreshJobs(), refreshPosture()]);
     })();
@@ -118,7 +129,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let source: EventSource | null = null;
     try {
-      source = new EventSource('/api/events');
+      // 服务器模式下 EventSource 无法自定义请求头，令牌走 ?token= 查询参数（服务端已支持）。
+      source = new EventSource(authUrl('/api/events'));
     } catch {
       setConnected(false);
       return undefined;
@@ -175,6 +187,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AppContextValue>(() => ({
     caps,
     capsError,
+    authNeeded,
     jobs,
     queue,
     connected,
@@ -187,7 +200,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     notify,
     toasts,
     dismissToast,
-  }), [caps, capsError, jobs, queue, connected, posture, postureLoading, resetToken, refreshJobs, refreshPosture, clearAll, notify, toasts, dismissToast]);
+  }), [caps, capsError, authNeeded, jobs, queue, connected, posture, postureLoading, resetToken, refreshJobs, refreshPosture, clearAll, notify, toasts, dismissToast]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

@@ -132,6 +132,14 @@ export interface Capabilities {
   ok: true;
   /** 应用名与版本（启动横幅同源）。 */
   app: { name: string; version: string };
+  /**
+   * 部署模式（可选，Node 回退后端不提供时视为 local）：
+   * local = 本机回环零上传；server = 需访问令牌、文件仅在部署者的服务器上处理。
+   * 隐私文案与登录门据此切换（见 src/lib/deploy.ts）。
+   */
+  deployMode?: 'local' | 'server';
+  /** 是否需要访问令牌（server 模式为 true）。 */
+  authRequired?: boolean;
   /** 各项上限，界面文案（「单文件 ≤ 200 MB」）与前端预检都读这里。 */
   limits: {
     /** 单文件上限（MB），需求硬约束 200。 */

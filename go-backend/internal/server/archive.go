@@ -193,7 +193,8 @@ func find7za() string {
 		}
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		for _, name := range []string{"7za.exe", "7zz.exe", "7z.exe"} {
+		// 后三个无扩展名的名称供 Linux / macOS 使用（Docker 镜像内是 /usr/bin/7za）。
+		for _, name := range []string{"7za.exe", "7zz.exe", "7z.exe", "7za", "7zz", "7z"} {
 			p := filepath.Join(dir, name)
 			if _, err := os.Stat(p); err == nil {
 				return p

@@ -91,6 +91,17 @@ openNURBS 静态库与这些导入库一起放进 `-Wl,--start-group / --end-gro
 曲面、网格、块实例与 SubD 极限曲面逐类转成 OpenCascade 拓扑，再复用同一套 STEP AP214 写出器；
 Go 侧入口是 `occt.go` 的 `OpenNURBSThreeDMToStep`。
 
+### Linux / Docker 构建
+
+`scripts/build-linux.sh` 是 Windows 侧两个脚本的 Linux 等价物（`docker/Dockerfile` 的 builder 阶段即调用它）：
+
+- openNURBS 走上游 CMake（`-DOPENNURBS_BUILD_STATIC=ON`）：Linux 平台 `opennurbs_system.h` 自动启用
+  vendored FreeType 字体引擎，必须连同 `freetype263` / `zlib`（`Z_PREFIX`）/ `android_uuid` 一起构建，
+  手挑源文件会漏掉它们；`-fno-strict-aliasing` 同样必带（原因见上一节）。
+- OCCT 用 `OCCT_ROOT` 指定安装前缀（Docker 内为源码构建的 7.9.3 → `/opt/occt`），链接时排除与
+  `build-go.ps1` 相同的可视化/测试模块，运行期依赖系统 `libTK*.so`。
+- 容器部署、访问令牌与 HTTPS 反代见 `docs/docker-deployment.md`。
+
 ### 运行期 DLL
 
 `go-backend/dist/` 下除 `OpenShapeBridge.exe` 外的 `*.dll` 是 OpenCascade 及其依赖的动态库。

@@ -1,4 +1,5 @@
 import type { FormatKey } from '../types';
+import { authUrl } from './deploy';
 
 /**
  * format.ts 是前端的纯函数工具箱：格式化展示、文件名处理、格式色调、两个轻量 I/O。
@@ -173,11 +174,13 @@ export async function quickBinaryStlTriangles(file: File): Promise<number | unde
  * 通过临时 <a> 触发同源下载。文件名由服务端 Content-Disposition 决定，这里不设 download 属性。
  * 用完延迟移除节点：部分浏览器在 click 之后立刻移除 <a> 会取消下载。
  *
+ * 服务器模式下经 authUrl 附带 ?token=（直接导航无法带请求头，服务端按查询参数校验）。
+ *
  * @param url 同源的下载地址（/api/jobs/:id/download）
  */
 export function triggerDownload(url: string): void {
   const anchor = document.createElement('a');
-  anchor.href = url;
+  anchor.href = authUrl(url);
   anchor.rel = 'noopener';
   anchor.style.display = 'none';
   document.body.appendChild(anchor);

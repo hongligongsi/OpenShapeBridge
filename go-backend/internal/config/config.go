@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -51,15 +52,20 @@ const (
 	// 前端 AppContext 也按同一数字裁剪本地列表。
 	MaxHistory = 200
 
-	// 仅监听回环地址：不做局域网共享，也不暴露到公网。
-	// 这是安全模型的基石（见 server/app.go 的 isLoopbackHost），不要改成 0.0.0.0。
-	Host = "127.0.0.1"
+	// 仅监听回环地址：不做局域网共享，默认也不暴露到公网。
+	// 这是本地模式的安全基石（见 server/app.go 的 hostAllowed）：默认值不要改。
+	// 服务器 / 容器部署时用 CX_HOST=0.0.0.0 显式覆盖，且必须同时设置 CX_AUTH_TOKEN（main.go 会强制检查）。
 	// DefaultPort 是首选端口；被占用时 main.go 会自动向后尝试最多 12 个端口。
 	DefaultPort = 5178
 )
 
 // 可从环境变量覆盖的运行时参数。每个变量的含义、默认值与适用范围：
 //
+//	CX_HOST                 监听地址。默认 127.0.0.1（本地模式）。服务器 / 容器部署设 0.0.0.0，此时必须设置 CX_AUTH_TOKEN。
+//	CX_ALLOWED_HOSTS        Host 头白名单（逗号分隔，支持 * 通配全部）。默认空 = 仅本机回环（防 DNS 重绑定）。
+//	                        服务器部署按实际访问域名填写，例如 "converter.example.com"。
+//	CX_AUTH_TOKEN           访问令牌。非空即进入「服务器部署」模式：除 /api/health 外的全部 API 需携带
+//	                        Authorization: Bearer <token>（SSE / 下载可用 ?token= 查询参数）。
 //	CX_MAX_STL_TRIANGLES    STL 三角面上限。默认 4,000,000（对齐 200 MB 二进制 STL ≈ 4,194,304 面）。合法值：正整数。
 //	CX_RETENTION_HOURS      文件保留小时数。默认 24。合法值：正数（可带小数）。越小越隐私安全，但用户回来下载时文件可能已没了。
 //	CX_CONVERT_TIMEOUT_MS   单任务转换超时（毫秒）。默认 180,000（3 分钟）。到时子进程被强杀，任务标 E_TIMEOUT。
@@ -72,6 +78,16 @@ const (
 //	CX_7ZA_CMD                                                    7za.exe 路径（server/archive.go）
 //	CX_CERT_FILE                                                  认证登记路径（server/security.go）
 var (
+	// Host 是监听地址：默认 127.0.0.1（本地模式，安全基石）；服务器 / 容器部署用 CX_HOST=0.0.0.0 显式覆盖。
+	// 覆盖为非回环地址时必须同时设置 AuthToken（见 main.go 的启动前检查），否则服务拒绝启动。
+	Host = envDefault("CX_HOST", "127.0.0.1")
+	// AllowedHosts 是 Host 头白名单（逗号分隔，支持 * 通配全部，不区分大小写）。
+	// 默认空 = 仅本机回环，保持防 DNS 重绑定的本地安全姿态；服务器部署按实际访问域名填写。
+	AllowedHosts = strings.TrimSpace(os.Getenv("CX_ALLOWED_HOSTS"))
+	// AuthToken 是服务器 / 公网部署的访问令牌。非空即进入「服务器部署」模式：
+	// 除 /api/health 外全部 API 需携带 Authorization: Bearer <token>（SSE / 下载可用 ?token=）。
+	AuthToken = strings.TrimSpace(os.Getenv("CX_AUTH_TOKEN"))
+
 	// STL 三角面上限：默认 4,000,000 面，与「单文件 ≤ 200 MB」的体积上限对齐
 	// （200 MB 二进制 STL 约 4,194,304 面）。精简写出后每面约 0.72 KB STEP。
 	MaxSTLTriangles  = envPositiveInt("CX_MAX_STL_TRIANGLES", 4000000)
@@ -79,6 +95,30 @@ var (
 	ConvertTimeoutMs = envPositiveInt("CX_CONVERT_TIMEOUT_MS", 180000)
 	BridgeTimeoutMs  = envPositiveInt("CX_BRIDGE_TIMEOUT_MS", 300000)
 )
+
+// DeployMode 返回部署形态："local"（默认，仅本机回环、零上传）或 "server"（设置了 CX_AUTH_TOKEN）。
+// 前端通过 /api/capabilities 拿到它来切换隐私文案（「零上传」↔「仅上传到你的服务器」）。
+func DeployMode() string {
+	if AuthToken != "" {
+		return "server"
+	}
+	return "local"
+}
+
+// IsLoopbackBind 判断监听地址是否为本机回环。true 时保持本地模式，无需访问令牌。
+func IsLoopbackBind() bool {
+	h := strings.ToLower(strings.TrimSpace(Host))
+	h = strings.Trim(h, "[]")
+	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// envDefault 读取字符串环境变量；未设置时返回 fallback。
+func envDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
+}
 
 // envPositiveInt 读环境变量 key 并解析为正整数；未设置、非数字或 ≤0 时返回 fallback。
 func envPositiveInt(key string, fallback int) int {

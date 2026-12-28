@@ -1,0 +1,34 @@
+# OpenShapeBridge 容器部署（Go 完整链路：OCCT + openNURBS 内置，功能与 Windows 版一致）。
+#
+# 快速开始：
+#   echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+#   docker compose up -d --build
+#   浏览器打开 http://<服务器>:5178 ，输入 .env 里的 CX_AUTH_TOKEN 登录。
+#
+# 公网开放访问建议在前面加 HTTPS 反向代理（Caddy / nginx 示例见 docs/docker-deployment.md），
+# 并把 CX_ALLOWED_HOSTS 从 * 收紧为实际访问域名。
+services:
+  openshapebridge:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: openshapebridge:latest
+    restart: unless-stopped
+    ports:
+      - "${OSB_PORT:-5178}:5178"
+    environment:
+      # 访问令牌必填（缺省时 compose 直接报错提示）：公网开放访问的安全前提。
+      CX_AUTH_TOKEN: "${CX_AUTH_TOKEN:?请在 .env 中设置 CX_AUTH_TOKEN，例如 openssl rand -hex 32}"
+      # Host 头白名单：默认 * 便于任意域名/IP 直接访问；公网部署请收紧为实际域名，如 converter.example.com。
+      CX_ALLOWED_HOSTS: "${CX_ALLOWED_HOSTS:-*}"
+      # 文件保留小时数：转换输出在服务器上保留多久后自动清理（越小越隐私安全）。
+      CX_RETENTION_HOURS: "${CX_RETENTION_HOURS:-24}"
+      # 单任务转换超时（毫秒），大模型可按需调大。
+      CX_CONVERT_TIMEOUT_MS: "${CX_CONVERT_TIMEOUT_MS:-300000}"
+    volumes:
+      # 暂存上传与转换输出；容器重建数据不丢（按保留期自动清理）。
+      - osb-data:/data
+    # 转换是 CPU / 内存密集任务；2 GB 足够 200 MB 级 STL，更大模型按需上调。
+    mem_limit: 2g
+volumes:
+  osb-data:

@@ -108,11 +108,23 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 npm run dev
 ```
 
+**Docker 服务器部署**（Go 完整链路镜像，供团队 / 公网访问；隐私文案自动切换为「文件仅上传到你的服务器」）：
+
+```bash
+echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT 7.9.3）
+```
+
+公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`，完整指南见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
+
 服务仅绑定 `127.0.0.1`；若端口被占用会自动顺延。可用环境变量（标注「仅 Go」的只有默认后端读取；完整说明见 [`docs/project-structure.md`](docs/project-structure.md) §11）：
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
 | `PORT` | 服务端口 | `5178` |
+| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` | `127.0.0.1` |
+| `CX_AUTH_TOKEN` | 访问令牌；非空即进入服务器部署模式，API 需携带令牌（仅 Go） | 未设置 |
+| `CX_ALLOWED_HOSTS` | Host 头白名单（逗号分隔，支持 `*`）；空 = 仅本机回环（仅 Go） | 空 |
 | `CX_DATA_DIR` | 本地数据目录 | 可执行文件同级 `.openshapebridge/` |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000`（Node 回退版 `300000`） |
 | `CX_RETENTION_HOURS` | 数据保留小时数 | `24` |
@@ -208,7 +220,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 7. 隐私与认证说明
 
-- **不上传、不遥测、无外链**：严格 CSP（`default-src 'self'`、`connect-src 'self'`）、Host 白名单防 DNS 重绑定、无 CORS、内置引擎全程离线。
+- **不上传、不遥测、无外链**（本地模式）：严格 CSP（`default-src 'self'`、`connect-src 'self'`）、Host 白名单防 DNS 重绑定、无 CORS、内置引擎全程离线。**服务器部署模式**（Docker / 公网，见 [`docs/docker-deployment.md`](docs/docker-deployment.md)）下需解码的文件只上传到你自己部署的服务器，强制访问令牌，界面文案如实切换，其余承诺（零遥测、零第三方外链、按保留期清理）不变。
 - **ISO/IEC 27001 & 27701**：软件按这两个标准的管理与技术控制域设计并完成自评，但**认证必须由认可的第三方认证机构对运营组织审核后签发**。当前版本**尚未取得证书**，`compliance/certificate.json` 中 `status` 为 `not_certified`，界面如实显示「待认证机构签发」，不展示虚构证书编号。详见 [`SECURITY.md`](SECURITY.md) 与 [`docs/compliance-self-assessment.md`](docs/compliance-self-assessment.md)。
 
 ---
@@ -217,7 +229,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ```bash
 npm run test:go   # Go 版：引擎单测 + HTTP 接口回归（子进程转换、上传限额、取消、压缩包、桥接、临时文件清理）
-npm test          # Node 版：24 项引擎与 API 测试（回退对照用）
+npm test          # Node 版：25 项引擎与 API 测试（回退对照用）
 npm run e2e       # 浏览器端到端测试（默认拉起 Go 版；E2E_SERVER=node 切回 Node 版）
 npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json）
 ```
