@@ -50,9 +50,9 @@ endsolid t
 
 test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); });
 
-test('上限配置：100 MB 是硬约束', () => {
-  assert.equal(MAX_FILE_MB, 100);
-  assert.equal(MAX_FILE_BYTES, 100 * 1024 * 1024);
+test('上限配置：200 MB 是硬约束', () => {
+  assert.equal(MAX_FILE_MB, 200);
+  assert.equal(MAX_FILE_BYTES, 200 * 1024 * 1024);
 });
 
 test('格式化 STEP 实数时总带小数点且没有 -0.0', () => {

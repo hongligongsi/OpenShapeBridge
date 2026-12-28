@@ -44,7 +44,9 @@ import (
 // "-0.0" 和科学计数法（"1E-7"）的兼容性很差，所以这里做了四层处理：
 //   - NaN / ±Inf 一律写成 0：它们来自退化三角形的法向计算，没有几何意义，写进去只会让文件无法解析。
 //   - 绝对值小于 1e-10 的数视为 0：吸收浮点噪声，避免出现 "-0.000000" 这种难看又可能被拒的值。
-//   - 固定 6 位小数后再去掉尾随 0：精度对毫米级模型足够（1e-6 mm），同时文件体积最小。
+//   - 固定 9 位小数后再去掉尾随 0：坐标精度从 1e-6 mm 提升到 1e-9 mm，
+//     让微小特征、单位换算后的小坐标与大坐标上的精细面不因写出舍入而失真；
+//     由于整数部分直接输出、尾随 0 被裁掉，普通毫米坐标的文件体积几乎不变。
 //     注意 TrimRight 可能把 "1." 这种只剩小数点的情况留到最后，所以末尾再补一个 0。
 //   - 最终结果若是 "-0.0" 则改成 "0.0"。
 //
@@ -53,10 +55,10 @@ func fmtStepReal(value float64) string {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		value = 0
 	}
-	if math.Abs(value) < 1e-10 {
+	if math.Abs(value) < 1e-12 {
 		value = 0
 	}
-	s := strconv.FormatFloat(value, 'f', 6, 64)
+	s := strconv.FormatFloat(value, 'f', 9, 64)
 	s = strings.TrimRight(s, "0")
 	if strings.HasSuffix(s, ".") {
 		s += "0"
@@ -150,6 +152,20 @@ func normalize3(v [3]float64) [3]float64 {
 	return [3]float64{v[0] / len, v[1] / len, v[2] / len}
 }
 
+// orthogonalRef 把候选方向投影到与 normal 垂直的平面上并归一化，用作 STEP 平面的参考方向。
+// 若候选恰好与法向平行（退化情况），换一个与法向不平行的基轴做叉积兜底。
+func orthogonalRef(normal, candidate [3]float64) [3]float64 {
+	p := dot3(candidate, normal)
+	r := [3]float64{candidate[0] - p*normal[0], candidate[1] - p*normal[1], candidate[2] - p*normal[2]}
+	if math.Hypot(math.Hypot(r[0], r[1]), r[2]) < 1e-6 {
+		r = cross3(normal, [3]float64{0, 0, 1})
+		if math.Hypot(math.Hypot(r[0], r[1]), r[2]) < 0.1 {
+			r = cross3(normal, [3]float64{1, 0, 0})
+		}
+	}
+	return normalize3(r)
+}
+
 /* ------------------------------------------------------------------ *
  *  网格预处理：焊点、去退化面、建立边拓扑
  * ------------------------------------------------------------------ */
@@ -182,13 +198,17 @@ type Edge struct {
 // OpenEdges、NonManifoldEdges、InconsistentEdges 三者任一不为 0，网格就不是封闭流形，
 // 输出会退化为 OPEN_SHELL（曲面壳体）并附带质量提示。
 type MeshStats struct {
-	Triangles         int `json:"triangles"`
-	Vertices          int `json:"vertices"`
-	Edges             int `json:"edges"`
-	Dropped           int `json:"dropped"`
-	OpenEdges         int `json:"openEdges"`
-	NonManifoldEdges  int `json:"nonManifoldEdges"`
-	InconsistentEdges int `json:"inconsistentEdges"`
+	Triangles         int  `json:"triangles"`
+	Vertices          int  `json:"vertices"`
+	Edges             int  `json:"edges"`
+	Dropped           int  `json:"dropped"`
+	OpenEdges         int  `json:"openEdges"`
+	NonManifoldEdges  int  `json:"nonManifoldEdges"`
+	InconsistentEdges int  `json:"inconsistentEdges"`
+	// 经一致性修复翻转的三角面数（仅在封闭流形候选上执行，见 repairOrientation）。
+	RepairedFaces int `json:"repairedFaces"`
+	// 整体法向朝内时是否已自动翻转为朝外，保证 STEP 实体的有向体积为正。
+	InvertedCorrected bool `json:"invertedCorrected"`
 }
 
 // Topology 是 BuildMeshTopology 的产出，也是共面合并与 STEP 写出的共同输入。
@@ -216,27 +236,33 @@ func edgeKey(a, b int) uint64 {
 	return (uint64(uint32(a)) << 32) | uint64(uint32(b))
 }
 
+// cellKey 是空间哈希的三维整数格坐标。与原来的字符串键相比，[3]int64 不产生任何堆分配，
+// 百万面网格的焊点阶段因此比 fmt.Sprintf 更快。
+type cellKey [3]int64
+
 // BuildMeshTopology 把原始三角面整理成共享顶点的拓扑结构，并判断是否为封闭流形。
 //
 // 输入 raw 是 ParseSTL 的产出：每 9 个 float64 为一个三角面的三个顶点 (x,y,z)，已经按单位换算为毫米。
 // 一个三角面都没有、或全部是退化面时返回 E_STL_FORMAT 错误（这两种情况下不可能重建任何实体）。
 //
-// 算法分四步：
+// 算法分六步：
 //
-//  1. 算包围盒，得到对角线长度 diag。量化容差 tol = diag × 5e-7（下限 1e-9）——这是相对精度，
-//     与模型尺度无关：一个 1000 mm 的零件容差约 0.5 μm，一个 10 mm 的零件约 5 nm，都远小于
-//     任何 CAD 导出的浮点误差，又不会把真正不同的两个顶点焊到一起。
+//  1. 算包围盒，得到对角线长度 diag。焊接容差 tol = diag × 5e-7（下限 1e-9）——这是相对精度，
+//     与模型尺度无关：一个 1000 mm 的零件容差约 0.5 μm，一个 10 mm 的零件约 5 nm。
 //
-//  2. 顶点焊接：每个顶点坐标除以 tol 后四舍五入到整数格，格坐标相同的视为同一个顶点。
-//     STL 不共享顶点索引（每个三角面独立写三个坐标），同一个几何点在不同三角面里坐标有微小差异，
-//     不焊接的话每条边都会被判定为「开放边」，网格永远不封闭。
+//  2. 容差感知的顶点焊接：先按 tol 求整数格坐标，再搜索该格及相邻 26 格中距离 ≤ tol 的最近顶点。
+//     相比「只用单格量化键」，这消除了两个本应重合的点恰好落在格子分界线两侧而被拆成两个顶点的
+//     经典缺陷（在带 float32 导出噪声的真实 STL 上尤其常见，会造成大量假开放边）。
+//     每个顶点类保存所有成员坐标的累加和，最后取质心作为输出坐标，比「取第一个遇到的坐标」更准确。
 //
-//  3. 去退化面：三个顶点焊接后如果有任意两个相同，这个三角形面积为零，丢弃并计数。
+//  3. 去退化面：焊接后顶点重复，或三角形高度 ≤ tol（细长零厚度面）时丢弃并计数。
 //
-//  4. 建边表并统计：对每个面的三条有向边 (a→b, b→c, c→a) 登记「哪个面、朝哪个方向」使用了它，
-//     然后按 Uses 的数量与方向分类计数（见 Edge 与 MeshStats 的说明）。
+//  4. 建边表并统计开放边、非流形边与法向不一致边。
 //
-// 性能：整个过程是 O(面数)，内存主要花在顶点 map 与边 map 上；百万面网格约几百 MB，
+//  5. 对「仅存在少量法向不一致边」的封闭候选做朝向一致性修复（BFS 传播），并统一为外朝向。
+//     这一步能把常见导出器造成的个别反向三角面修好，避免整件模型降级为曲面壳体。
+//
+// 性能：整个过程 O(面数)，内存主要在顶点 map 与边 map；百万面网格约几百 MB，
 // 这也是 MaxSTLTriangles 上限存在的原因。
 func BuildMeshTopology(raw []float64) (*Topology, error) {
 	rawCount := len(raw) / 9
@@ -276,22 +302,49 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 	}
 	tol := math.Max(diag*5e-7, 1e-9)
 
-	// vertexMap：量化格坐标 → 顶点 id。第一次遇到的格坐标分配新 id，之后相同格坐标直接复用。
-	// 注意 verts 里存的是「第一次遇到时的原始坐标」而不是格中心：焊接只是让它们共享 id，
-	// 坐标本身不动，这样输出几何与源文件一致（误差不超过 tol）。
-	vertexMap := make(map[string]int, rawCount)
+	// cells 保存「首次落入某格」的顶点 id 列表；查找时看邻近 27 格，插入时只需放进自己的格。
+	// 因为格边长就是 tol，任何各轴差 ≤ tol 的两个点，其格坐标各轴之差必然 ≤ 1，27 格搜索是完备的。
+	// 焊接判据用切比雪夫距离（每轴差 ≤ tol）而非欧氏距离 ≤ tol：这与原「量化到边长 tol 的格」
+	// 所表达的容差语义一致（各轴独立允许 tol 的导出误差），又能彻底消除格边界处把同一点拆成两点的缺陷。
+	cells := make(map[cellKey][]int, rawCount/2)
 	verts := make([][3]float64, 0, rawCount/2)
+	sums := make([][3]float64, 0, rawCount/2)
+	counts := make([]int, 0, rawCount/2)
 	faces := make([]uint32, 0, rawCount*3)
 	dropped := 0
 
 	vertexID := func(x, y, z float64) int {
-		key := fmt.Sprintf("%d,%d,%d", jsRound(x/tol), jsRound(y/tol), jsRound(z/tol))
-		if id, ok := vertexMap[key]; ok {
-			return id
+		base := cellKey{jsRound(x / tol), jsRound(y / tol), jsRound(z / tol)}
+		bestID, bestD2 := -1, math.Inf(1)
+		for dx := int64(-1); dx <= 1; dx++ {
+			for dy := int64(-1); dy <= 1; dy++ {
+				for dz := int64(-1); dz <= 1; dz++ {
+					for _, id := range cells[cellKey{base[0] + dx, base[1] + dy, base[2] + dz}] {
+						d := sub3(verts[id], [3]float64{x, y, z})
+						if math.Abs(d[0]) > tol || math.Abs(d[1]) > tol || math.Abs(d[2]) > tol {
+							continue
+						}
+						if d2 := dot3(d, d); d2 < bestD2 {
+							bestD2 = d2
+							bestID = id
+						}
+					}
+				}
+			}
+		}
+		if bestID >= 0 {
+			// 累加重复点的坐标，最后取质心，抵消导出时的浮点抖动。
+			sums[bestID][0] += x
+			sums[bestID][1] += y
+			sums[bestID][2] += z
+			counts[bestID]++
+			return bestID
 		}
 		id := len(verts)
-		vertexMap[key] = id
 		verts = append(verts, [3]float64{x, y, z})
+		sums = append(sums, [3]float64{x, y, z})
+		counts = append(counts, 1)
+		cells[base] = append(cells[base], id)
 		return id
 	}
 
@@ -300,8 +353,23 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 		a := vertexID(raw[o], raw[o+1], raw[o+2])
 		b := vertexID(raw[o+3], raw[o+4], raw[o+5])
 		c := vertexID(raw[o+6], raw[o+7], raw[o+8])
-		// 三个顶点焊接后任意两个相同 → 面积为零的退化面，无法构成 B-Rep 面，丢弃。
 		if a == b || b == c || a == c {
+			dropped++
+			continue
+		}
+		// 细长退化面：面积 = 0.5 × 底 × 高；若高 ≤ 焊接容差，说明它比顶点定位精度还薄，
+		// 写进 B-Rep 只会制造无法稳定缝合的零厚度面，直接剔除。
+		pa, pb, pc := verts[a], verts[b], verts[c]
+		cross := cross3(sub3(pb, pa), sub3(pc, pa))
+		area2 := math.Hypot(math.Hypot(cross[0], cross[1]), cross[2])
+		longest := math.Max(
+			math.Hypot(math.Hypot(pb[0]-pa[0], pb[1]-pa[1]), pb[2]-pa[2]),
+			math.Max(
+				math.Hypot(math.Hypot(pc[0]-pb[0], pc[1]-pb[1]), pc[2]-pb[2]),
+				math.Hypot(math.Hypot(pa[0]-pc[0], pa[1]-pc[1]), pa[2]-pc[2]),
+			),
+		)
+		if area2 <= longest*tol {
 			dropped++
 			continue
 		}
@@ -310,17 +378,44 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 	if len(faces) == 0 {
 		return nil, newError("E_STL_FORMAT", "STL 中只有退化三角面，无法重建实体。", 400, "")
 	}
+	for i := range verts {
+		n := float64(counts[i])
+		verts[i] = [3]float64{sums[i][0] / n, sums[i][1] / n, sums[i][2] / n}
+	}
 
-	// 边表：键为排序后的顶点对，Uses 记录「哪个面、朝哪个方向」使用了这条边。
-	// 每个面按顶点顺序走三条有向边 (a→b, b→c, c→a)，方向由顶点下标大小决定（小→大 为 +1），
-	// 这样两个相邻面若法向一致，它们对公共边的遍历方向必然相反（一个 +1 一个 -1）。
-	edgeMap := make(map[uint64]int, len(faces)/2)
-	edges := make([]Edge, 0, len(faces)/2)
-	faceCount := len(faces) / 3
+	mesh := &Topology{Verts: verts, Faces: faces}
+	rebuildEdgeTable(mesh)
+	mesh.Stats.Dropped = dropped
+
+	// 朝向一致性修复：只在同一批顶点已完整闭合、仅有少量反向面时启用，避免误改真正开放的壳体。
+	// 容忍上限：最多 max(6, 边数/50) 条不一致边（约为 2 个翻反三角面，或大网格的 2%）。
+	if mesh.Stats.OpenEdges == 0 && mesh.Stats.NonManifoldEdges == 0 &&
+		mesh.Stats.InconsistentEdges > 0 &&
+		mesh.Stats.InconsistentEdges <= maxInt(6, mesh.Stats.Edges/50) {
+		mesh.Stats.RepairedFaces = repairOrientation(mesh)
+	}
+	// 封闭实体要求法向朝外（有向体积 > 0）：整体朝内的 STL 会被部分 CAD 判为无效实体。
+	if mesh.Closed {
+		if vol := signedVolume(mesh); vol < 0 {
+			for i := 0; i+2 < len(mesh.Faces); i += 3 {
+				mesh.Faces[i+1], mesh.Faces[i+2] = mesh.Faces[i+2], mesh.Faces[i+1]
+			}
+			rebuildEdgeTable(mesh)
+			mesh.Stats.InvertedCorrected = true
+		}
+	}
+	return mesh, nil
+}
+
+// rebuildEdgeTable 由 Verts / Faces 重建无向边表与 MeshStats 的拓扑计数。
+// 焊接、朝向修复与外部调用方改动 Faces 后都通过它保持边表与统计一致。
+func rebuildEdgeTable(mesh *Topology) {
+	faceCount := len(mesh.Faces) / 3
+	edgeMap := make(map[uint64]int, faceCount*3/2)
+	edges := make([]Edge, 0, faceCount*3/2)
 	for fi := 0; fi < faceCount; fi++ {
-		a, b, c := int(faces[fi*3]), int(faces[fi*3+1]), int(faces[fi*3+2])
-		pairs := [][2]int{{a, b}, {b, c}, {c, a}}
-		for _, p := range pairs {
+		a, b, c := int(mesh.Faces[fi*3]), int(mesh.Faces[fi*3+1]), int(mesh.Faces[fi*3+2])
+		for _, p := range [][2]int{{a, b}, {b, c}, {c, a}} {
 			u, v := p[0], p[1]
 			key := edgeKey(u, v)
 			ei, ok := edgeMap[key]
@@ -336,10 +431,6 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 			edges[ei].Uses = append(edges[ei].Uses, EdgeUse{Fi: fi, Dir: dir})
 		}
 	}
-
-	// 按「被几个面使用」给每条边分类：
-	//   1 个 → 开放边（有洞）；2 个且方向相同 → 法向不一致（有面翻反）；≥3 个 → 非流形。
-	// 三类都为 0 才是封闭流形。注意方向不一致的面并不阻止写出，只是降级为壳体。
 	openEdges, nonManifoldEdges, inconsistentEdges := 0, 0, 0
 	for _, e := range edges {
 		switch len(e.Uses) {
@@ -353,23 +444,87 @@ func BuildMeshTopology(raw []float64) (*Topology, error) {
 			nonManifoldEdges++
 		}
 	}
-	closed := openEdges == 0 && nonManifoldEdges == 0 && inconsistentEdges == 0
+	mesh.Edges = edges
+	mesh.Closed = openEdges == 0 && nonManifoldEdges == 0 && inconsistentEdges == 0
+	mesh.Stats.Triangles = faceCount
+	mesh.Stats.Vertices = len(mesh.Verts)
+	mesh.Stats.Edges = len(edges)
+	mesh.Stats.OpenEdges = openEdges
+	mesh.Stats.NonManifoldEdges = nonManifoldEdges
+	mesh.Stats.InconsistentEdges = inconsistentEdges
+}
 
-	return &Topology{
-		Verts:  verts,
-		Faces:  faces,
-		Edges:  edges,
-		Closed: closed,
-		Stats: MeshStats{
-			Triangles:         faceCount,
-			Vertices:          len(verts),
-			Edges:             len(edges),
-			Dropped:           dropped,
-			OpenEdges:         openEdges,
-			NonManifoldEdges:  nonManifoldEdges,
-			InconsistentEdges: inconsistentEdges,
-		},
-	}, nil
+// orientLink 描述「面 from 与面 to 共享一条边，且是否需要翻转其中一个面」。
+type orientLink struct {
+	to   int
+	flip bool
+}
+
+// repairOrientation 用广度优先传播修复少量翻反的三角面。
+// 在一致朝外的封闭流形中，相邻两个面遍历公共边的方向必然相反；若同向，说明其中一个面绕序翻反。
+// 从 0 号面出发按约束给每个面分配符号；若全图可达且无矛盾才真正翻面，否则保守地放弃修复。
+// 返回实际翻转的面数。调用成功后应重建边表。
+func repairOrientation(mesh *Topology) int {
+	faceCount := mesh.Stats.Triangles
+	adj := make([][]orientLink, faceCount)
+	for _, e := range mesh.Edges {
+		if len(e.Uses) != 2 {
+			continue
+		}
+		f0, f1 := e.Uses[0].Fi, e.Uses[1].Fi
+		flip := e.Uses[0].Dir == e.Uses[1].Dir
+		adj[f0] = append(adj[f0], orientLink{to: f1, flip: flip})
+		adj[f1] = append(adj[f1], orientLink{to: f0, flip: flip})
+	}
+	signs := make([]int8, faceCount)
+	visited := make([]bool, faceCount)
+	queue := []int{0}
+	signs[0], visited[0] = 1, true
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, link := range adj[cur] {
+			want := signs[cur]
+			if link.flip {
+				want = -want
+			}
+			if !visited[link.to] {
+				visited[link.to] = true
+				signs[link.to] = want
+				queue = append(queue, link.to)
+			} else if signs[link.to] != want {
+				return 0 // 约束矛盾，说明网格存在更复杂的朝向冲突，保持原样更诚实
+			}
+		}
+	}
+	for _, ok := range visited {
+		if !ok {
+			return 0 // 非连通，不做整体修复
+		}
+	}
+	flipped := 0
+	for fi, s := range signs {
+		if s < 0 {
+			mesh.Faces[fi*3+1], mesh.Faces[fi*3+2] = mesh.Faces[fi*3+2], mesh.Faces[fi*3+1]
+			flipped++
+		}
+	}
+	if flipped > 0 {
+		rebuildEdgeTable(mesh)
+	}
+	return flipped
+}
+
+// signedVolume 用散度定理计算封闭网格的有向体积；正值表示法向朝外，负值表示整体朝内。
+func signedVolume(mesh *Topology) float64 {
+	vol := 0.0
+	for i := 0; i+2 < len(mesh.Faces); i += 3 {
+		a := mesh.Verts[mesh.Faces[i]]
+		b := mesh.Verts[mesh.Faces[i+1]]
+		c := mesh.Verts[mesh.Faces[i+2]]
+		vol += dot3(a, cross3(b, c)) / 6.0
+	}
+	return vol
 }
 
 func minInt(a, b int) int {
@@ -455,9 +610,10 @@ func (lw *stepLineWriter) flush() error {
 //   - loops[li] / bounds[li]：第 li 个环的 EDGE_LOOP 与 FACE_BOUND 编号。
 //   - oe[li][j]：第 li 个环里第 j 条有向边的 ORIENTED_EDGE 编号。
 type faceIDs struct {
-	dn, ax, plane, face int
-	loops, bounds       []int
-	oe                  [][]int
+	// refDN 是与平面法向严格正交的参考方向 DIRECTION，避免直接复用边方向带来的微小非正交误差。
+	dn, refDN, ax, plane, face int
+	loops, bounds              []int
+	oe                         [][]int
 }
 
 // edgeIDs 保存每条边的 STEP 实体编号；起点复用顶点 CARTESIAN_POINT，不重复写点。
@@ -559,7 +715,7 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 	f := make([]faceIDs, faceCount)
 	for i, patch := range plan.Faces {
 		o := faceIDs{
-			dn: alloc(), ax: alloc(), plane: alloc(), face: alloc(),
+			dn: alloc(), refDN: alloc(), ax: alloc(), plane: alloc(), face: alloc(),
 			loops:  make([]int, len(patch.Loops)),
 			bounds: make([]int, len(patch.Loops)),
 			oe:     make([][]int, len(patch.Loops)),
@@ -687,19 +843,21 @@ func WriteFacetedStep(rawTriangles []float64, outputPath, productName string,
 		}
 	}
 
-	// —— 每个平面片的平面：原点复用首个边界顶点 CARTESIAN_POINT，参考方向复用首条边界边的方向 ——
-	// AXIS2_PLACEMENT_3D 需要「原点 + 轴向 + 参考方向」三个引用。轴向是平面法向（必须新写一个 DIRECTION），
-	// 但原点与参考方向没必要新建：原点用片上任意一个顶点即可，参考方向用片内任意一条边的方向即可
-	// （边在平面内，天然与法向垂直）。每个面因此省下 2 个点 / 方向实体。
+	// —— 每个平面片的平面：原点复用首个边界顶点 CARTESIAN_POINT，参考方向取首条边方向的严格正交分量 ——
+	// AXIS2_PLACEMENT_3D 要求「轴向 + 参考方向」正交。直接复用边方向虽在理论上位于平面内，
+	// 但边方向与法向都经过 9 位小数舍入，点积会残留 ~1e-9 的非正交量；先对边方向做 Gram-Schmidt
+	// 正交化再写出，可避免严格解析器把它判成斜置平面。
 	for i, patch := range plan.Faces {
 		first := patch.Loops[0][0]
 		normal := patch.Normal
-		// 首条边界边的方向必在平面内且与法向垂直，可直接作为平面参考方向。
-		refEdge := ed[plan.EdgeLocal[first.EI]]
+		// 首条边界边的方向理论上是平面内的参考方向；这里从原顶点重新算并正交化，避免二次舍入。
+		A, B := verts[edges[first.EI].A], verts[edges[first.EI].B]
+		ref := orthogonalRef(normal, normalize3(sub3(B, A)))
 		o := f[i]
 		lines := []string{
 			fmt.Sprintf("#%d=DIRECTION('',(%s,%s,%s));", o.dn, fmtStepReal(normal[0]), fmtStepReal(normal[1]), fmtStepReal(normal[2])),
-			fmt.Sprintf("#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);", o.ax, vPoint[plan.VertLocal[first.From]], o.dn, refEdge.dn),
+			fmt.Sprintf("#%d=DIRECTION('',(%s,%s,%s));", o.refDN, fmtStepReal(ref[0]), fmtStepReal(ref[1]), fmtStepReal(ref[2])),
+			fmt.Sprintf("#%d=AXIS2_PLACEMENT_3D('',#%d,#%d,#%d);", o.ax, vPoint[plan.VertLocal[first.From]], o.dn, o.refDN),
 			fmt.Sprintf("#%d=PLANE('',#%d);", o.plane, o.ax),
 		}
 		for _, s := range lines {

@@ -32,7 +32,7 @@ func cubeTriangles(size float64) []float64 {
 func TestFmtStepReal(t *testing.T) {
 	cases := map[float64]string{
 		0: "0.0", 1: "1.0", 12.5: "12.5",
-		1e-12: "0.0", -1e-12: "0.0", 0.1234567: "0.123457",
+		1e-12: "0.0", -1e-12: "0.0", 0.1234567: "0.1234567", 0.123456789123: "0.123456789",
 	}
 	for in, want := range cases {
 		if got := fmtStepReal(in); got != want {

@@ -22,22 +22,32 @@ $go = if ($env:GO_EXE) { $env:GO_EXE } else { (Get-Command go -ErrorAction Silen
 if (-not $go) { $go = Join-Path $env:USERPROFILE ".workbuddy\binaries\go\go\bin\go.exe" }
 $occt = if ($env:OCCT_ROOT) { $env:OCCT_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\occt-msys2\ucrt64" }
 $mingw = if ($env:MINGW_BIN) { $env:MINGW_BIN } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\mingw64\mingw64\bin" }
+$openNurbs = if ($env:OPENNURBS_LIB) { $env:OPENNURBS_LIB } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\build-mingw-ucrt\libopennurbs.a" }
+$openNurbsSource = if ($env:OPENNURBS_SOURCE) { $env:OPENNURBS_SOURCE } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\src" }
 
 foreach ($p in @($go, (Join-Path $occt "include\opencascade"), $mingw)) {
   if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖：$p（可通过 GO_EXE / OCCT_ROOT / MINGW_BIN 指定）" }
 }
 
+if (-not (Test-Path -LiteralPath $openNurbs)) {
+  $env:OPENNURBS_LIB = $openNurbs
+  $env:OPENNURBS_SOURCE = $openNurbsSource
+  $env:MINGW_BIN = $mingw
+  & (Join-Path $PSScriptRoot "build-opennurbs.ps1")
+  if (-not (Test-Path -LiteralPath $openNurbs)) { throw "openNURBS 静态库构建失败。" }
+}
+
 # 仅供链接阶段解析符号；运行期 DLL 放在 exe 同级目录，不需要这些 PATH。
 $env:PATH = "$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade"
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17"
 
 # 排除可视化/测试类模块，只保留数据交换所需的 TK 库（减少链接体积与运行期依赖）
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |
   ForEach-Object { $_.FullName }) -join " "
-$env:CGO_LDFLAGS = "-Wl,--start-group $libs -Wl,--end-group"
+$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite"
 
 # 把最新前端构建产物镜像进 Go 的嵌入目录，避免二进制里带旧页面
 $webSrc = Join-Path $root "dist"

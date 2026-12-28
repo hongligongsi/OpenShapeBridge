@@ -1,6 +1,6 @@
 import type { Capabilities, FileRecord, Job, Posture, QueueState } from '../types';
 
-/** 带稳定错误码的接口异常，便于界面区分“桥接未接入”“超过 100 MB”等情况。 */
+/** 带稳定错误码的接口异常，便于界面区分“桥接未接入”“超过 200 MB”等情况。 */
 export class ApiError extends Error {
   code: string;
   hint: string;
@@ -182,4 +182,57 @@ export function deleteUploadedFile(fileId: string): Promise<{ ok: true }> {
 /** 一键彻底清除本机全部数据。不可逆，调用前应由 UI 弹确认框。 */
 export function clearAllData(): Promise<{ ok: true; cleared: boolean; message: string }> {
   return request('/api/maintenance/clear', { method: 'POST' });
+}
+
+/* ------------------------------------------------------------------ *
+ *  查看器专用：读取原始字节与本机解码预览
+ * ------------------------------------------------------------------ */
+
+/** 预览返回的数据：stl 为二进制/ASCII 三维网格，dxf 为二维图纸文本。 */
+export interface PreviewPayload {
+  buffer: ArrayBuffer;
+  kind: 'stl' | 'dxf';
+  engine: string;
+  triangles: number;
+}
+
+/** 把二进制接口的失败响应统一转成 ApiError，与 request() 的错误契约保持一致。 */
+async function binaryError(response: Response): Promise<ApiError> {
+  try {
+    const data = await response.json();
+    return new ApiError(data?.code || 'E_UNKNOWN', data?.message || '读取文件失败。', data?.hint || '', response.status);
+  } catch {
+    return new ApiError('E_BAD_RESPONSE', '本机服务返回了无法识别的内容。', '', response.status);
+  }
+}
+
+/** 读取暂存文件的原始字节，供浏览器直读格式（STL / OBJ / PLY / GLB / GLTF / 3MF / DXF）使用。 */
+export async function fetchRawFile(fileId: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/files/${fileId}/raw`, { cache: 'no-store' });
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  return response.arrayBuffer();
+}
+
+/**
+ * 请求本机把 CAD / IFC / DWG 解码成可渲染的预览（STL 三维网格或 DXF 二维图纸）。
+ * 解码引擎所在行与三角面数通过响应头回传，供界面如实展示「由什么引擎生成」。
+ */
+export async function fetchPreview(fileId: string): Promise<PreviewPayload> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/preview?fileId=${encodeURIComponent(fileId)}`, { cache: 'no-store' });
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  const kindHeader = (response.headers.get('X-Preview-Kind') || 'stl').toLowerCase();
+  const kind: 'stl' | 'dxf' = kindHeader === 'dxf' ? 'dxf' : 'stl';
+  const engine = response.headers.get('X-Preview-Engine') || '本机解码引擎';
+  const triangles = Number(response.headers.get('X-Preview-Triangles') || '0') || 0;
+  return { buffer: await response.arrayBuffer(), kind, engine, triangles };
 }

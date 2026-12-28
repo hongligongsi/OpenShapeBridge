@@ -9,6 +9,8 @@ $go = if ($env:GO_EXE) { $env:GO_EXE } else { (Get-Command go -ErrorAction Silen
 if (-not $go) { $go = Join-Path $env:USERPROFILE ".workbuddy\binaries\go\go\bin\go.exe" }
 $occt = if ($env:OCCT_ROOT) { $env:OCCT_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\occt-msys2\ucrt64" }
 $mingw = if ($env:MINGW_BIN) { $env:MINGW_BIN } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\mingw64\mingw64\bin" }
+$openNurbs = if ($env:OPENNURBS_LIB) { $env:OPENNURBS_LIB } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\build-mingw-ucrt\libopennurbs.a" }
+$openNurbsSource = if ($env:OPENNURBS_SOURCE) { $env:OPENNURBS_SOURCE } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\src" }
 $dist = Join-Path $goDir "dist"
 
 if (-not (Test-Path -LiteralPath (Join-Path $dist "OpenShapeBridge.exe"))) {
@@ -18,12 +20,13 @@ if (-not (Test-Path -LiteralPath (Join-Path $dist "OpenShapeBridge.exe"))) {
 
 $env:PATH = "$dist;$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade"
+# CGO 编译参数必须与 scripts/build-go.ps1 完全一致：openNURBS 的宏决定类内存布局。
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17"
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |
   ForEach-Object { $_.FullName }) -join " "
-$env:CGO_LDFLAGS = "-Wl,--start-group $libs -Wl,--end-group"
+$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite"
 
 Push-Location $goDir
 try {

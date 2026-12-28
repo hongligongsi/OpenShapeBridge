@@ -50,6 +50,7 @@ import {
   uploadArchiveWithProgress,
   uploadFileWithProgress,
 } from '../lib/api';
+import { collectDroppedFiles, readDroppedEntries } from '../lib/drop';
 import { extOf, formatBytes, formatDuration, quickBinaryStlTriangles, stripExt, triggerDownload } from '../lib/format';
 import { downloadOutputsAsZip } from '../lib/zip';
 import type { FormatInfo, FormatKey, Job, JobError, OutputFormatInfo, OutputFormatKey, RejectedFile, WorkbenchItem as WorkItem } from '../types';
@@ -78,43 +79,6 @@ interface Candidate {
   formatKey: FormatKey;
   formatLabel: string;
   localTriangles?: number;
-}
-
-/**
- * 浏览器把拖入的文件夹暴露为 FileSystemEntry；DOM 类型里没有 webkitGetAsEntry，
- * 这里只声明实际用到的字段：文件取 file()、目录取 createReader()。
- */
-interface FsEntry {
-  isFile: boolean;
-  isDirectory: boolean;
-  name: string;
-  file?: (success: (file: File) => void, error?: (err: unknown) => void) => void;
-  createReader?: () => {
-    readEntries: (success: (entries: FsEntry[]) => void, error?: (err: unknown) => void) => void;
-  };
-}
-
-/** 递归展开拖入的文件夹：readEntries 每次只返回一批，需要循环读到空批；层级限制 6 层防止异常嵌套。 */
-async function collectDroppedFiles(entry: FsEntry, out: File[], depth = 0): Promise<void> {
-  if (depth > 6) return;
-  if (entry.isFile && entry.file) {
-    const file = await new Promise<File | null>((resolve) => {
-      entry.file!((value) => resolve(value), () => resolve(null));
-    });
-    if (file) out.push(file);
-    return;
-  }
-  if (!entry.isDirectory || !entry.createReader) return;
-  const reader = entry.createReader();
-  const children: FsEntry[] = [];
-  for (;;) {
-    const batch = await new Promise<FsEntry[]>((resolve) => {
-      reader.readEntries((entries) => resolve(entries), () => resolve([]));
-    });
-    if (batch.length === 0) break;
-    children.push(...batch);
-  }
-  for (const child of children) await collectDroppedFiles(child, out, depth + 1);
 }
 
 const SAMPLE_GEAR = { path: '/samples/spur_gear.stl', name: 'spur_gear.stl', label: '直齿轮 STL' };
@@ -569,7 +533,7 @@ export function Workbench() {
    * 校验顺序按「越便宜越先」排：扩展名与大小只看元数据，STL 面数需要读文件头（quickBinaryStlTriangles），
    * 所以放在最后、且只对二进制 STL 做（ASCII STL 的面数要解析全文，成本高，交给服务端）。
    *
-   * 去重签名是「文件名 + 大小」：不做内容哈希——对 100 MB 文件算哈希要读完整文件，不值得；
+   * 去重签名是「文件名 + 大小」：不做内容哈希——对 200 MB 文件算哈希要读完整文件，不值得；
    * 同名同大小在实际使用中已经足够区分「用户重复拖了同一个文件」这种情况。
    *
    * 压缩包不占 maxBatchFiles 名额：它的文件数由服务端按 maxArchiveFiles 单独限制，这里只做去重。
@@ -691,13 +655,7 @@ export function Workbench() {
     dragDepth.current = 0;
     setDragActive(false);
     // 必须在 drop 回调的同步阶段读取 entry：一旦进入异步，浏览器会清空 DataTransferItem。
-    const entries: FsEntry[] = [];
-    for (const item of Array.from(event.dataTransfer?.items || [])) {
-      const withEntry = item as DataTransferItem & { webkitGetAsEntry?: () => FsEntry | null };
-      if (typeof withEntry.webkitGetAsEntry !== 'function') continue;
-      const entry = withEntry.webkitGetAsEntry();
-      if (entry) entries.push(entry);
-    }
+    const entries = readDroppedEntries(Array.from(event.dataTransfer?.items || []));
     // 拖入文件夹时浏览器把它当成单个文件，这里展开目录后走同一套校验与上传流程
     if (entries.some((entry) => entry.isDirectory)) {
       void (async () => {

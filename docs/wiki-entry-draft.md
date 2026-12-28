@@ -16,7 +16,7 @@
 - **IGES / STEP 转 STEP**：通过 CGO 直接调用 Open CASCADE Technology（OCCT）7.9 的动态链接库完成读取与写出，几何保持不变，用于统一文件结构与校验源文件可读性。
 - **多种输出格式**：以 STEP 为中间格式，可经 OCCT 写出 IGES 5.3、二进制 STL、VRML 2.0 与 DXF R12（3DFACE）；Parasolid（X_T）、ACIS（SAT）、Rhino（3DM）与 Cinema 4D（C4D）等商业专有格式需用户自行提供经授权的本机桥接引擎。
 - **原生 CAD 格式**：对 SolidWorks（SLDPRT / SLDASM）、Creo 与 NX（PRT）、Parasolid（X_T）、JT、ACIS（SAT）、Rhino（3DM）等专有格式不内置解析器，需用户自行提供经授权的商业桥接引擎（如 DATKIT CrossManager Advanced）或自定义外部命令；未配置时返回明确错误码 `E_BRIDGE_REQUIRED`，不生成任何输出文件。
-- **批处理与本地化**：串行任务队列、单任务独立子进程隔离、超时强制终止、单个或整批取消、失败项批量重试、ZIP / RAR / 7Z 压缩包导入，以及输入输出文件的定时自动清理（默认 24 小时）。单文件上限 100 MB，STL 默认最多 2,000,000 个三角面。
+- **批处理与本地化**：串行任务队列、单任务独立子进程隔离、超时强制终止、单个或整批取消、失败项批量重试、ZIP / RAR / 7Z 压缩包导入，以及输入输出文件的定时自动清理（默认 24 小时）。单文件上限 200 MB，STL 默认最多 4,000,000 个三角面。
 
 ## 技术架构
 

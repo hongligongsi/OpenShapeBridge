@@ -21,7 +21,12 @@
  * 输入格式的内部标识。与后端 engine.FORMATS 的 Key 一一对应。
  * 新增输入格式时要在这里加一个成员，否则 Workbench 的格式表会有类型错误。
  */
-export type FormatKey = 'STL' | 'SLDPRT' | 'SLDASM' | 'PRT' | 'IGES' | 'STEP' | 'X_T' | 'JT' | 'SAT' | '3DM';
+export type FormatKey =
+  | 'STEP' | 'STL' | 'OBJ' | '3MF' | 'PLY' | 'GLB' | 'IGES' | 'X_T' | 'SAT'
+  | '3DM' | 'GLTF' | 'JT' | 'PRT' | 'SLDPRT' | 'SLDASM' | 'IFC' | 'DWG' | 'DXF';
+
+/** 查看器解码链路，与后端 Format.ViewEngine 一一对应。 */
+export type ViewEngine = 'browser' | 'canvas' | 'occt' | 'ifc' | 'bridge' | 'external';
 
 /**
  * 输出格式的内部标识。与后端 engine.OUTPUT_FORMATS 的 Key 一一对应。
@@ -44,8 +49,14 @@ export interface FormatInfo {
    * 前端据此决定上传后是直接创建任务，还是停在「需授权桥接」状态。
    */
   builtin: boolean;
-  /** 面向用户的一句话说明。 */
+  /** 面向用户的一句话转换说明。 */
   note: string;
+  /** 查看器的解码链路；决定前端读原始文件还是请求 /api/preview。 */
+  viewEngine?: ViewEngine;
+  /** 查看器默认视图：'3d' 三维模型，'2d' 二维图纸。 */
+  viewMode?: '3d' | '2d';
+  /** 查看器中对解码方式的如实说明。 */
+  viewNote?: string;
 }
 
 /**
@@ -121,9 +132,9 @@ export interface Capabilities {
   ok: true;
   /** 应用名与版本（启动横幅同源）。 */
   app: { name: string; version: string };
-  /** 各项上限，界面文案（「单文件 ≤ 100 MB」）与前端预检都读这里。 */
+  /** 各项上限，界面文案（「单文件 ≤ 200 MB」）与前端预检都读这里。 */
   limits: {
-    /** 单文件上限（MB），需求硬约束 100。 */
+    /** 单文件上限（MB），需求硬约束 200。 */
     maxFileMB: number;
     /** 同上，字节形式，用于前端比较 file.size。 */
     maxFileBytes: number;

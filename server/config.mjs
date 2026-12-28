@@ -10,8 +10,8 @@ const num = (value, fallback) => {
 export const APP_NAME = 'OpenShapeBridge';
 export const APP_VERSION = '1.0.0';
 
-/** 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。 */
-export const MAX_FILE_MB = 100;
+/** 需求硬约束：任意输入文件不超过 200 MB（含查看器上传与转换工作台上传）。 */
+export const MAX_FILE_MB = 200;
 export const MAX_FILE_BYTES = MAX_FILE_MB * 1024 * 1024;
 
 /** 超过该体积即提示“文件较大，转换耗时更长”。 */

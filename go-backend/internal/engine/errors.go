@@ -49,12 +49,14 @@ func NewError(code, message string, status int, hint string) *ConversionError {
 // 场景相关的建议（如桥接未配置）在构造错误时就写明。
 var ERROR_HINTS = map[string]string{
 	"E_BRIDGE_REQUIRED":   "原生 CAD 格式需要已授权的桥接引擎。请安装 DATKIT CrossManager Advanced 并配置 CX_CROSSMANAGER_CMD，或配置自定义 CX_BRIDGE_CMD。",
-	"E_FILE_TOO_LARGE":    "STL 等所有输入文件上限为 100 MB，请压缩网格或拆分模型后重试。",
+	"E_FILE_TOO_LARGE":    "STL 等所有输入文件上限为 200 MB，请压缩网格或拆分模型后重试。",
 	"E_MESH_TOO_DENSE":    "请先在建模软件中减面，再导出 STL 进行转换。",
 	"E_TIMEOUT":           "可尝试简化模型后重试；超大模型转换耗时更长。",
 	"E_ARCHIVE_ENCRYPTED": "加密压缩包无法在不接触明文口令的前提下检查内容，请先解压后再逐个添加。",
 	"E_ARCHIVE_NESTED":    "压缩包内不允许再包含压缩包，请先解压后逐个添加。",
 	"E_CANCELLED":         "任务已由用户取消，未生成输出文件。",
+	"E_VIEWER_DECODER_REQUIRED": "该格式没有可内置分发的开源解码器；请配置本机已授权的桥接引擎（CX_BRIDGE_CMD / CrossManager Advanced）或外部 DWG 转换器（CX_DWG_CONVERTER_CMD）。",
+	"E_PREVIEW_FAILED":          "无法生成该文件的预览网格，请确认文件完整后重试，或先用授权工具转为 STEP / STL 再查看。",
 }
 
 // ToPublicError 把任意 error 归一化为可安全返回给前端的结构。

@@ -30,6 +30,7 @@ int occt_iges_to_step(const char* inPath, const char* outPath, char* err, int er
 int occt_step_to_step(const char* inPath, const char* outPath, char* err, int errLen);
 int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, int errLen);
 int occt_export_from_step(const char* inPath, const char* outPath, const char* format, int* triangles, char* err, int errLen);
+int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* err, int errLen);
 */
 import "C"
 
@@ -47,6 +48,35 @@ type OcctVerifyResult struct {
 	Faces     int
 	ShapeType int // TopAbs_SOLID = 2
 	IsSolid   bool
+}
+
+// ThreeDMResult contains geometry counts collected by the openNURBS reader.
+type ThreeDMResult struct {
+	Breps, Extrusions, Surfaces, BrepFaces, FailedFaces int
+	Meshes, MeshTriangles, SubDFaces, SubDSkipped      int
+	Curves, InstanceRefs, Skipped                      int
+}
+
+// OpenNURBSThreeDMToStep converts Rhino geometry to STEP AP214 through OCCT.
+func OpenNURBSThreeDMToStep(inPath, outPath string) (*ThreeDMResult, error) {
+	cin, cout := C.CString(inPath), C.CString(outPath)
+	defer C.free(unsafe.Pointer(cin))
+	defer C.free(unsafe.Pointer(cout))
+	var stats [13]C.int
+	var errBuf [512]C.char
+	rc := C.on_3dm_to_step(cin, cout, &stats[0], &errBuf[0], C.int(len(errBuf)))
+	if rc != 0 {
+		code := C.GoString(&errBuf[0])
+		switch code {
+		case "E_3DM_READ":
+			return nil, newError(code, "无法读取该 3DM 文件，文件可能已损坏或不是有效的 Rhino 文件。", 400, "请在 Rhino 中重新打开并另存为 3DM 后重试。")
+		case "E_3DM_NO_SURFACE", "E_3DM_TRANSFER":
+			return nil, newError(code, "3DM 文件中没有可转换的三维曲面或实体。", 400, "请确认文件中包含 NURBS 曲面、B-rep、挤出体、网格或 SubD。")
+		default:
+			return nil, newError("E_3DM_ENGINE", fmt.Sprintf("openNURBS / OpenCascade 转换失败（%s）。", code), 500, "请确认文件几何完整后重试。")
+		}
+	}
+	return &ThreeDMResult{Breps:int(stats[0]), Extrusions:int(stats[1]), Surfaces:int(stats[2]), BrepFaces:int(stats[3]), FailedFaces:int(stats[4]), Meshes:int(stats[5]), MeshTriangles:int(stats[6]), SubDFaces:int(stats[7]), SubDSkipped:int(stats[8]), Curves:int(stats[9]), InstanceRefs:int(stats[10]), Skipped:int(stats[11])}, nil
 }
 
 // OCCTResult 是 OpenCascade 读取输入并重写为 STEP 的结果摘要（IGES 与 STEP 输入共用）。

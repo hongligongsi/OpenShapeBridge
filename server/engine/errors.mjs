@@ -21,7 +21,7 @@ export class ConversionError extends Error {
 export const ERROR_HINTS = {
   E_BRIDGE_REQUIRED:
     '原生 CAD 格式需要已授权的桥接引擎。请安装 DATKIT CrossManager Advanced 并配置 CX_CROSSMANAGER_CMD，或配置自定义 CX_BRIDGE_CMD。',
-  E_FILE_TOO_LARGE: 'STL 等所有输入文件上限为 100 MB，请压缩网格或拆分模型后重试。',
+  E_FILE_TOO_LARGE: 'STL 等所有输入文件上限为 200 MB，请压缩网格或拆分模型后重试。',
   E_EMPTY_FILE: '文件内容为空或不完整，无法转换。请检查源文件并重新导出。',
   E_UNSUPPORTED_FORMAT: '文件格式无法识别，请检查文件格式后重试。',
   E_STL_FORMAT: 'STL 网格数据异常、破损或无法解析。请在建模软件中修复或重新导出模型。',

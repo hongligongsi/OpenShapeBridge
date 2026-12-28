@@ -15,10 +15,18 @@ import (
 //   - Key：格式的内部标识，也是前端 FormatKey 联合类型的成员（如 "STL"、"SLDPRT"）。
 //   - Label / Name：短标签（徽标、列表用）与完整名称（提示文案用）。
 //   - Exts：可接受的扩展名（小写、不含点）。同一格式可有多个（IGES 的 igs / iges）。
-//   - Builtin：true 表示本仓库自带引擎能处理；false 表示必须由本机桥接引擎处理。
+//   - Builtin：true 表示本仓库自带引擎能转换为 STEP；false 表示转换需由本机桥接引擎处理。
 //   - BridgeInput：传给桥接引擎的「输入格式名」（CrossManager 的格式代码），仅 Builtin=false 时有意义。
 //     json:"-"：这是实现细节，不下发给前端。
-//   - Note：面向用户的一句话说明。
+//   - Note：面向用户的一句话转换说明。
+//   - ViewEngine：查看器采用哪条解码链路，与 Builtin 相互独立（浏览器直读格式未必能转 STEP）：
+//       browser  Three.js loader 在浏览器内直读（STL / OBJ / PLY / GLB / GLTF / 3MF）
+//       canvas   浏览器内 Canvas 2D 解析（DXF）
+//       occt     本机 OpenCascade 三角化为预览网格（STEP / IGES）
+//       ifc      本机轻量 IFC-SPF 解析器提取三角面（IFC）
+//       bridge   本机授权桥接引擎先转 STEP，再由 OCCT 三角化（X_T / SAT / JT / PRT / SLDPRT / SLDASM）
+//       external 外部 DWG 解码器（ODA / LibreDWG）先转 DXF，再由 2D 视图渲染
+//   - ViewMode / ViewNote：默认视图（3d / 2d）与如实标注的解码说明，供查看器页面展示。
 type Format struct {
 	Key         string   `json:"key"`
 	Label       string   `json:"label"`
@@ -27,32 +35,69 @@ type Format struct {
 	Builtin     bool     `json:"builtin"`
 	BridgeInput string   `json:"-"`
 	Note        string   `json:"note"`
+	ViewEngine  string   `json:"viewEngine"`
+	ViewMode    string   `json:"viewMode"`
+	ViewNote    string   `json:"viewNote"`
 }
 
 // FORMATS 是全部输入格式，顺序即前端列表的默认顺序。
 // 与 Node 版 server/formats.mjs 保持一致——两版的 Key、Exts、Builtin 必须相同，否则切换后端时
 // 同一个文件会在一边被接受、另一边被拒绝。
 var FORMATS = []Format{
+	{Key: "STEP", Label: "STEP", Name: "STEP / STP 模型", Exts: []string{"step", "stp"}, Builtin: true, BridgeInput: "STEP",
+		Note: "内置 OpenCascade 读取并按 STEP AP214 规范化写出",
+		ViewEngine: "occt", ViewMode: "3d", ViewNote: "本机 OpenCascade 读取并三角化，以三维网格预览"},
 	{Key: "STL", Label: "STL", Name: "STL 三角网格", Exts: []string{"stl"}, Builtin: true, BridgeInput: "STL",
-		Note: "内置网格转 B-Rep 引擎，单文件上限 100 MB"},
-	{Key: "SLDPRT", Label: "SLDPRT", Name: "SolidWorks 零件", Exts: []string{"sldprt"}, Builtin: false, BridgeInput: "SOLIDWORKS",
-		Note: "需要桥接引擎（如 CrossManager Advanced）"},
-	{Key: "SLDASM", Label: "SLDASM", Name: "SolidWorks 装配体", Exts: []string{"sldasm"}, Builtin: false, BridgeInput: "SOLIDWORKS",
-		Note: "需要桥接引擎；装配层级是否保留取决于引擎与配置"},
-	{Key: "PRT", Label: "PRT", Name: "Creo / NX 零件", Exts: []string{"prt"}, Builtin: false, BridgeInput: "CREO",
-		Note: "需要桥接引擎；可用 CX_BRIDGE_PRT_FORMAT 指定 CREO 或 UNIGRAPHICS"},
-	{Key: "IGES", Label: "IGES", Name: "IGES 曲面", Exts: []string{"igs", "iges"}, Builtin: true, BridgeInput: "IGES",
-		Note: "内置 OpenCascade IGES 读取引擎"},
-	{Key: "STEP", Label: "STEP", Name: "STEP 模型", Exts: []string{"step", "stp"}, Builtin: true, BridgeInput: "STEP",
-		Note: "内置 OpenCascade 读取并按 STEP AP214 规范化写出"},
+		Note: "内置网格转 B-Rep 引擎，单文件上限 200 MB",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地直接解析并渲染三维网格"},
+	{Key: "OBJ", Label: "OBJ", Name: "OBJ 网格模型", Exts: []string{"obj"}, Builtin: false, BridgeInput: "OBJ",
+		Note: "浏览器可直接查看；转 STEP 需要桥接引擎",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地直接解析 OBJ 网格；附带 .mtl 时一并读取"},
+	{Key: "3MF", Label: "3MF", Name: "3MF 增材制造模型", Exts: []string{"3mf"}, Builtin: false, BridgeInput: "3MF",
+		Note: "浏览器可直接查看；转 STEP 需要桥接引擎",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地解包 ZIP/3MF 并渲染三维网格与材质"},
+	{Key: "PLY", Label: "PLY", Name: "PLY 点云 / 网格", Exts: []string{"ply"}, Builtin: false, BridgeInput: "PLY",
+		Note: "浏览器可直接查看；转 STEP 需要桥接引擎",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地直接解析 PLY 网格或点云"},
+	{Key: "GLB", Label: "GLB", Name: "GLB 二进制 glTF", Exts: []string{"glb"}, Builtin: false, BridgeInput: "GLTF",
+		Note: "浏览器可直接查看；转 STEP 需要桥接引擎",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地解析 glTF 2.0 二进制场景"},
+	{Key: "IGES", Label: "IGES", Name: "IGES / IGS 曲面", Exts: []string{"igs", "iges"}, Builtin: true, BridgeInput: "IGES",
+		Note: "内置 OpenCascade IGES 读取引擎",
+		ViewEngine: "occt", ViewMode: "3d", ViewNote: "本机 OpenCascade 读取并三角化，以三维网格预览"},
 	{Key: "X_T", Label: "X_T", Name: "Parasolid 模型", Exts: []string{"x_t"}, Builtin: false, BridgeInput: "PARASOLID",
-		Note: "需要桥接引擎（如 CrossManager Advanced）"},
+		Note: "需要桥接引擎（如 CrossManager Advanced）",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
 	{Key: "JT", Label: "JT", Name: "JT 轻量化模型", Exts: []string{"jt"}, Builtin: false, BridgeInput: "JT",
-		Note: "需要桥接引擎（如 CrossManager Advanced）"},
+		Note: "需要桥接引擎（如 CrossManager Advanced）",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
 	{Key: "SAT", Label: "SAT", Name: "ACIS 实体模型", Exts: []string{"sat"}, Builtin: false, BridgeInput: "ACIS",
-		Note: "需要桥接引擎（如 CrossManager Advanced）"},
-	{Key: "3DM", Label: "3DM", Name: "Rhino 3DM 模型", Exts: []string{"3dm"}, Builtin: false, BridgeInput: "RHINO",
-		Note: "需要桥接引擎（如 CrossManager Advanced，需支持 Rhino 3DM）"},
+		Note: "需要桥接引擎（如 CrossManager Advanced）",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
+	{Key: "3DM", Label: "3DM", Name: "Rhino 3DM 模型", Exts: []string{"3dm"}, Builtin: true,
+		Note: "内置 openNURBS 解码器读取并转换为 STEP AP214",
+		ViewEngine: "occt", ViewMode: "3d", ViewNote: "内置 openNURBS / OpenCascade 读取并三角化预览"},
+	{Key: "GLTF", Label: "GLTF", Name: "glTF 场景", Exts: []string{"gltf"}, Builtin: false, BridgeInput: "GLTF",
+		Note: "浏览器可直接查看；转 STEP 需要桥接引擎",
+		ViewEngine: "browser", ViewMode: "3d", ViewNote: "浏览器本地解析 glTF 2.0 场景；外链贴图不会向网络请求"},
+	{Key: "PRT", Label: "PRT", Name: "Creo / NX 零件", Exts: []string{"prt"}, Builtin: false, BridgeInput: "CREO",
+		Note: "需要桥接引擎；可用 CX_BRIDGE_PRT_FORMAT 指定 CREO 或 UNIGRAPHICS",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
+	{Key: "SLDPRT", Label: "SLDPRT", Name: "SolidWorks 零件", Exts: []string{"sldprt"}, Builtin: false, BridgeInput: "SOLIDWORKS",
+		Note: "需要桥接引擎（如 CrossManager Advanced）",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
+	{Key: "SLDASM", Label: "SLDASM", Name: "SolidWorks 装配体", Exts: []string{"sldasm"}, Builtin: false, BridgeInput: "SOLIDWORKS",
+		Note: "需要桥接引擎；装配层级是否保留取决于引擎与配置",
+		ViewEngine: "bridge", ViewMode: "3d", ViewNote: "无开源解码器；需本机授权桥接引擎转 STEP 后预览"},
+	{Key: "IFC", Label: "IFC", Name: "IFC 建筑信息模型", Exts: []string{"ifc"}, Builtin: false, BridgeInput: "IFC",
+		Note: "查看器内置轻量 IFC 几何解析；转 STEP 需要桥接引擎",
+		ViewEngine: "ifc", ViewMode: "3d", ViewNote: "本机解析 IFC-SPF 中的三角化 / 面片几何并预览"},
+	{Key: "DWG", Label: "DWG", Name: "DWG 二维图纸", Exts: []string{"dwg"}, Builtin: false, BridgeInput: "DWG",
+		Note: "需要本机外部 DWG 解码器（ODA / LibreDWG）",
+		ViewEngine: "external", ViewMode: "2d", ViewNote: "二进制专有格式；需配置 CX_DWG_CONVERTER_CMD 转为 DXF 后查看"},
+	{Key: "DXF", Label: "DXF", Name: "DXF 二维图纸", Exts: []string{"dxf"}, Builtin: false, BridgeInput: "DXF",
+		Note: "浏览器可直接查看二维图纸；转 STEP 需要桥接引擎",
+		ViewEngine: "canvas", ViewMode: "2d", ViewNote: "浏览器本地解析 DXF 图元，以二维图纸视图渲染"},
 }
 
 // OutputFormat 描述一种可选的输出目标格式。

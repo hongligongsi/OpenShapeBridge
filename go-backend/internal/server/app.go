@@ -251,6 +251,8 @@ func (a *App) Handler() http.Handler {
 //	GET    /api/health                      健康检查
 //	GET    /api/capabilities                格式矩阵、限制、引擎与桥接状态（前端首屏据此渲染）
 //	POST   /api/files?name=                 流式上传单个文件
+//	GET    /api/files/{id}/raw              读取原始暂存字节（浏览器直读格式）
+//	GET    /api/preview?fileId=             生成本机解码的预览网格 / 二维图纸
 //	DELETE /api/files/{id}                  移除尚未转换的暂存文件
 //	POST   /api/archive?name=               导入 ZIP / RAR / 7Z
 //	POST   /api/convert                     提交文件 id 列表，创建转换任务
@@ -274,7 +276,9 @@ func (a *App) routes() {
 	})
 	m.HandleFunc("GET /api/capabilities", a.handleCapabilities)
 	m.HandleFunc("POST /api/files", a.handleUpload)
+	m.HandleFunc("GET /api/files/{id}/raw", a.handleRawFile)
 	m.HandleFunc("DELETE /api/files/{id}", a.handleDeleteFile)
+	m.HandleFunc("GET /api/preview", a.handlePreview)
 	m.HandleFunc("POST /api/archive", a.handleArchive)
 	m.HandleFunc("POST /api/convert", a.handleConvert)
 	m.HandleFunc("POST /api/jobs/cancel-all", a.handleCancelAll)
@@ -308,9 +312,11 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"detail": "OpenCascade C++ 读取并转写为 STEP AP214；按源文件的曲面/壳体结构输出。", "formats": []string{"IGES"}},
 		{"id": "step", "label": "STEP / STP → STP", "status": "ready", "tag": "内置",
 			"detail": "OpenCascade 读取 STEP 并按 AP214 重新写出，几何不变，用于规范化与完整性校验。", "formats": []string{"STEP"}},
+		{"id": "3dm", "label": "Rhino 3DM → STP", "status": "ready", "tag": "内置",
+			"detail": "内置 openNURBS 读取 NURBS / B-rep / 挤出 / 网格 / SubD 并转换为 STEP AP214。", "formats": []string{"3DM"}},
 		{"id": "native", "label": "原生 CAD → STP", "status": map[bool]string{true: "ready", false: "bridge-required"}[bridge.Configured],
 			"tag":    map[bool]string{true: "桥接已接入", false: "需桥接引擎"}[bridge.Configured],
-			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT", "3DM"}},
+			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT"}},
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "app": map[string]any{"name": config.AppName, "version": config.AppVersion},
@@ -337,10 +343,10 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 
 /* ----------------------------- 上传 ----------------------------- */
 
-// streamUpload 流式接收请求体到目标路径，同时做 100 MB 硬限制与 SHA-256 计算。
+// streamUpload 流式接收请求体到目标路径，同时做 200 MB 硬限制与 SHA-256 计算。
 // 返回 (size, sha256, error)；超限或空文件时删除 .part，不留下残留。
 //
-// 两道体积防线（需求硬约束：任意输入 ≤ 100 MB）：
+// 两道体积防线（需求硬约束：任意输入 ≤ 200 MB）：
 //  1. 看声明的 Content-Length，超过就直接拒绝，一个字节都不落盘。
 //  2. 边读边计数——客户端可能撒谎（声明小、实际发大），这是真正的硬限制；一旦越界立即停止并删除 .part。
 //
@@ -460,7 +466,7 @@ func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 
 // handleArchive 导入压缩包：POST /api/archive?name=<包名>，请求体即压缩包字节。
 //
-// 流程：压缩包先流式落到 tmp/（同样受 100 MB 限制），交给 ExtractArchive 逐条目校验并解出受支持的模型文件
+// 流程：压缩包先流式落到 tmp/（同样受 200 MB 限制），交给 ExtractArchive 逐条目校验并解出受支持的模型文件
 // 到 uploads/，最后无论成败都删掉压缩包本身（defer os.Remove）——只保留解出来的模型。
 // 「部分成功」是常态：包里混有无关文件时，能转的入列、不能转的进 rejected 列表，各自带原因，不会整包拒绝。
 // 整包级别的失败（加密、嵌套、损坏、超限）才返回错误，详见 archive.go。
@@ -470,7 +476,7 @@ func (a *App) handleArchive(w http.ResponseWriter, r *http.Request) {
 	if name == "" || !engine.ARCHIVE_EXTS[ext] {
 		writeErrCode(w, 415, "E_ARCHIVE_UNSUPPORTED",
 			fmt.Sprintf("不支持的压缩包类型「.%s」。", ext),
-			"当前支持 ZIP、RAR、7Z 压缩包，单包不超过 100 MB，包内不超过 50 个文件。")
+			"当前支持 ZIP、RAR、7Z 压缩包，单包不超过 200 MB，包内不超过 50 个文件。")
 		return
 	}
 	archivePath := filepath.Join(a.Manager.TmpDir(), "arc_"+newID()+"."+ext)

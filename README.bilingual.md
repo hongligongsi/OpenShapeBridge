@@ -5,9 +5,9 @@
 
 **简体中文** · [English](#openshapebridge-english)
 
-> **把三维模型留在本机，转成你需要的格式。**
+> **把三维模型与二维图纸留在本机，直接查看或转成你需要的格式。**
 >
-> OpenShapeBridge 是一款**本地优先、零上传**的三维模型格式转换工具：核心方向是把 STL 网格转为 STEP（AP214），同时支持 IGES / STEP 规范化重写，并可输出 IGES、STL、VRML、DXF 等多种格式。解析、拓扑重建、写出与预览全部在你的电脑上完成，模型文件不会离开本机。
+> OpenShapeBridge 是一款**本地优先、零上传**的 3D 模型 / 2D 图纸查看与格式转换工具：内置查看器（`/viewer`）可打开 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 及 ZIP / RAR / 7Z 压缩包；转换工作台把 STL 网格转为 STEP（AP214），同时支持 IGES / STEP / 3DM 规范化重写，并可输出 IGES、STL、VRML、DXF 等格式。解析、三角化、渲染、拓扑重建与写出全部在你的电脑上完成，模型文件不会离开本机。
 
 ![OpenShapeBridge 工作台](screenshots/01-workbench.png)
 
@@ -60,7 +60,8 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 - **内置 STL → STEP**：支持二进制与 ASCII STL；自动焊点、重建边拓扑、合并相邻共面三角面、判定封闭流形。封闭网格输出实体（`MANIFOLD_SOLID_BREP`），开放网格如实输出曲面壳体并给出质量提示。
 - **9 种输出格式**：STP、IGES、STL、WRL、DXF 由内置引擎直接写出；X_T、SAT、3DM、C4D 通过本机授权桥接引擎写出。
 - **IGES / STEP 规范化**：OpenCascade 读取后按 AP214 重新写出，几何不变，顺带校验源文件可读性。
-- **原生 CAD 格式**：SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM 由用户自备的合法授权桥接引擎（如 DATKIT CrossManager Advanced）转换，未接入时明确报 `E_BRIDGE_REQUIRED` 并提供接入指引。
+- **内置 3DM 解码**：内置 openNURBS 读取 Rhino 3DM 的 NURBS / B-rep / 挤出 / 网格 / SubD 并转 STEP AP214，无需桥接引擎。
+- **原生 CAD 格式**：SLDPRT、SLDASM、PRT、X_T、JT、SAT 由用户自备的合法授权桥接引擎（如 DATKIT CrossManager Advanced）转换，未接入时明确报 `E_BRIDGE_REQUIRED` 并提供接入指引。
 - **批量与压缩包导入**：一次最多 24 个文件，支持整个文件夹拖入；ZIP / RAR / 7Z 压缩包自动解包入列（包内不超过 50 个文件）。
 - **实时进度与三维预览**：SSE 推送每个任务的阶段与进度；STL 结果可在浏览器内三维预览（three.js）。
 - **单位换算**：STL 源坐标单位可选 mm / cm / m / in，输出统一为毫米。
@@ -75,7 +76,8 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | STL | `.stl` | 内置流式网格转 B-Rep | 二进制 / ASCII；焊点、边拓扑重建、共面合并、封闭流形判定 |
 | IGES / IGS | `.igs` `.iges` | OpenCascade 7.9（CGO 直连） | 按源文件的曲面 / 壳体原样转写 |
 | STEP / STP | `.step` `.stp` | OpenCascade 7.9（CGO 直连） | 按 AP214 规范化重写 |
-| 原生 CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` `.3dm` | 本机桥接引擎 | SolidWorks / Creo / NX / Parasolid / JT / ACIS / Rhino；需已授权的桥接引擎 |
+| 3DM | `.3dm` | 内置 openNURBS | Rhino NURBS / B-rep / 挤出 / 网格 / SubD |
+| 原生 CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` | 本机桥接引擎 | SolidWorks / Creo / NX / Parasolid / JT / ACIS；需已授权的桥接引擎 |
 | 压缩包 | `.zip` `.rar` `.7z` | 内置解包 | 包内受支持的模型逐个入列；拒绝加密、嵌套、路径穿越 |
 
 ### 输出格式
@@ -95,11 +97,11 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 | 约束 | 默认值 | 行为 |
 | --- | --- | --- |
-| 单文件上限 | 100 MB | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
+| 单文件上限 | 200 MB | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
 | 大文件提醒 | ≥ 20 MB | 转换前弹出确认框 |
-| STL 三角面上限 | 2,000,000 面 | 可用 `CX_MAX_STL_TRIANGLES` 调整 |
+| STL 三角面上限 | 4,000,000 面 | 可用 `CX_MAX_STL_TRIANGLES` 调整 |
 | 单批文件数 | 24 个 | 一次可拖入多个文件或整个文件夹 |
-| 压缩包 | 包内 ≤ 50 个文件 | 拒绝加密、嵌套、路径穿越与不支持的格式 |
+| 压缩包 | 单包 ≤ 200 MB、包内 ≤ 50 个文件、解压总量 ≤ 600 MB | 拒绝加密、嵌套、路径穿越与不支持的格式 |
 | 单任务超时 | 180 秒（桥接 300 秒） | 到时强制终止独立子进程，不波及其他任务 |
 | 本地数据保留 | 24 小时 | 到期自动清除输入副本、输出与临时文件 |
 
@@ -162,7 +164,7 @@ npm run dev          # Vite：http://127.0.0.1:5173，/api 代理到 127.0.0.1:5
 ### 5.1 工作台
 
 1. **选择设置**：在顶部选择「STL 源坐标单位」（source unit，默认毫米）与「输出格式」（output format，默认 STP）。
-2. **添加文件**：点击「点击此处」选择文件，或把文件 / 整个文件夹拖入上传区；也可拖入 ZIP / RAR / 7Z 压缩包。单次最多 24 个文件，单文件不超过 100 MB。
+2. **添加文件**：点击「点击此处」选择文件，或把文件 / 整个文件夹拖入上传区；也可拖入 ZIP / RAR / 7Z 压缩包。单次最多 24 个文件，单文件不超过 200 MB。
 3. **自动转换**：文件上传完成后自动进入串行队列逐个转换，无需再点「开始」。达到 20 MB 的文件会先弹出确认框，可选择「继续转换」或「仅转换较小的文件」。
 4. **查看结果**：每一行显示等待 / 转换 / 成功 / 失败 / 已取消状态与进度；成功后可「下载」，STL 结果还可三维「预览」。
 5. **不合规的文件**：格式、体积、面数等不满足要求的文件在添加阶段就被拦下，显示在「未加入队列」面板并说明原因，一个字节都不会发给服务端。
@@ -204,7 +206,7 @@ npm run dev          # Vite：http://127.0.0.1:5173，/api 代理到 127.0.0.1:5
 | --- | --- | --- | --- |
 | `PORT` | 服务端口；被占用时自动顺延 | `5178` | 两者 |
 | `CX_DATA_DIR` | 本地数据目录（输入副本、输出、历史） | 可执行文件同级 `.openshapebridge/` | 两者 |
-| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `2000000` | 两者 |
+| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000` | 两者 |
 | `CX_RETENTION_HOURS` | 数据保留小时数 | `24` | 两者 |
 | `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时（毫秒），到时强制终止子进程 | `180000` | 两者 |
 | `CX_BRIDGE_TIMEOUT_MS` | 桥接任务超时（毫秒） | `300000` | 两者 |
@@ -245,9 +247,10 @@ npm run dev          # Vite：http://127.0.0.1:5173，/api 代理到 127.0.0.1:5
 | --- | --- | --- |
 | `GET /api/health` | 健康检查，返回应用名与版本 | 200 |
 | `GET /api/capabilities` | 格式矩阵、各项限额、可选单位、引擎与桥接状态 | 200 |
-| `POST /api/files?name=<文件名>` | 流式上传单个文件（≤ 100 MB），返回暂存记录与 SHA-256 | 201 |
+| `POST /api/files?name=<文件名>` | 流式上传单个文件（≤ 200 MB），返回暂存记录与 SHA-256 | 201 |
 | `DELETE /api/files/{id}` | 移除尚未转换的暂存文件 | 200 |
 | `POST /api/archive?name=<包名>` | 导入 ZIP / RAR / 7Z 压缩包并逐项校验 | 201 |
+| `GET /api/preview?fileId=<文件ID>` | 本机解码并输出预览网格（STL）或 DXF 图纸，失败时返回明确错误码 | 200 |
 | `POST /api/convert` | 提交文件 ID 列表、单位与输出格式，创建串行转换任务 | 202 |
 | `GET /api/jobs` | 全部任务与队列快照 | 200 |
 | `GET /api/jobs/{id}` | 查询单个任务 | 200 |
@@ -308,7 +311,7 @@ curl -OJ http://127.0.0.1:5178/api/jobs/<jobId>/download
 | 403 | `E_FORBIDDEN_HOST` | `Host` 头不是本机回环地址 |
 | 404 | `E_FILE_NOT_FOUND` / `E_JOB_NOT_FOUND` | 暂存文件或任务不存在（可能已被清理） |
 | 409 | `E_FILE_IN_USE` / `E_JOB_NOT_CANCELLABLE` | 文件正在队列中不能删除；任务已结束不能取消 |
-| 413 | `E_FILE_TOO_LARGE` | 超过 100 MB 上限 |
+| 413 | `E_FILE_TOO_LARGE` | 超过 200 MB 上限 |
 | 415 | `E_UNSUPPORTED_FORMAT` / `E_ARCHIVE_UNSUPPORTED` | 不支持的文件或压缩包类型 |
 
 转换过程中的失败（如 `E_STL_FORMAT`、`E_MESH_TOO_DENSE`、`E_TIMEOUT`、`E_ENGINE_CRASHED`、`E_BRIDGE_REQUIRED`）不以 HTTP 错误返回，而是写在任务的 `error` 字段里（`code` / `message` / `hint`），通过 SSE 或查询接口获取。错误码一经发布即保持稳定，客户端应按 `code` 分支处理。
@@ -460,7 +463,8 @@ Three key design decisions:
 - **Built-in STL → STEP**: binary and ASCII STL; automatic vertex welding, edge-topology rebuilding, merging of adjacent coplanar triangles and watertight-manifold detection. A closed mesh yields a solid (`MANIFOLD_SOLID_BREP`); an open mesh honestly yields a surface shell plus a quality hint.
 - **9 output formats**: STP, IGES, STL, WRL and DXF are written by the built-in engine; X_T, SAT, 3DM and C4D are written through a locally licensed bridge engine.
 - **IGES / STEP normalization**: OpenCascade reads the file and rewrites it as AP214 with unchanged geometry, verifying along the way that the source file is readable.
-- **Native CAD formats**: SLDPRT, SLDASM, PRT, X_T, JT, SAT and 3DM are converted by a bridge engine you own and are licensed to use (for example DATKIT CrossManager Advanced). Without one, the task fails explicitly with `E_BRIDGE_REQUIRED` and a setup guide.
+- **Built-in 3DM decoding**: openNURBS reads Rhino NURBS / B-rep / extrusions / meshes / SubD from `.3dm` and writes STEP AP214 without any bridge engine.
+- **Native CAD formats**: SLDPRT, SLDASM, PRT, X_T, JT and SAT are converted by a bridge engine you own and are licensed to use (for example DATKIT CrossManager Advanced). Without one, the task fails explicitly with `E_BRIDGE_REQUIRED` and a setup guide.
 - **Batch and archive import**: up to 24 files at a time, including whole folders; ZIP / RAR / 7Z archives are unpacked and queued automatically (at most 50 files per archive).
 - **Live progress and 3D preview**: SSE pushes the stage and progress of every task; STL results can be previewed in 3D in the browser (three.js).
 - **Unit conversion**: choose the STL source unit from mm / cm / m / in; output is always in millimetres.
@@ -475,7 +479,8 @@ Three key design decisions:
 | STL | `.stl` | Built-in streaming mesh-to-B-Rep | Binary / ASCII; vertex welding, edge-topology rebuilding, coplanar merge, watertight-manifold detection |
 | IGES / IGS | `.igs` `.iges` | OpenCascade 7.9 (direct CGO binding) | Surfaces / shells are rewritten as they appear in the source |
 | STEP / STP | `.step` `.stp` | OpenCascade 7.9 (direct CGO binding) | Normalized rewrite as AP214 |
-| Native CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` `.3dm` | Local bridge engine | SolidWorks / Creo / NX / Parasolid / JT / ACIS / Rhino; requires a licensed bridge engine |
+| 3DM | `.3dm` | Built-in openNURBS | Rhino NURBS / B-rep / extrusions / meshes / SubD |
+| Native CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` | Local bridge engine | SolidWorks / Creo / NX / Parasolid / JT / ACIS; requires a licensed bridge engine |
 | Archives | `.zip` `.rar` `.7z` | Built-in unpacking | Supported models inside are queued one by one; encrypted, nested and path-traversal entries are rejected |
 
 ### Output formats
@@ -495,11 +500,11 @@ Every non-STP output is produced by first generating an intermediate STEP and th
 
 | Limit | Default | Behaviour |
 | --- | --- | --- |
-| Max file size | 100 MB | Enforced twice — a front-end pre-check and a streaming byte count on the server; oversized files get `413 E_FILE_TOO_LARGE` |
+| Max file size | 200 MB | Enforced twice — a front-end pre-check and a streaming byte count on the server; oversized files get `413 E_FILE_TOO_LARGE` |
 | Large-file prompt | ≥ 20 MB | A confirmation dialog is shown before converting |
-| Max STL triangles | 2,000,000 | Adjustable with `CX_MAX_STL_TRIANGLES` |
+| Max STL triangles | 4,000,000 | Adjustable with `CX_MAX_STL_TRIANGLES` |
 | Files per batch | 24 | Several files or a whole folder can be dropped at once |
-| Archives | ≤ 50 files inside | Encrypted, nested, path-traversal and unsupported entries are rejected |
+| Archives | ≤ 200 MB per archive, ≤ 50 files inside, ≤ 600 MB extracted | Encrypted, nested, path-traversal and unsupported entries are rejected |
 | Per-task timeout | 180 s (300 s for bridged tasks) | The isolated subprocess is force-terminated; other tasks are unaffected |
 | Local data retention | 24 hours | Input copies, outputs and temporary files are removed when the period expires |
 
@@ -562,7 +567,7 @@ npm run dev          # Vite at http://127.0.0.1:5173, proxying /api to 127.0.0.1
 ### 5.1 Workbench
 
 1. **Choose your settings**: at the top, pick the 「STL 源坐标单位」 (STL source unit, millimetres by default) and the 「输出格式」 (output format, STP by default).
-2. **Add files**: click 「点击此处」 to pick files, or drop files / a whole folder onto the upload area. ZIP / RAR / 7Z archives work too. Up to 24 files at a time, 100 MB each.
+2. **Add files**: click 「点击此处」 to pick files, or drop files / a whole folder onto the upload area. ZIP / RAR / 7Z archives work too. Up to 24 files at a time, 200 MB each.
 3. **Automatic conversion**: as soon as a file has uploaded it enters the serial queue and is converted in turn — there is no separate "Start" button. Files of 20 MB or more trigger a confirmation dialog first, where you can choose 「继续转换」 (continue) or convert only the smaller files.
 4. **Check the results**: each row shows its state — waiting, converting, done, failed or cancelled — along with progress. Finished rows offer 「下载」 (download); STL results also offer a 3D 「预览」 (preview).
 5. **Rejected files**: files that fail the format, size or triangle-count checks are stopped at the add stage, listed in the 「未加入队列」 (not queued) panel with the reason, and never sent to the service.
@@ -604,7 +609,7 @@ The "Backend" column: **both** = read by the Go build and the Node build alike; 
 | --- | --- | --- | --- |
 | `PORT` | Service port; moves to the next free port if taken | `5178` | both |
 | `CX_DATA_DIR` | Local data directory (input copies, outputs, history) | `.openshapebridge/` next to the executable | both |
-| `CX_MAX_STL_TRIANGLES` | Maximum STL triangle count | `2000000` | both |
+| `CX_MAX_STL_TRIANGLES` | Maximum STL triangle count | `4000000` | both |
 | `CX_RETENTION_HOURS` | Data retention in hours | `24` | both |
 | `CX_CONVERT_TIMEOUT_MS` | Per-task conversion timeout in milliseconds; the subprocess is force-terminated when it elapses | `180000` | both |
 | `CX_BRIDGE_TIMEOUT_MS` | Timeout in milliseconds for bridged tasks | `300000` | both |
@@ -645,9 +650,10 @@ Full steps, placeholders and the format mapping are in [`docs/bridge-engine.md`]
 | --- | --- | --- |
 | `GET /api/health` | Health check; returns the app name and version | 200 |
 | `GET /api/capabilities` | Format matrix, every limit, available units, engine and bridge status | 200 |
-| `POST /api/files?name=<file name>` | Stream-upload a single file (≤ 100 MB); returns the staged record with its SHA-256 | 201 |
+| `POST /api/files?name=<file name>` | Stream-upload a single file (≤ 200 MB); returns the staged record with its SHA-256 | 201 |
 | `DELETE /api/files/{id}` | Remove a staged file that has not been converted yet | 200 |
 | `POST /api/archive?name=<archive name>` | Import a ZIP / RAR / 7Z archive and validate it entry by entry | 201 |
+| `GET /api/preview?fileId=<file id>` | Decode locally and return a preview mesh (STL) or DXF drawing; failures carry explicit error codes | 200 |
 | `POST /api/convert` | Submit file IDs, the unit and the output format; creates serial conversion jobs | 202 |
 | `GET /api/jobs` | All jobs plus a queue snapshot | 200 |
 | `GET /api/jobs/{id}` | Query a single job | 200 |
@@ -708,7 +714,7 @@ Failure responses all have the form `{"ok":false,"code":"E_XXX","message":"…",
 | 403 | `E_FORBIDDEN_HOST` | The `Host` header is not the local loopback address |
 | 404 | `E_FILE_NOT_FOUND` / `E_JOB_NOT_FOUND` | Staged file or job does not exist (it may have been cleaned up) |
 | 409 | `E_FILE_IN_USE` / `E_JOB_NOT_CANCELLABLE` | File is in the queue and cannot be removed; job has already finished and cannot be cancelled |
-| 413 | `E_FILE_TOO_LARGE` | Over the 100 MB limit |
+| 413 | `E_FILE_TOO_LARGE` | Over the 200 MB limit |
 | 415 | `E_UNSUPPORTED_FORMAT` / `E_ARCHIVE_UNSUPPORTED` | Unsupported file or archive type |
 
 Failures during conversion (such as `E_STL_FORMAT`, `E_MESH_TOO_DENSE`, `E_TIMEOUT`, `E_ENGINE_CRASHED`, `E_BRIDGE_REQUIRED`) are not returned as HTTP errors. They are written into the job's `error` field (`code` / `message` / `hint`) and delivered through SSE or the query endpoints. Error codes are stable once released; clients should branch on `code`.

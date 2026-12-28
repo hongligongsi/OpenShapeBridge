@@ -192,7 +192,7 @@ export function createApp(options = {}) {
     }
     const ext = extOf(name);
 
-    // 先看 Content-Length，超限直接拒绝，不把 100MB+ 数据写入磁盘。
+    // 先看 Content-Length，超限直接拒绝，不把 200MB+ 数据写入磁盘。
     const declared = Number(req.headers['content-length']);
     if (Number.isFinite(declared) && declared > MAX_FILE_BYTES) {
       req.resume();
@@ -276,6 +276,38 @@ export function createApp(options = {}) {
     });
   });
 
+  /**
+   * 读取暂存文件原始字节，供查看器在浏览器内直读 STL / OBJ / PLY / GLB / GLTF / 3MF / DXF。
+   * 路径只来自服务端登记记录，不接受客户端传入路径。
+   */
+  app.get('/api/files/:id/raw', (req, res) => {
+    const record = manager.getFileRecord(req.params.id);
+    if (!record) {
+      return res.status(404).json({ ok: false, code: 'E_FILE_NOT_FOUND', message: '找不到对应的文件，可能已被清理或页面已刷新。' });
+    }
+    const format = formatForFilename(record.name);
+    if (!format || (format.viewEngine !== 'browser' && format.viewEngine !== 'canvas')) {
+      return res.status(415).json({ ok: false, code: 'E_VIEWER_USE_RAW', message: '该格式需要本机解码，不能直接读取原始字节。' });
+    }
+    res.set('Content-Type', 'application/octet-stream');
+    res.set('Content-Disposition', 'inline');
+    res.set('Cache-Control', 'no-store');
+    res.sendFile(record.inputPath);
+  });
+
+  /**
+   * Node 回退后端不提供服务端三角化预览（STEP / IGES / IFC / 商业 CAD）。
+   * 如实告知用户切换到默认 Go 后端，而不伪造预览结果。
+   */
+  app.get('/api/preview', (req, res) => {
+    res.status(501).json({
+      ok: false,
+      code: 'E_PREVIEW_BACKEND_REQUIRED',
+      message: '当前使用 Node 回退后端，不支持本机几何预览；请运行 npm start 切换到默认 Go 后端。',
+      hint: '浏览器直读格式（STL / OBJ / PLY / GLB / GLTF / 3MF / DXF）仍可正常查看。',
+    });
+  });
+
   // 移除一个尚未开始转换的上传文件（用户在队列中点“移除”时调用）。
   app.delete('/api/files/:id', (req, res) => {
     const record = manager.getFileRecord(req.params.id);
@@ -293,7 +325,7 @@ export function createApp(options = {}) {
   });
 
   /**
-   * 导入 ZIP / RAR / 7Z 压缩包：先流式接收（≤100 MB），再在本机解包并逐项校验。
+   * 导入 ZIP / RAR / 7Z 压缩包：先流式接收（≤200 MB），再在本机解包并逐项校验。
    * 包内文件会被登记为普通上传文件，随后走与单文件完全一致的转换队列。
    */
   app.post('/api/archive', (req, res, next) => {
@@ -305,7 +337,7 @@ export function createApp(options = {}) {
         ok: false,
         code: 'E_ARCHIVE_UNSUPPORTED',
         message: `不支持的压缩包类型「.${ext || '未知'}」。`,
-        hint: '当前支持 ZIP、RAR、7Z 压缩包，单包不超过 100 MB，包内不超过 50 个文件。',
+        hint: '当前支持 ZIP、RAR、7Z 压缩包，单包不超过 200 MB，包内不超过 50 个文件。',
       });
     }
     const declared = Number(req.headers['content-length']);

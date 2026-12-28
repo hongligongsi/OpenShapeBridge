@@ -66,12 +66,12 @@ test('基础接口与安全响应头', async () => {
 
   const capsRes = await fetch(`${base}/api/capabilities`);
   const caps = await capsRes.json();
-  assert.equal(caps.limits.maxFileMB, 100);
-  assert.equal(caps.limits.maxFileBytes, 100 * 1024 * 1024);
+  assert.equal(caps.limits.maxFileMB, 200);
+  assert.equal(caps.limits.maxFileBytes, 200 * 1024 * 1024);
   assert.equal(caps.output.ext, 'stp');
   assert.deepEqual(
     caps.formats.map((f) => f.key),
-    ['STL', 'SLDPRT', 'SLDASM', 'PRT', 'IGES', 'X_T', 'JT', 'SAT'],
+    ['STEP', 'STL', 'OBJ', '3MF', 'PLY', 'GLB', 'IGES', 'X_T', 'JT', 'SAT', '3DM', 'GLTF', 'PRT', 'SLDPRT', 'SLDASM', 'IFC', 'DWG', 'DXF'],
   );
   const stl = caps.engines.find((e) => e.id === 'stl');
   assert.equal(stl.status, 'ready');
@@ -100,7 +100,7 @@ test('STL 拒绝：不支持的扩展名与空文件', async () => {
   assert.equal((await empty.json()).code, 'E_EMPTY_FILE');
 });
 
-test('超过 100 MB 的 STL 在写入磁盘前被拒绝（413）', async () => {
+test('超过 200 MB 的 STL 在写入磁盘前被拒绝（413）', async () => {
   const result = await new Promise((resolve) => {
     const req = http.request({
       host: '127.0.0.1',
@@ -119,7 +119,7 @@ test('超过 100 MB 的 STL 在写入磁盘前被拒绝（413）', async () => {
   assert.equal(result.status, 413);
   const body = JSON.parse(result.body);
   assert.equal(body.code, 'E_FILE_TOO_LARGE');
-  assert.match(body.message, /100 MB/);
+  assert.match(body.message, /200 MB/);
   // 没有留下任何部分文件
   assert.deepEqual(fs.readdirSync(path.join(dataDir, 'uploads')), []);
 });

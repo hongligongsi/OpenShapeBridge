@@ -36,7 +36,7 @@ type WorkerMessage struct {
 	Data     map[string]any   `json:"data,omitempty"`
 	Error    *ConversionError `json:"error,omitempty"`
 }
-
+   
 // ProgressEmitter 由父进程实现，用于把 worker 进度转发到 SSE。
 type ProgressEmitter func(progress *int, phase, stage string)
 
@@ -166,7 +166,13 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 		}
 		warnings := []string{}
 		if written.Mesh.Dropped > 0 {
-			warnings = append(warnings, fmt.Sprintf("已忽略 %d 个退化三角面（顶点重合或面积为零）。", written.Mesh.Dropped))
+			warnings = append(warnings, fmt.Sprintf("已忽略 %d 个退化三角面（顶点重合或面积近似为零）。", written.Mesh.Dropped))
+		}
+		if written.Mesh.RepairedFaces > 0 {
+			warnings = append(warnings, fmt.Sprintf("已修复 %d 个绕序不一致的三角面，重建为一致朝外的封闭拓扑。", written.Mesh.RepairedFaces))
+		}
+		if written.Mesh.InvertedCorrected {
+			warnings = append(warnings, "源网格整体法向朝内，已自动翻转为朝外，避免出现负体积实体。")
 		}
 		if !verified.Closed {
 			warnings = append(warnings, fmt.Sprintf(
@@ -176,6 +182,24 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 		if written.Mesh.Dropped > 0 && parsed.TriangleCount > 0 &&
 			float64(written.Mesh.Dropped)/float64(parsed.TriangleCount) > 0.02 {
 			warnings = append(warnings, "退化面比例超过 2%，建议检查源模型质量。")
+		}
+		// 内核级回读复核：正则校验只能确认 STEP 结构完整，OCCT 才能真正确认 B-Rep 可被 CAD 内核缝合。
+		// 仅在中等规模输出（≤ 10000 面）上启用，避免超大文件回读耗时过长；发现偏差时如实提示，不隐瞒。
+		kernelCheck := map[string]any{"performed": false}
+		if verified.Faces <= 10000 {
+			if occt, err := OcctVerifySolid(job.TempOutputPath); err == nil {
+				kernelCheck = map[string]any{"performed": true, "faces": occt.Faces, "isSolid": occt.IsSolid}
+				if occt.Faces != verified.Faces {
+					warnings = append(warnings, fmt.Sprintf(
+						"OpenCascade 回读得到 %d 个面，与写出统计 %d 个面不一致，请在目标 CAD 中复核。",
+						occt.Faces, verified.Faces))
+				}
+				if written.Closed && !occt.IsSolid {
+					warnings = append(warnings, "OpenCascade 未将输出识别为封闭实体，请在目标 CAD 中复核后再用于下游建模。")
+				}
+			} else if written.Closed {
+				warnings = append(warnings, "OpenCascade 未能回读该输出，请在目标 CAD 软件中复核。")
+			}
 		}
 		sourceUnit := job.SourceUnit
 		if sourceUnit == "" {
@@ -224,6 +248,26 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 		return occtWorkerResult(res, "STEP", "step",
 			"内置 OpenCascade STEP 读取器与 AP214 写出器（几何不变，仅规范化文件结构）",
 			"输入为曲面/壳体 STEP，已按原样重新写出为 STEP 曲面模型。"), nil
+
+	case "3DM":
+		emit(intPtr(10), "reading", "正在读取 Rhino 3DM 几何")
+		res, err := OpenNURBSThreeDMToStep(job.InputPath, job.TempOutputPath)
+		if err != nil { return nil, err }
+		verified, err := VerifyStepFile(job.TempOutputPath, "E_3DM_ENGINE")
+		if err != nil { return nil, err }
+		sha, err := SHA256File(job.TempOutputPath)
+		if err != nil { return nil, err }
+		warnings := []string{}
+		if res.FailedFaces > 0 || res.SubDSkipped > 0 { warnings = append(warnings, "部分 3DM 曲面未能重建，已跳过；请检查输出与源模型。") }
+		if res.Skipped > 0 { warnings = append(warnings, fmt.Sprintf("已跳过 %d 个点、标注、灯光或不支持对象。", res.Skipped)) }
+		return map[string]any{
+			"engine": "openNURBS + OpenCascade (CGO)", "engineDetail": "内置 Rhino 3DM 解码器；NURBS / B-rep / 挤出 / 网格 / 块实例 / SubD 转 STEP AP214",
+			"sourceFormat": "3DM", "sourceUnit": "Rhino 文件单位（输出已换算为 mm）", "outputUnit": "mm",
+			"representation": verified.Representation, "closed": verified.Closed, "faces": verified.Faces,
+			"sourceStats": map[string]any{"kind":"3dm", "breps":res.Breps, "extrusions":res.Extrusions, "surfaces":res.Surfaces, "brepFaces":res.BrepFaces, "failedFaces":res.FailedFaces, "meshes":res.Meshes, "meshTriangles":res.MeshTriangles, "subdFaces":res.SubDFaces, "subdSkipped":res.SubDSkipped, "curves":res.Curves, "instanceRefs":res.InstanceRefs, "skipped":res.Skipped},
+			"outputStats": map[string]any{"faces":verified.Faces, "closed":verified.Closed, "representation":verified.Representation},
+			"bytes":verified.Bytes, "sha256":sha, "warnings":warnings,
+		}, nil
 	}
 
 	if !format.Builtin {

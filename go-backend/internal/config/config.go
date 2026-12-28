@@ -3,7 +3,7 @@
 // 两类配置：
 //
 //  1. 常量（const 块）：需求硬约束或产品决策，改了要重新编译。前端通过 /api/capabilities 拿到它们的值
-//     来渲染界面（如「单文件 ≤ 100 MB」），所以改这里等于改了用户看到的承诺，README 也要同步。
+//     来渲染界面（如「单文件 ≤ 200 MB」），所以改这里等于改了用户看到的承诺，README 也要同步。
 //
 //  2. 环境变量覆盖（var 块）：运维 / 高级用户可在不改代码的前提下调整的运行时参数。
 //     在进程启动时读一次（包初始化），运行中改环境变量不生效，需要重启服务。
@@ -28,13 +28,13 @@ const (
 	// AppVersion 是版本号，同时出现在 package.json 与启动横幅里。发新版时两处一起改。
 	AppVersion = "1.0.0"
 
-	// 需求硬约束：任意输入文件不超过 100 MB（STL 尤其严格）。
+	// 需求硬约束：任意输入文件不超过 200 MB（含查看器上传与转换工作台上传）。
 	// 两道防线：streamUpload 先看声明的 Content-Length，再边读边计数——客户端可能谎报长度。
 	// 前端在浏览器里也按同一上限预检（limits.maxFileBytes），被拦的文件一个字节都不发。
-	MaxFileMB    = 100
+	MaxFileMB    = 200
 	MaxFileBytes = MaxFileMB * 1024 * 1024
 
-	// 超过该体积即提示「文件较大，转换耗时更长」。只是提醒，不是拒绝——用户确认后照常转换。
+	// 超过该体积即提示「文件较大，处理耗时更长」。只是提醒，不是拒绝——用户确认后照常处理。
 	// 前端把整批候选文件里 ≥ 此值的挑出来走确认弹窗（Workbench 的 pendingLarge）。
 	LargeFileMB    = 20
 	LargeFileBytes = LargeFileMB * 1024 * 1024
@@ -42,11 +42,11 @@ const (
 	// 单次最多同时添加 24 个文件，避免浏览器与队列过载。
 	// 前端 handleFiles 与后端 CreateJobs 各校验一次。压缩包不占这个名额（它有自己的 MaxArchiveFiles）。
 	MaxBatchFiles = 24
-	// 压缩包内文件数量上限（需求文档 §11 / §17.3）。超过则整包拒绝。
+	// 压缩包内文件数量上限（需求文档 §11 / §17.3，也是查看器上传规格）。超过则整包拒绝。
 	MaxArchiveFiles = 50
 	// 压缩包解压后总字节上限，防止压缩炸弹：一个 1 MB 的 zip 可以解出几 GB 的零字节文件。
-	// 300 MB ≈ 3 个满额文件的量，正常使用不会碰到。
-	MaxArchiveTotalBytes = 300 * 1024 * 1024
+	// 600 MB ≈ 3 个满额文件的量，与 200 MB 单文件上限配套。
+	MaxArchiveTotalBytes = 600 * 1024 * 1024
 	// MaxHistory 是历史记录条数上限。超过后最旧的记录（连同其输出文件）被丢弃。
 	// 前端 AppContext 也按同一数字裁剪本地列表。
 	MaxHistory = 200
@@ -60,7 +60,7 @@ const (
 
 // 可从环境变量覆盖的运行时参数。每个变量的含义、默认值与适用范围：
 //
-//	CX_MAX_STL_TRIANGLES    STL 三角面上限。默认 2,000,000。合法值：正整数。调大会让超大模型耗尽内存。
+//	CX_MAX_STL_TRIANGLES    STL 三角面上限。默认 4,000,000（对齐 200 MB 二进制 STL ≈ 4,194,304 面）。合法值：正整数。
 //	CX_RETENTION_HOURS      文件保留小时数。默认 24。合法值：正数（可带小数）。越小越隐私安全，但用户回来下载时文件可能已没了。
 //	CX_CONVERT_TIMEOUT_MS   单任务转换超时（毫秒）。默认 180,000（3 分钟）。到时子进程被强杀，任务标 E_TIMEOUT。
 //	CX_BRIDGE_TIMEOUT_MS    桥接任务超时（毫秒）。默认 300,000（5 分钟）。桥接要启动商业软件，给更长时间。
@@ -72,9 +72,9 @@ const (
 //	CX_7ZA_CMD                                                    7za.exe 路径（server/archive.go）
 //	CX_CERT_FILE                                                  认证登记路径（server/security.go）
 var (
-	// STL 三角面上限：默认 2,000,000 面，与「单文件 ≤ 100 MB」的体积上限对齐
-	// （100 MB 二进制 STL 约 2,097,152 面）。精简写出后每面约 0.72 KB STEP。
-	MaxSTLTriangles  = envPositiveInt("CX_MAX_STL_TRIANGLES", 2000000)
+	// STL 三角面上限：默认 4,000,000 面，与「单文件 ≤ 200 MB」的体积上限对齐
+	// （200 MB 二进制 STL 约 4,194,304 面）。精简写出后每面约 0.72 KB STEP。
+	MaxSTLTriangles  = envPositiveInt("CX_MAX_STL_TRIANGLES", 4000000)
 	RetentionHours   = envPositiveFloat("CX_RETENTION_HOURS", 24)
 	ConvertTimeoutMs = envPositiveInt("CX_CONVERT_TIMEOUT_MS", 180000)
 	BridgeTimeoutMs  = envPositiveInt("CX_BRIDGE_TIMEOUT_MS", 300000)

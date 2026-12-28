@@ -1,6 +1,9 @@
-# OpenShapeBridge · 本地三维模型格式转换工具
+# OpenShapeBridge · 本地 3D 模型 / 2D 图纸查看与格式转换工具
 
-一个**本地优先、无上传**的 STL / CAD 三维模型转换软件，默认输出 STEP（AP214），也可在工作台选择 IGES、STL、WRL、DXF 等格式。解析、拓扑重建、写出与预览全部在运行它的电脑上完成，模型文件不会离开本机。
+一个**本地优先、无上传**的三维模型与二维图纸查看器，同时保留 STEP（AP214）等格式的转换工作台。解析、三角化、渲染、拓扑重建与写出全部在运行它的电脑上完成，模型文件不会离开本机。
+
+- **查看器（`/viewer`）**：点击或拖拽上传，支持 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 与 ZIP / RAR / 7Z 压缩包；单文件 ≤ 200 MB、包内 ≤ 50 个文件。
+- **转换工作台（`/`）**：把受支持的输入转换为 STEP 等目标格式，保持原有串行队列、子进程隔离与历史记录。
 
 界面遵循 Apple Design 原则：暖白底色、克制的蓝色点缀、清晰的层级与即时反馈，兼顾桌面与窄屏操作。
 
@@ -30,9 +33,22 @@
 | X_T | `.x_t` | 本机桥接引擎 | `.stp` | Parasolid 模型 |
 | JT | `.jt` | 本机桥接引擎 | `.stp` | JT 轻量化模型 |
 | SAT | `.sat` | 本机桥接引擎 | `.stp` | ACIS 实体模型 |
-| 3DM | `.3dm` | 本机桥接引擎 | `.stp` | Rhino 3DM 模型（桥接引擎需支持 Rhino） |
+| 3DM | `.3dm` | 内置 openNURBS + OpenCascade | `.stp` | Rhino 3DM 模型：读取 NURBS / B-rep / 挤出 / 网格 / SubD 并转为 STEP AP214 |
 
-> **关于原生 CAD 格式**：本软件不捆绑、不破解任何商业 CAD 内核。未接入桥接引擎时，这些文件会明确报 `E_BRIDGE_REQUIRED` 并提供接入指引，绝不伪造转换结果。接入方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
+> **关于原生 CAD 格式**：本软件不捆绑、不破解任何商业 CAD 内核。SLDPRT / SLDASM / PRT / X_T / JT / SAT 需用户自备合法授权的本机桥接引擎；未接入时明确报 `E_BRIDGE_REQUIRED` 并提供接入指引，绝不伪造转换结果。接入方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
+
+### 查看器支持范围（`/viewer`）
+
+| 解码链路 | 格式 | 说明 |
+| --- | --- | --- |
+| 浏览器本地直读 | STL / OBJ / 3MF / PLY / GLB / GLTF | Three.js 加载器在本地解析并渲染三维网格 |
+| 浏览器 Canvas 2D | DXF | 自研 DXF 解析器绘制 LINE / LWPOLYLINE / CIRCLE / ARC / ELLIPSE / TEXT 等图元 |
+| 本机 OpenCascade 三角化 | STEP / STP / IGES / IGS / 3DM | 独立 `--preview` 子进程三角化为二进制 STL 后渲染（3DM 由内置 openNURBS 读取） |
+| 本机轻量 IFC-SPF 解析 | IFC | 提取 IFC 文件中的三角化 / 面片几何并渲染 |
+| 本机授权桥接 → STEP | X_T / SAT / JT / PRT / SLDPRT / SLDASM | 需已配置桥接引擎；未配置时如实提示，不伪造预览 |
+| 本机外部 DWG 转换 | DWG | 需配置 `CX_DWG_CONVERTER_CMD` 转为 DXF 后查看 |
+
+查看器与转换工作台共用同一份格式表与限额；无法解码的格式会明确显示原因与处理建议。
 
 ### 可选输出格式（工作台「选择输出格式」）
 
@@ -53,11 +69,11 @@
 
 | 约束 | 默认值 | 行为 |
 | --- | --- | --- |
-| 单文件上限 | **100 MB** | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
+| 单文件上限 | **200 MB** | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
 | 大文件提醒 | **≥ 20 MB** | 转换前弹出确认框，明确提示「文件越大、三角面越多，解析、焊点、重建边拓扑与写出 STEP 的耗时越长」 |
-| STL 三角面上限 | 2,000,000 面 | 与 100 MB 体积上限对齐（100 MB 二进制 STL 约 2,097,152 面）；可用 `CX_MAX_STL_TRIANGLES` 调整 |
+| STL 三角面上限 | 4,000,000 面 | 与 200 MB 体积上限对齐（200 MB 二进制 STL 约 4,194,304 面）；可用 `CX_MAX_STL_TRIANGLES` 调整 |
 | 单批文件数 | 24 个 | 避免浏览器与任务队列过载 |
-| 压缩包导入 | ZIP / RAR / 7Z，包内 ≤ 50 文件 | 拒绝加密、嵌套压缩包、路径穿越与不支持格式，逐项反馈 |
+| 压缩包导入 | ZIP / RAR / 7Z，单包 ≤ 200 MB、包内 ≤ 50 文件、解压总量 ≤ 600 MB | 拒绝加密、嵌套压缩包、路径穿越与不支持格式，逐项反馈 |
 | STL 坐标单位 | 默认毫米，可选 cm / m / in | 界面明示默认单位，输出 STEP 统一为毫米并按系数换算坐标 |
 | 任务取消 | 单个任务 / 整个批次 | 取消排队中或转换中任务，已完成结果保留 |
 | 单任务超时 | 180 秒（桥接 300 秒） | 超时强制终止独立子进程，不波及其他任务 |
@@ -84,7 +100,7 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 
 也可以直接双击或运行 `go-backend/dist/OpenShapeBridge.exe`；`npm run start:node` 可切回旧 Node 后端对照。
 
-编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN` 覆盖，详见 `docs/go-backend.md` 与 `scripts/build-go.ps1`。
+编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库；内置 3DM 解码还需要 openNURBS 源码（首次构建时 `scripts/build-go.ps1` 会自动调用 `scripts/build-opennurbs.ps1` 编译静态库）。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN`、`OPENNURBS_SOURCE`、`OPENNURBS_LIB` 覆盖，详见 `docs/go-backend.md` 与 `scripts/build-go.ps1`。
 
 开发模式（Node 后端 + Vite 热更新，便于改前端）：
 
@@ -98,7 +114,7 @@ npm run dev
 | --- | --- | --- |
 | `PORT` | 服务端口 | `5178` |
 | `CX_DATA_DIR` | 本地数据目录 | 可执行文件同级 `.openshapebridge/` |
-| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `2000000` |
+| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000`（Node 回退版 `300000`） |
 | `CX_RETENTION_HOURS` | 数据保留小时数 | `24` |
 | `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时（毫秒），到时强制终止子进程 | `180000` |
 | `CX_BRIDGE_TIMEOUT_MS` | 桥接任务超时（毫秒） | `300000` |
@@ -144,13 +160,14 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 ## 5. 目录结构
 
 ```text
-├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade
-│   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker 进入单任务子进程模式
-│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES（CGO）、桥接
-│   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理、压缩包
+├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade + openNURBS
+│   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker / --preview 进入子进程模式
+│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES/3DM（CGO）、IFC 与预览三角化、桥接
+│   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理、压缩包、预览接口
+│   ├── third_party/opennurbs/     openNURBS MinGW 兼容头（源码与静态库由构建脚本在本机生成）
 │   └── dist/               产物：OpenShapeBridge.exe + OpenCascade 运行库 DLL
-├── server/                 旧 Node.js 后端（可回退，npm run start:node）
-├── src/                    React + TypeScript 前端（pages / components / lib / state）
+├── server/                 旧 Node.js 后端（可回退，npm run start:node；不支持本机几何预览）
+├── src/                    React + TypeScript 前端（pages / components / lib / state；含 /viewer 查看器）
 ├── compliance/
 │   └── certificate.json    认证状态数据源（当前为未认证）
 ├── docs/                   全部文档，入口是 docs/README.md
@@ -172,9 +189,11 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | --- | --- |
 | `GET /api/health` | 健康检查 |
 | `GET /api/capabilities` | 格式矩阵、限制、引擎与桥接状态 |
-| `POST /api/files?name=` | 流式上传单个文件（≤100 MB），返回文件记录与 SHA-256 |
+| `POST /api/files?name=` | 流式上传单个文件（≤200 MB），返回文件记录与 SHA-256 |
 | `POST /api/archive?name=` | 导入 ZIP / RAR / 7Z 压缩包并逐项校验 |
 | `DELETE /api/files/:id` | 移除尚未转换的上传暂存文件 |
+| `GET /api/raw/:id` | 读取上传的原始字节，供浏览器直读格式渲染 |
+| `GET /api/preview?fileId=` | 本机解码并输出预览网格（STL）或 DXF 图纸，失败时返回明确错误码 |
 | `POST /api/convert` | 提交文件 ID 列表与 `unit`，创建串行转换任务 |
 | `GET /api/jobs` / `GET /api/jobs/:id` | 查询任务与历史 |
 | `POST /api/jobs/:id/cancel` / `/api/jobs/cancel-all` | 取消单个任务或整个批次 |
@@ -203,7 +222,7 @@ npm run e2e       # 浏览器端到端测试（默认拉起 Go 版；E2E_SERVER=
 npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json）
 ```
 
-端到端测试覆盖：首屏渲染、单位策略与网格型 STEP 告知、适用模型说明、STL 转换与三维预览、STEP 下载、IGES 转换、ZIP 打包与导入、>100 MB 拦截、大文件确认弹窗、桥接引擎提示、继续转换、转换记录、认证状态诚实展示、彻底清除、窄屏布局与控制台报错。
+端到端测试覆盖：首屏渲染、单位策略与网格型 STEP 告知、适用模型说明、STL 转换与三维预览、STEP 下载、IGES 转换、ZIP 打包与导入、>200 MB 拦截、大文件确认弹窗、桥接引擎提示、继续转换、转换记录、认证状态诚实展示、彻底清除、查看器 3D 直读与 2D 图纸渲染及限额拦截、窄屏布局与控制台报错。
 
 > `test:go` 需要 `go-backend/dist/OpenShapeBridge.exe` 已编译（接口测试用它做子进程）；没有 exe 时会静默跳过 `internal/server` 的测试，所以先 `npm run build:go`。
 
@@ -235,8 +254,8 @@ STL 不携带单位。请在工作台顶部选择「STL 源坐标单位」（默
 **转出的 STEP 提示「曲面壳体」而不是「实体」？**
 源网格有开放边（破洞）、非流形边或法向不一致的面，无法构成封闭实体。软件如实输出壳体并给出提示。请在建模软件中修补网格后重试。
 
-**文件超过 100 MB 怎么办？**
-这是为保证本机稳定设定的硬上限。请先在建模软件中减面（Decimate）或拆分模型。上限可在环境变量 `CX_MAX_STL_TRIANGLES` 与代码常量中调整，但更大的模型可能耗尽内存。
+**文件超过 200 MB 怎么办？**
+这是为保证本机稳定设定的硬上限。请先在建模软件中减面（Decimate）或拆分模型。三角面上限可在环境变量 `CX_MAX_STL_TRIANGLES` 中调整，但更大的模型可能耗尽内存。
 
 **点「重试」后提示「找不到对应的上传文件」？**
 服务重启或超过 24 小时保留期后，服务端的暂存副本已被清理。现在重试会自动用内存中的源文件重新上传；如果页面已刷新（源文件不在内存了），请重新拖入文件。
@@ -255,7 +274,7 @@ STL 不携带单位。请在工作台顶部选择「STL 源坐标单位」（默
 ## 11. 已知限制
 
 1. STL 转出的 STEP 是**平面片 B-Rep**：相邻且共面的三角面会合并为多边形 `ADVANCED_FACE`，边界边与顶点仍逐条保留以维持 `CLOSED_SHELL` 拓扑；几何与网格一致，但不还原原始参数化 NURBS 曲面；封闭网格输出 `MANIFOLD_SOLID_BREP` 实体，开放网格输出开放曲面壳体并给出质量提示。
-2. 原生 CAD 格式（SLDPRT、SLDASM、PRT、X_T、JT、SAT、3DM）依赖用户自备合法授权的本机转换引擎；装配层级与参数特征是否保留取决于该引擎。
-3. 100 MB 体积上限与 2,000,000 面限制是为了保证本机稳定；共面合并后 STEP 体积与写出耗时显著下降（实测 342,250 面 STL 由 246.9 MB / 12.8 s 降至 68.3 MB / 4.4 s，仍可被 OpenCascade 回读为同面数实体），但曲面密集或高度细碎的模型收益有限，更大的模型建议先做网格简化或分件处理。
+2. SLDPRT、SLDASM、PRT、X_T、JT、SAT 依赖用户自备合法授权的本机转换引擎；3DM 已内置 openNURBS 解码器；装配层级与参数特征是否保留取决于所用引擎。
+3. 200 MB 体积上限与 4,000,000 面限制是为了保证本机稳定；共面合并后 STEP 体积与写出耗时显著下降（实测 342,250 面 STL 由 246.9 MB / 12.8 s 降至 68.3 MB / 4.4 s，仍可被 OpenCascade 回读为同面数实体），但曲面密集或高度细碎的模型收益有限，更大的模型建议先做网格简化或分件处理。
 4. 目标 CAD 软件交叉兼容验收与 ISO/IEC 认证均待组织确认，当前不宣称已通过相关验收或认证。
 5. 本项目不提供、不促成任何商业软件的破解或授权绕过。

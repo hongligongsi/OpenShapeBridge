@@ -253,7 +253,7 @@ OpenShapeBridge/
 
 | 文件 | 类别 | 功能 |
 | --- | --- | --- |
-| `app.go` | **核心** | HTTP 容器与全部路由。`Handler()` 是全局安全中间件：**Host 白名单**（只放行 127.0.0.1 / localhost / ::1，防 DNS 重绑定）+ 一组安全响应头（严格 CSP、nosniff、frame-ancestors none、Permissions-Policy…）。各 `handle*` 方法对应 README 的 API 表。`streamUpload()` 流式接收请求体，边读边算 SHA-256 并做 100 MB 硬限制。`handleEvents()` 是 SSE 端点（hello → 事件流 → 20s 心跳）。`handleStatic()` 托管前端并做 SPA 回落。`broadcast()` 对消费过慢的客户端丢最旧事件而不阻塞队列。 |
+| `app.go` | **核心** | HTTP 容器与全部路由。`Handler()` 是全局安全中间件：**Host 白名单**（只放行 127.0.0.1 / localhost / ::1，防 DNS 重绑定）+ 一组安全响应头（严格 CSP、nosniff、frame-ancestors none、Permissions-Policy…）。各 `handle*` 方法对应 README 的 API 表。`streamUpload()` 流式接收请求体，边读边算 SHA-256 并做 200 MB 硬限制。`handleEvents()` 是 SSE 端点（hello → 事件流 → 20s 心跳）。`handleStatic()` 托管前端并做 SPA 回落。`broadcast()` 对消费过慢的客户端丢最旧事件而不阻塞队列。 |
 | `manager.go` | **核心** | 任务管理器——整个系统的调度心脏。数据流：`files`（暂存）→ `CreateJobs` → `queue` → `pumpLocked` → `startLocked` → `runWorker`（子进程）→ `finishJob / failJobLocked / CancelJob`。串行设计保证最多一个 `active` 任务。负责：历史持久化到 `history.json`（先写 `.tmp` 再 rename）、保留期清理 `cleanupExpired`（每小时）、启动恢复 `loadHistory`（未完成任务标 `E_INTERRUPTED`）、`ClearAll` 一键清除。文件头部有完整的锁约定与生命周期说明。 |
 | `archive.go` | **核心** | `ExtractArchive()`：解包 ZIP / RAR / 7Z，逐条目校验（路径穿越、加密、嵌套、数量、总字节防炸弹），解出的模型登记为普通上传文件。**ZIP 用 Go 标准库 `archive/zip`，无需外部组件；RAR / 7Z 需要 7-Zip 的 `7za.exe`**，查找顺序：`CX_7ZA_CMD` → exe 同目录（`7za.exe` / `7zz.exe` / `tools/`）→ 工作目录的 `tools/` 或 `node_modules/7zip-bin/win/x64/` → `PATH`。找不到时报 `E_ARCHIVE_ENGINE` 并明确提示，ZIP 不受影响。 |
 | `security.go` | **核心·合规** | 读取认证登记（`compliance/certificate.json` 优先，否则用内嵌默认值），构建 `Posture`——隐私页展示的全部检查项与控制项都在这里定义。 |
@@ -292,7 +292,7 @@ OpenShapeBridge/
 | `app.mjs` | `server/app.go` | Express 路由、Host 校验、安全头、上传、SSE。 |
 | `job-manager.mjs` | `server/manager.go` | 串行队列、历史持久化、保留期清理。 |
 | `security.mjs` | `server/security.go` | 认证登记与姿态构建。 |
-| `config.mjs` | `config/config.go` | 运行时上限。**注意差异**：Node 版 `MAX_STL_TRIANGLES` 默认 300,000，Go 版默认 2,000,000（Node 的 WASM 引擎内存压力大，所以更保守）。 |
+| `config.mjs` | `config/config.go` | 运行时上限。**注意差异**：Node 版 `MAX_STL_TRIANGLES` 默认 300,000，Go 版默认 4,000,000（Node 的 WASM 引擎内存压力大，所以更保守）。 |
 | `formats.mjs` | `engine/formats.go` | 格式表。 |
 | `units.mjs` | `engine/units.go` | 单位换算。 |
 | `engine/worker.mjs` | `engine/worker.go` | 每任务一个 Node 子进程。 |
@@ -483,7 +483,7 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 | --- | --- | --- | --- |
 | `PORT` | HTTP 服务端口；被占用时自动顺延 | `5178` | 两版 |
 | `CX_DATA_DIR` | 本地数据目录（uploads / outputs / tmp / history.json） | 可执行文件同级 `.openshapebridge/` | 两版 |
-| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | Go：`2000000`；Node：`300000` | 两版 |
+| `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | Go：`4000000`；Node：`300000` | 两版 |
 | `CX_RETENTION_HOURS` | 文件保留小时数 | `24` | 两版 |
 | `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时（毫秒） | `180000` | 两版 |
 | `CX_BRIDGE_TIMEOUT_MS` | 桥接任务超时（毫秒） | `300000` | 两版 |
@@ -506,11 +506,11 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 
 | 位置 | 常量 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `go-backend/internal/config/config.go` | `MaxFileMB` / `MaxFileBytes` | 100 MB | 需求硬约束，前后端双重拦截 |
+| `go-backend/internal/config/config.go` | `MaxFileMB` / `MaxFileBytes` | 200 MB | 需求硬约束，前后端双重拦截 |
 | 同上 | `LargeFileMB` | 20 MB | 达到即弹「大文件提醒」 |
 | 同上 | `MaxBatchFiles` | 24 | 单次添加文件数上限 |
 | 同上 | `MaxArchiveFiles` | 50 | 压缩包内文件数上限 |
-| 同上 | `MaxArchiveTotalBytes` | 300 MB | 解压炸弹防护 |
+| 同上 | `MaxArchiveTotalBytes` | 600 MB | 解压炸弹防护 |
 | 同上 | `MaxHistory` | 200 | 历史记录条数上限 |
 | 同上 | `Host` | `127.0.0.1` | 只监听回环 |
 | `server/config.mjs` | 同上各项 | 同上 | **与 Go 版保持一致** |

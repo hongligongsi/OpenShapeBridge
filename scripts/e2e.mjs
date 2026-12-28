@@ -220,13 +220,15 @@ async function main() {
     const zipRejected = await page.locator('[data-testid=rejected-list]').innerText();
     record('ZIP 压缩包导入与逐项校验', /不支持 \.txt 格式/.test(zipRejected), 'gear_from_zip.stl 已转换，readme.txt 被拒绝');
 
-    /* 7. 本机校验：>100 MB 的 STL 与不支持的格式 */
+    /* 7. 本机校验：>200 MB 的 STL 与不支持的格式 */
     await page.getByRole('button', { name: '清除提示' }).click();
-    fs.writeFileSync(bigStlPath, Buffer.alloc(101 * 1024 * 1024, 0));
+    // 用稀疏文件构造 201 MB 占位（只校验大小，前端会在预检阶段拦截，不读取内容）。
+    const bigFd = fs.openSync(bigStlPath, 'w');
+    try { fs.ftruncateSync(bigFd, 201 * 1024 * 1024); } finally { fs.closeSync(bigFd); }
     await page.setInputFiles('[data-testid=file-input]', bigStlPath);
     await page.waitForSelector('.rejected-row', { timeout: 10000 });
     const rejectedText = await page.locator('[data-testid=rejected-list]').innerText();
-    record('超 100 MB STL 被本机拦截', /超过单文件 100 MB 上限/.test(rejectedText), rejectedText.replace(/\s+/g, ' ').slice(0, 140));
+    record('超 200 MB STL 被本机拦截', /超过单文件 200 MB 上限/.test(rejectedText), rejectedText.replace(/\s+/g, ' ').slice(0, 140));
 
     await page.setInputFiles('[data-testid=file-input]', {
       name: '装配说明.txt',
@@ -311,7 +313,50 @@ async function main() {
     await page.waitForSelector('.empty-state', { timeout: 10000 });
     record('清除后记录为空', true, '记录页显示空状态');
 
-    /* 13. 窄屏（390px）无横向溢出 */
+    /* 13. 查看器：3D 直读、2D 图纸渲染与 200 MB 拦截 */
+    await page.getByRole('link', { name: '模型查看器' }).click();
+    await page.waitForSelector('[data-testid=viewer-dropzone]', { timeout: 10000 });
+    await dismissToasts(page);
+    const viewerMeta = await page.locator('[data-testid=viewer-dropzone]').innerText();
+    record('查看器首屏渲染与格式清单', /不超过 200 MB/.test(viewerMeta) && /≤ 50 个/.test(viewerMeta) && /OBJ \/ 3MF/.test(viewerMeta), viewerMeta.replace(/\s+/g, ' ').slice(0, 160));
+
+    // 浏览器直读 STL：不落盘、不经服务端转换，Canvas 中应出现 576 个三角面。
+    await page.setInputFiles('[data-testid=viewer-file-input]', path.join(ROOT, 'public', 'samples', 'spur_gear.stl'));
+    await page.waitForSelector('.viewer-canvas canvas', { timeout: 20000 });
+    await page.waitForSelector('.viewer-hint', { timeout: 20000 });
+    await sleep(400);
+    const measures3d = await page.locator('.viewer-measures').innerText();
+    record('查看器 3D STL 直读渲染', /576 三角面/.test(measures3d) && /尺寸/.test(measures3d), measures3d.replace(/\s+/g, ' ').slice(0, 140));
+    await page.screenshot({ path: path.join(SHOTS, '15-viewer-3d.png'), fullPage: true });
+
+    // 轻量 DXF 图纸：自动切到 2D 模式，统计图元与图层。
+    const dxfSample = [
+      '0', 'SECTION', '2', 'ENTITIES',
+      '0', 'LINE', '8', 'OUTLINE', '10', '0', '20', '0', '30', '0', '11', '100', '21', '40', '31', '0',
+      '0', 'CIRCLE', '8', 'OUTLINE', '10', '50', '20', '20', '30', '0', '40', '15',
+      '0', 'LINE', '8', 'DIM', '10', '0', '20', '-10', '30', '0', '11', '100', '21', '-10', '31', '0',
+      '0', 'ENDSEC', '0', 'EOF', '',
+    ].join('\n');
+    await page.setInputFiles('[data-testid=viewer-file-input]', {
+      name: 'sample.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxfSample),
+    });
+    await page.locator('.viewer-file:has-text("sample.dxf") .viewer-file__pick').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('.viewer-file:has-text("sample.dxf") .viewer-file__pick').click();
+    await page.waitForSelector('.viewer-canvas--2d', { timeout: 15000 });
+    await page.waitForSelector('.viewer-hint:has-text("拖拽平移")', { timeout: 15000 });
+    const measures2d = await page.locator('.viewer-measures').innerText();
+    record('查看器 2D DXF 图纸渲染', /3 图元/.test(measures2d) && /3 图层/.test(measures2d), measures2d.replace(/\s+/g, ' ').slice(0, 140));
+    await page.screenshot({ path: path.join(SHOTS, '16-viewer-2d.png'), fullPage: true });
+
+    // 查看器同样执行 200 MB 上限与格式白名单校验。
+    const viewerBigFd = fs.openSync(bigStlPath, 'w');
+    try { fs.ftruncateSync(viewerBigFd, 201 * 1024 * 1024); } finally { fs.closeSync(viewerBigFd); }
+    await page.setInputFiles('[data-testid=viewer-file-input]', bigStlPath);
+    await page.waitForSelector('.viewer-rejected li', { timeout: 10000 });
+    const viewerRejected = await page.locator('.viewer-rejected').innerText();
+    record('查看器超 200 MB 被本机拦截', /超过单文件 200 MB 上限/.test(viewerRejected), viewerRejected.replace(/\s+/g, ' ').slice(0, 140));
+
+    /* 14. 窄屏（390px）无横向溢出 */
     const mobile = await context.newPage();
     await mobile.setViewportSize({ width: 390, height: 844 });
     await mobile.goto(BASE, { waitUntil: 'domcontentloaded' });

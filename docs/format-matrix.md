@@ -8,7 +8,7 @@
 
 | 输入格式 | 支持状态 | 适用范围 / 限制 | 验证环境与版本 |
 | --- | --- | --- | --- |
-| STL（ASCII / 二进制） | **支持（核心方向）** | 三角面网格型 B-Rep 表达；相邻共面三角面合并为多边形 `ADVANCED_FACE`；封闭流形输出 `MANIFOLD_SOLID_BREP`，开放网格输出 `OPEN_SHELL` 并附质量提示；单文件 ≤100 MB、≤2,000,000 面；默认毫米，可选源单位 mm/cm/m/in 换算为 mm 输出；不恢复参数化曲面/特征 | 本机引擎 + OpenCascade 回读；`TestSTLFlow`（齿轮 576 面 → 146 面封闭实体）、`scripts/acceptance.mjs` 代表性样本 |
+| STL（ASCII / 二进制） | **支持（核心方向）** | 三角面网格型 B-Rep 表达；相邻共面三角面合并为多边形 `ADVANCED_FACE`；封闭流形输出 `MANIFOLD_SOLID_BREP`，开放网格输出 `OPEN_SHELL` 并附质量提示；单文件 ≤200 MB、≤4,000,000 面；默认毫米，可选源单位 mm/cm/m/in 换算为 mm 输出；不恢复参数化曲面/特征 | 本机引擎 + OpenCascade 回读；`TestSTLFlow`（齿轮 576 面 → 146 面封闭实体）、`scripts/acceptance.mjs` 代表性样本 |
 | IGES / IGS | **支持** | OpenCascade 读取并原样转写曲面/壳体，不强行缝合为实体；沿用源文件单位；仅含曲线/点/二维图形时拒绝（`E_IGES_EMPTY_GEOMETRY`） | OpenCascade 7.9.3 (CGO)；`tests/fixtures/mounting_block.igs` 6 面回读通过（`TestIGESFlow`） |
 | STEP / STP | **支持（规范化）** | OpenCascade 读取后按 AP214 重新写出，几何不变；用于统一版本/结构并校验源文件可读性 | OpenCascade 7.9.3 (CGO)；`tests/fixtures/reference_block.stp` 4 面封闭实体回读通过（`TestStepNormalizeFlow`） |
 | SLDPRT | **需桥接** | 需用户自备合法授权的 CrossManager Advanced CLI 或自定义本机命令；未接入时明确报 `E_BRIDGE_REQUIRED`，不伪造结果 | 依赖用户本机桥接引擎，未内置；以 `tests/fixtures/mock-bridge.mjs` 验证调度链路（`TestCustomBridgeCommand`） |
@@ -17,9 +17,11 @@
 | X_T | **需桥接** | 同上（Parasolid） | 同上 |
 | JT | **需桥接** | 同上 | 同上 |
 | SAT | **需桥接** | 同上（ACIS） | 同上 |
-| 3DM | **需桥接** | 同上（Rhino 3DM，传给桥接命令的输入格式名 `RHINO`） | 同上 |
-| ZIP / RAR / 7Z 压缩包 | **支持（容器导入）** | 包内受支持的模型逐个入列；单包 ≤100 MB、包内 ≤50 文件、单文件 ≤100 MB、解压后总量 ≤300 MB；拒绝加密包、嵌套压缩包、路径穿越与不支持格式；条目级拒绝不影响其他条目 | `TestArchiveImport`（ZIP、加密标志、嵌套）+ `scripts/e2e.mjs`（浏览器 ZIP 导入） |
-| OBJ / 3MF / PLY / GLB / GLTF / IFC / DWG | **规划中** | 尚未逐项实现与验证；界面不展示为可用方向，也不触发上传 | — |
+| 3DM | **支持（内置）** | 内置 openNURBS 读取 Rhino NURBS / B-rep / 挤出 / 网格 / SubD 并转 STEP AP214；无需桥接引擎 | `go-backend/internal/engine/opennurbs_bridge.cpp`；`scripts/build-opennurbs.ps1` 编译静态库 |
+| ZIP / RAR / 7Z 压缩包 | **支持（容器导入）** | 包内受支持的模型逐个入列；单包 ≤200 MB、包内 ≤50 文件、单文件 ≤200 MB、解压后总量 ≤600 MB；拒绝加密包、嵌套压缩包、路径穿越与不支持格式；条目级拒绝不影响其他条目 | `TestArchiveImport`（ZIP、加密标志、嵌套）+ `scripts/e2e.mjs`（浏览器 ZIP 导入） |
+| OBJ / 3MF / PLY / GLB / GLTF | **仅查看（支持）** | 浏览器本地直读并渲染；转 STEP 仍需桥接引擎 | Three.js 加载器；`src/components/ViewerStage.tsx` |
+| DXF / IFC | **仅查看（支持）** | DXF 由浏览器 Canvas 2D 渲染；IFC 由本机轻量 IFC-SPF 解析器提取三角面渲染；转 STEP 需桥接引擎 | `src/lib/dxf.ts`、`go-backend/internal/engine/ifc.go` |
+| DWG | **查看需外部工具** | 二进制专有格式；配置 `CX_DWG_CONVERTER_CMD`（如 ODA File Converter）转为 DXF 后查看，不内置解码器 | `go-backend/internal/server/preview.go` |
 
 ## 2. 输入 × 输出矩阵
 
@@ -30,7 +32,8 @@
 | **STL** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **IGES / IGS** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **STEP / STP** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
-| **原生 CAD**（SLDPRT / SLDASM / PRT / X_T / JT / SAT / 3DM） | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
+| **3DM** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
+| **原生 CAD**（SLDPRT / SLDASM / PRT / X_T / JT / SAT） | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **压缩包内文件** | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 |
 
 说明：
@@ -39,6 +42,21 @@
 - **网格类输出**（STL / WRL / DXF）由 OpenCascade 对模型三角化后写出，按三角面表达，不保留原始 CAD 参数化曲面与特征历史；输出面数记录在 `result.triangles`。
 - **IGES 输出**是精确曲面格式，不三角化。
 - **桥接输出**的几何与属性保真度取决于所用的桥接引擎，界面会附带提示「请在目标 CAD 软件中复核」。
+
+### 查看器解码链路（`/viewer`）
+
+查看器只负责打开与观察，不改变「转换」的支持状态；所有格式共用单文件 ≤200 MB、包内 ≤50 个文件的上限。
+
+| 解码链路 | 格式 | 是否需额外配置 | 说明 |
+| --- | --- | --- | --- |
+| 浏览器 Three.js | STL / OBJ / 3MF / PLY / GLB / GLTF | 否 | 原始字节在浏览器内解析渲染，不落盘到第三方 |
+| 浏览器 Canvas 2D | DXF | 否 | 支持 LINE / LWPOLYLINE / POLYLINE / CIRCLE / ARC / ELLIPSE / TEXT / POINT 与图层颜色 |
+| 本机 OCCT 三角化 | STEP / STP / IGES / IGS / 3DM | 否（Go 后端） | 独立 `--preview` 子进程，输出二进制 STL 供渲染；3DM 由内置 openNURBS 读取 |
+| 本机 IFC-SPF 解析 | IFC | 否（Go 后端） | 提取 `IfcTriangulatedFaceSet` / 面片几何，非完整 IFC BIM 语义渲染 |
+| 授权桥接 → STEP | X_T / SAT / JT / PRT / SLDPRT / SLDASM | 是 | 无开源解码器；未配置桥接引擎时明确报错，不伪造预览 |
+| 外部 DWG 转换 → DXF | DWG | 是 | 通过 `CX_DWG_CONVERTER_CMD` 调用用户自备的 ODA / LibreDWG 等转换器 |
+
+> Node 回退后端（`npm run start:node`）不提供本机几何预览，调用 `/api/preview` 会返回 `501 E_PREVIEW_BACKEND_REQUIRED`；浏览器直读格式仍可正常使用。请优先使用默认 Go 后端。
 
 ## 3. 输出规格
 

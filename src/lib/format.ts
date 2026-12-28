@@ -119,6 +119,14 @@ export function formatTone(key: FormatKey | string): string {
     case 'X_T': return 'parasolid';
     case 'JT': return 'jt';
     case 'SAT': return 'sat';
+    case 'OBJ':
+    case 'PLY':
+    case '3MF':
+    case 'GLB':
+    case 'GLTF': return 'mesh';
+    case 'IFC': return 'bim';
+    case 'DWG':
+    case 'DXF': return 'drawing';
     default: return 'stl';
   }
 }
@@ -143,7 +151,7 @@ export function hashHue(text: string): number {
  * 二进制 STL 布局固定：80 字节头 + uint32 面数（偏移 80）+ n × 50 字节。
  * 所以「84 + 面数 × 50 === 文件大小」成立时就能确定它是二进制 STL 且面数可信；
  * 不成立说明是 ASCII STL（或损坏文件），返回 undefined 让服务端去解析真实面数。
- * 这避免了对一个 100 MB 的文件做完整读取只为数一下面数。
+ * 这避免了对一个 200 MB 的文件做完整读取只为数一下面数。
  *
  * @param file 用户选择的文件
  * @returns 三角面数；无法快速判定时返回 undefined（调用方不要把它当成 0）

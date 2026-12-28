@@ -67,7 +67,7 @@ var (
 // ParseSTL 解析 STL 文件内容，自动识别二进制与 ASCII 两种格式。
 //
 // 参数：
-//   - data：文件全部字节（由调用方读入；100 MB 上限保证了它的大小可控）。
+//   - data：文件全部字节（由调用方读入；200 MB 上限保证了它的大小可控）。
 //   - maxTriangles：三角面数上限，≤0 时用 config.MaxSTLTriangles。超出上限返回 E_MESH_TOO_DENSE 而不是继续解析，
 //     这是对抗「超密网格拖垮内存」的第一道防线（前端 quickBinaryStlTriangles 是第零道）。
 //

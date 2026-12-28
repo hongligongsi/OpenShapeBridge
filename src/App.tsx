@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar';
 import { ToastViewport } from './components/ToastViewport';
 import { BrandMark } from './components/BrandMark';
 import { Workbench } from './pages/Workbench';
+import { Viewer } from './pages/Viewer';
 import { HistoryPage } from './pages/History';
 import { Privacy } from './pages/Privacy';
 import { useApp } from './state/AppContext';
@@ -22,8 +23,9 @@ function ScrollToTop() {
 /**
  * 应用外壳：左侧固定导航 + 右侧内容区 + 全局浮层。
  *
- * 三个路由对应三个页面，未知路径重定向到工作台：
+ * 四个路由对应四个页面，未知路径重定向到工作台：
  *   /          工作台（主页）：添加文件、转换、下载
+ *   /viewer    模型查看器：3D 模型 / 2D 图纸本地预览
  *   /history   转换记录：全部任务的列表、筛选、重新下载
  *   /privacy   隐私与安全：运行时姿态、认证状态、一键清除
  *
@@ -67,6 +69,7 @@ export function App() {
         <div className="main__inner">
           <Routes>
             <Route path="/" element={<Workbench />} />
+            <Route path="/viewer" element={<Viewer />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="*" element={<Navigate to="/" replace />} />

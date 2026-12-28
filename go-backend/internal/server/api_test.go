@@ -183,13 +183,13 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 
 	_, caps := doJSON(t, "GET", "/api/capabilities", nil)
 	limits := subMap(caps, "limits")
-	if limits["maxFileMB"].(float64) != 100 || limits["maxFileBytes"].(float64) != 100*1024*1024 {
+	if limits["maxFileMB"].(float64) != 200 || limits["maxFileBytes"].(float64) != 200*1024*1024 {
 		t.Fatalf("体积上限异常：%v", limits)
 	}
 	if subMap(caps, "output")["ext"] != "stp" {
 		t.Fatal("输出扩展名应为 stp")
 	}
-	wantKeys := []string{"STL", "SLDPRT", "SLDASM", "PRT", "IGES", "STEP", "X_T", "JT", "SAT", "3DM"}
+	wantKeys := []string{"STEP", "STL", "OBJ", "3MF", "PLY", "GLB", "IGES", "X_T", "JT", "SAT", "3DM", "GLTF", "PRT", "SLDPRT", "SLDASM", "IFC", "DWG", "DXF"}
 	formats := subList(caps, "formats")
 	if len(formats) != len(wantKeys) {
 		t.Fatalf("格式数量=%d", len(formats))
@@ -200,9 +200,10 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 		}
 	}
 	engines := subList(caps, "engines")
-	// 4 个引擎：STL 内置、IGES 内置、STEP 规范化内置、原生 CAD 桥接。
-	if len(engines) != 4 || engines[0].(map[string]any)["status"] != "ready" ||
-		engines[1].(map[string]any)["status"] != "ready" || engines[2].(map[string]any)["status"] != "ready" {
+	// 5 个引擎：STL 内置、IGES 内置、STEP 规范化内置、3DM 内置、原生 CAD 桥接。
+	if len(engines) != 5 || engines[0].(map[string]any)["status"] != "ready" ||
+		engines[1].(map[string]any)["status"] != "ready" || engines[2].(map[string]any)["status"] != "ready" ||
+		engines[3].(map[string]any)["status"] != "ready" {
 		t.Fatalf("引擎状态异常：%v", engines)
 	}
 }
@@ -244,7 +245,7 @@ func TestUploadRejections(t *testing.T) {
 }
 
 func TestOversizeRejected(t *testing.T) {
-	// 声明 Content-Length 超过 100 MB：服务端应在落盘前直接拒绝。
+	// 声明 Content-Length 超过 200 MB：服务端应在落盘前直接拒绝。
 	// 标准 http.Client 会校验声明与实际长度，这里用原始 TCP 发送请求头。
 	addr := strings.TrimPrefix(testBase, "http://")
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
@@ -257,7 +258,7 @@ func TestOversizeRejected(t *testing.T) {
 	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	raw, _ := io.ReadAll(conn)
 	resp := string(raw)
-	if !strings.Contains(resp, "413") || !strings.Contains(resp, "E_FILE_TOO_LARGE") || !strings.Contains(resp, "100 MB") {
+	if !strings.Contains(resp, "413") || !strings.Contains(resp, "E_FILE_TOO_LARGE") || !strings.Contains(resp, "200 MB") {
 		t.Fatalf("超限应返回 413：%s", resp)
 	}
 	entries, _ := os.ReadDir(filepath.Join(testData, "uploads"))

@@ -13,8 +13,9 @@ const { createExtractorFromData } = await import('node-unrar-js');
 
 /** 需求 §12.3 / §22.2：压缩包内文件数量上限 50 个。 */
 export const MAX_ARCHIVE_FILES = 50;
-/** 解压炸弹防护：单个压缩包解出的总字节数上限（单文件仍受 100 MB 约束）。 */
-export const MAX_EXTRACTED_BYTES = 300 * 1024 * 1024;
+/** 解压炸弹防护：单个压缩包解出的总字节数上限（单文件仍受 200 MB 约束）。 */
+/** 与 Go 版 MaxArchiveTotalBytes 一致：200 MB 单文件上限下放宽到 600 MB。 */
+export const MAX_EXTRACTED_BYTES = 600 * 1024 * 1024;
 /** 压缩包类型 → 格式名（与需求 §17.3 一致）。 */
 export const ARCHIVE_EXTS = new Set(['zip', 'rar', '7z']);
 const NESTED_ARCHIVE_EXTS = new Set(['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz']);

@@ -1,5 +1,5 @@
-// OpenShapeBridge —— 本地三维模型转换服务（纯 Go 单二进制 + CGO OpenCascade）。
-// 以 --worker 参数启动时进入单任务子进程模式；默认启动本机 HTTP 服务。
+// OpenShapeBridge —— 本地三维模型转换 / 查看服务（纯 Go 单二进制 + CGO OpenCascade）。
+// 以 --worker 参数启动进入单任务转换子进程；--preview 进入单任务预览子进程；默认启动本机 HTTP 服务。
 package main
 
 import (
@@ -23,6 +23,9 @@ func main() {
 	for _, arg := range os.Args[1:] {
 		if arg == "--worker" {
 			os.Exit(engine.RunWorkerCLI())
+		}
+		if arg == "--preview" {
+			os.Exit(engine.RunPreviewCLI())
 		}
 	}
 

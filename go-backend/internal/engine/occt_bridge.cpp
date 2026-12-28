@@ -41,18 +41,18 @@ static void cx_set_err(char* err, int errLen, const char* msg) {
 
 // OCCT 默认把统计/警告打印到标准输出。Go worker 用 stdout 传输 JSON 协议，
 // 这里清空默认消息打印器，避免任何内核日志混进协议流。
-static void cx_silence_occt() {
+// 这两个辅助函数同时被 occt_bridge.cpp 与 third_party/opennurbs/opennurbs_bridge.cpp 使用，
+// 因此采用 C++ 外部链接（不放进下面的 extern "C" 块，也不加 static）。
+void cx_silence_occt() {
   Handle(Message_Messenger) messenger = Message::DefaultMessenger();
   if (!messenger.IsNull()) {
     messenger->ChangePrinters().Clear();
   }
 }
 
-extern "C" {
-
 // 把已读入内存的 TopoDS_Shape 按 STEP AP214 写出到 outPath。
 // 成功返回 0；失败返回非零并把简短错误码写入 err。
-static int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, char* err, int errLen) {
+int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, char* err, int errLen) {
   STEPControl_Writer writer;
   Interface_Static::SetCVal("write.step.schema", "AP214");
   if (writer.Transfer(shape, STEPControl_AsIs, Standard_True) != IFSelect_RetDone) {
@@ -65,6 +65,8 @@ static int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, c
   }
   return 0;
 }
+
+extern "C" {
 
 // 读取中间 STEP 文件，供多格式写出器复用。
 static int cx_read_step_shape(const char* inPath, TopoDS_Shape& shape, char* err, int errLen) {

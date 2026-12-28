@@ -391,6 +391,9 @@ svg { flex: none; }
 .format-badge[data-tone="parasolid"] { background: #ede8ff; color: #5736bf; }
 .format-badge[data-tone="jt"] { background: #e4f3ff; color: #0a6aa9; }
 .format-badge[data-tone="sat"] { background: #eef0f4; color: #464e5f; }
+.format-badge[data-tone="mesh"] { background: #e6f3ff; color: #0b62b3; }
+.format-badge[data-tone="bim"] { background: #e4f6f2; color: #0b7465; }
+.format-badge[data-tone="drawing"] { background: #fff2e6; color: #a8560c; }
 
 /* ------------------------------ 模态框 ------------------------------ */
 
@@ -1291,4 +1294,125 @@ svg { flex: none; }
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ==========================================================================
+   模型查看器 · 3D 模型 / 2D 图纸
+   遵循全局暖白底、克制蓝色与清晰层级；画布区域独立留白，工具栏安静贴边。
+   ========================================================================== */
+
+.spin { animation: spin 0.9s linear infinite; }
+.dropzone--viewer { margin-top: 22px; }
+
+.viewer-layout {
+  margin-top: 20px;
+  display: grid;
+  grid-template-columns: 292px minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.viewer-sidebar { display: flex; flex-direction: column; min-height: 520px; }
+.viewer-sidebar__empty { padding: 28px 10px; color: var(--faint); font-size: 12.5px; line-height: 1.7; }
+.viewer-file-list { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; max-height: 420px; }
+.viewer-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.viewer-file:hover { background: var(--bg-soft); }
+.viewer-file.is-active { background: var(--accent-tint); border-color: rgba(47, 107, 240, 0.22); }
+.viewer-file__pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.viewer-file__body { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.viewer-file__body strong { font-size: 12.5px; font-weight: 580; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-file__body span { font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.viewer-file__ok { color: var(--ok); }
+.viewer-file__err { color: var(--danger); }
+
+.viewer-rejected { margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line); }
+.viewer-rejected h3 { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--warn); margin-bottom: 8px; }
+.viewer-rejected ul { display: flex; flex-direction: column; gap: 6px; max-height: 140px; overflow-y: auto; margin-bottom: 8px; }
+.viewer-rejected li { display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; color: var(--muted); }
+.viewer-rejected li strong { color: var(--ink-2); font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.viewer-main { display: flex; flex-direction: column; padding: 0; overflow: hidden; min-width: 0; min-height: 520px; }
+.viewer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.viewer-toolbar__left, .viewer-toolbar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.viewer-toolbar__left { min-width: 0; }
+.viewer-toolbar__name { font-size: 12.5px; font-weight: 580; color: var(--ink-2); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-toolbar .segmented__item { display: inline-flex; align-items: center; gap: 6px; }
+.button.is-toggled { background: var(--accent-soft); color: var(--accent-ink); border-color: rgba(47, 107, 240, 0.24); }
+
+.viewer-body {
+  position: relative;
+  flex: 1;
+  min-height: 440px;
+  background:
+    radial-gradient(90% 80% at 20% 10%, #ffffff 0%, rgba(255, 255, 255, 0) 70%),
+    radial-gradient(90% 80% at 80% 90%, #e3ebf9 0%, rgba(227, 235, 249, 0) 65%),
+    #f2f4f8;
+  overflow: hidden;
+}
+.viewer-canvas--2d canvas { touch-action: none; cursor: grab; }
+.viewer-canvas--2d canvas:active { cursor: grabbing; }
+.viewer-overlay .spin { color: var(--accent); }
+
+.viewer-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px;
+  text-align: center;
+  color: var(--muted);
+}
+.viewer-empty svg { color: #98a5bb; }
+.viewer-empty strong { font-size: 15px; font-weight: 620; color: var(--ink-2); }
+.viewer-empty p { max-width: 460px; font-size: 12.5px; line-height: 1.7; }
+.viewer-empty--error svg { color: var(--danger); }
+.viewer-empty--error strong { color: var(--danger-ink); }
+.viewer-empty__note { margin-top: 6px; padding: 8px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); font-size: 11.5px; }
+
+.viewer-footer { padding: 12px 16px 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.viewer-footer .viewer-measures { position: static; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+.viewer-footer .measure-chip { background: var(--bg-soft); }
+.format-pill { padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 660; }
+.viewer-footer__note { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 11.5px; color: var(--faint); line-height: 1.6; }
+
+@media (max-width: 1080px) {
+  .viewer-layout { grid-template-columns: minmax(0, 1fr); }
+  .viewer-sidebar { min-height: 0; }
+  .viewer-file-list { max-height: 200px; }
+}
+@media (max-width: 720px) {
+  .viewer-toolbar { padding: 10px 12px; }
+  .viewer-toolbar__name { max-width: 100%; }
+  .viewer-body { min-height: 360px; }
 }
