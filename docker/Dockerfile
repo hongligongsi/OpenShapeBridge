@@ -57,8 +57,10 @@ RUN bash scripts/build-linux.sh
 # GPL 合规：本阶段从 GNU 官方源码构建，构建配方即源码获取说明（对应 docs/docker-deployment.md）。
 FROM debian:bookworm-slim AS libredwg
 ARG LIBREDWG_VERSION=0.14
+# build-essential 提供 gcc / libc6-dev / make：只装 gcc 时 autotools configure
+# 会因缺少 C 标准库头文件报「C compiler cannot create executables」。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      gcc make ca-certificates curl xz-utils \
+      build-essential ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
       | tar xJ -C /tmp \
