@@ -1,22 +1,28 @@
 # OpenShapeBridge 容器部署（Go 完整链路：OCCT + openNURBS 内置，功能与 Windows 版一致）。
 #
-# 快速开始（推荐，带访问令牌）：
-#   echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
-#   docker compose up -d --build
-#   浏览器打开 http://<服务器>:5178 ，输入 .env 里的 CX_AUTH_TOKEN 登录。
+# 默认使用 GHCR 官方多架构镜像（linux/amd64 + linux/arm64）：
+#   Windows / macOS（含 Apple Silicon M 系列）/ Linux 均可直接拉取与本机匹配的架构，无需本地编译。
+#   echo "CX_ALLOW_NO_TOKEN=1" > .env   # 无登录公开部署；或改用 CX_AUTH_TOKEN=随机令牌
+#   docker compose pull && docker compose up -d
+#   浏览器打开 http://localhost:5178
 #
-# 无登录公开部署（无需登录、任何人可上传）：
-#   在 .env 里设 CX_ALLOW_NO_TOKEN=1，不设 CX_AUTH_TOKEN。
+# 需要从源码自行构建时（如离线环境、修改过 Dockerfile）：
+#   docker compose up -d --build
+#
+# 鉴权部署（推荐给公网）：echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+# 无登录公开部署：在 .env 里设 CX_ALLOW_NO_TOKEN=1，不设 CX_AUTH_TOKEN。
 #   服务不带任何鉴权对外开放——任何人都能上传文件并占用转换资源，仅适合信任网络或刻意完全公开的场景。
 #
 # 公网开放访问建议在前面加 HTTPS 反向代理（Caddy / nginx 示例见 docs/docker-deployment.md），
 # 并把 CX_ALLOWED_HOSTS 从 * 收紧为实际访问域名。
 services:
   openshapebridge:
+    # 官方多架构镜像与本地源码构建共用同一镜像名：
+    # 未带 --build 时直接 pull GHCR；带 --build 时用下方 dockerfile 覆盖本地标签。
+    image: ghcr.io/hongligongsi/openshapebridge:latest
     build:
       context: .
       dockerfile: docker/Dockerfile
-    image: openshapebridge:latest
     restart: unless-stopped
     ports:
       - "${OSB_PORT:-5178}:5178"

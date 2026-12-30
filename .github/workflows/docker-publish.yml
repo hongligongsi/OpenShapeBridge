@@ -1,0 +1,119 @@
+# OpenShapeBridge 多架构 Docker 镜像发布工作流。
+#
+# 为什么不用 QEMU 模拟构建：
+#   Dockerfile 需要从源码编译 OpenCascade 7.9.3 + openNURBS + LibreDWG，在 QEMU 下编译 arm64
+#   往往耗时数小时且容易 OOM。这里改用 GitHub 托管的原生 arm64 runner（ubuntu-24.04-arm，
+#   公开仓库免费），amd64 / arm64 各自原生并行构建，最后合并成一个多架构 manifest。
+#
+# 产物与拉取方式：
+#   ghcr.io/hongligongsi/openshapebridge:latest      每次触发更新
+#   ghcr.io/hongligongsi/openshapebridge:v1.0.0      推送 v* tag 或手动指定 release_tag 时生成
+#   macOS（含 Apple Silicon M 系列）与 Linux 均直接拉取与本机架构匹配的镜像，无需本地编译。
+#
+# 触发方式：
+#   - 推送 v* tag 自动发布对应版本 + latest
+#   - 在 Actions 页手动运行 workflow_dispatch（可只更新 latest，或补发某个版本标签）
+name: Publish Docker images
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '额外打上的版本标签（如 v1.0.0；留空则仅更新 latest）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  # 阶段 1：amd64 / arm64 各自在原生架构 runner 上构建单架构镜像并推送临时标签。
+  build:
+    name: Build linux/${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 准备 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 构建并推送 linux/${{ matrix.arch }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          # 单架构临时标签：合并 manifest 时作为来源，不面向终端用户。
+          tags: ${{ env.IMAGE }}:${{ github.sha }}-${{ matrix.arch }}
+          # 按架构隔离缓存，避免 amd64 / arm64 层互相污染。
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+  # 阶段 2：把两个单架构镜像合并为同一个多架构 manifest，打上 latest / 版本标签。
+  merge:
+    name: Merge multi-arch manifest
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 准备 Buildx（imagetools create 需要）
+        uses: docker/setup-buildx-action@v3
+
+      - name: 合并 amd64 + arm64 并打标签
+        env:
+          # tag 推送时自动取 tag 名；手动触发时取输入的 release_tag。
+          RELEASE_TAG: ${{ github.event.inputs.release_tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name || '') }}
+        run: |
+          set -euo pipefail
+          TAGS="-t ${IMAGE}:latest"
+          if [ -n "${RELEASE_TAG}" ]; then
+            TAGS="${TAGS} -t ${IMAGE}:${RELEASE_TAG}"
+          fi
+          # shellcheck disable=SC2086
+          docker buildx imagetools create ${TAGS} \
+            "${IMAGE}:${GITHUB_SHA}-amd64" \
+            "${IMAGE}:${GITHUB_SHA}-arm64"
+          docker buildx imagetools inspect "${IMAGE}:latest"
+
+      - name: 将 GHCR 包可见性设为 public（首次发布必需，失败不影响推送）
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_NAME: ${{ github.event.repository.name }}
+        run: |
+          # GHCR 新建包默认是私有的，不设为 public 则外部无法 docker pull。
+          # 先试个人账号路径，再回退组织路径；失败时由维护者在 Packages 页面手动公开。
+          gh api -X PATCH "/user/packages/container/${PACKAGE_NAME}/visibility" -f visibility=public \
+            || gh api -X PATCH "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${PACKAGE_NAME}/visibility" -f visibility=public
