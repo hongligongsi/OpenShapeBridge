@@ -111,6 +111,8 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 3. 快速开始
 
+不想编译？下载 [v1.0.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
+
 三步完成第一次转换：
 
 1. **启动**：运行 `go-backend/dist/OpenShapeBridge.exe`（或仓库根目录的 `start-openshapebridge.bat`），浏览器打开 <http://127.0.0.1:5178>。端口被占用时会自动顺延，以控制台打印的地址为准。
@@ -163,14 +165,16 @@ npm run dev          # Vite：http://127.0.0.1:5173，/api 代理到 127.0.0.1:5
 
 ### 4.5 Docker 服务器部署
 
-把 Go 完整链路（OCCT + openNURBS 内置）部署到 Linux 服务器供团队或公网访问：
+把 Go 完整链路（OCCT + openNURBS 内置）部署到 macOS / Linux / Windows 供团队或公网访问；官方镜像为 `linux/amd64` + `linux/arm64` 多架构，Apple Silicon Mac 原生运行，无需本地编译：
 
 ```bash
-echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
-docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT 7.9.3）
+echo "CX_ALLOW_NO_TOKEN=1" > .env   # 无登录公开部署；或改用 CX_AUTH_TOKEN=随机令牌
+docker compose pull && docker compose up -d
+
+# 想从源码自行构建：docker compose up -d --build（首次约 20–40 分钟，OCCT 编译占大头）
 ```
 
-浏览器打开 `http://<服务器>:5178`，输入 `.env` 里的令牌登录。此时隐私模型如实切换为「文件仅上传到你的服务器处理」，界面文案同步变化；公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`。完整指南（环境变量、备份升级、已知限制）见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
+浏览器打开 `http://localhost:5178`（远程服务器换 `http://<服务器>:5178`），鉴权部署输入 `.env` 里的令牌登录。此时隐私模型如实切换为「文件仅上传到你的服务器处理」，界面文案同步变化；公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`。完整指南（环境变量、备份升级、已知限制）见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
 
 ## 5. 使用说明
 
@@ -220,6 +224,11 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 | 变量 | 说明 | 默认值 | 适用后端 |
 | --- | --- | --- | --- |
 | `PORT` | 服务端口；被占用时自动顺延 | `5178` | 两者 |
+| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` 或显式豁免 `CX_ALLOW_NO_TOKEN=1` | `127.0.0.1` | 仅 Go |
+| `CX_AUTH_TOKEN` | 访问令牌；非空即进入服务器部署模式，API 需携带令牌 | 未设置 | 仅 Go |
+| `CX_ALLOW_NO_TOKEN` | 显式无登录公开部署豁免（`1` / `true` / `yes` / `y`）；仅在「非回环监听 + 未设令牌」时生效，启动时打印风险警告 | 关 | 仅 Go |
+| `CX_ALLOWED_HOSTS` | Host 头白名单（逗号分隔，支持 `*`）；空 = 仅本机回环 | 空 | 仅 Go |
+| `CX_DWG_CONVERTER_CMD` | 外部 DWG 转换器命令模板（需含 `{input}` `{output}`）；未配置时自动探测 PATH 中的 `dwg2dxf` | 自动探测 | 仅 Go |
 | `CX_DATA_DIR` | 本地数据目录（输入副本、输出、历史） | 可执行文件同级 `.openshapebridge/` | 两者 |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000` | 两者 |
 | `CX_RETENTION_HOURS` | 数据保留小时数 | `24` | 两者 |
@@ -252,7 +261,7 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 
 ### 7.1 基础约定
 
-- Base URL 为 `http://127.0.0.1:5178`（端口以实际启动为准）。服务只绑定回环地址，**不启用 CORS**，并校验 `Host` 请求头（只接受 `127.0.0.1` / `localhost`），因此只能从本机访问。
+- Base URL 为 `http://127.0.0.1:5178`（端口以实际启动为准）。默认只绑定回环地址，**不启用 CORS**，并校验 `Host` 请求头（只接受 `127.0.0.1` / `localhost`），因此只能从本机访问。服务器部署模式（`CX_HOST=0.0.0.0`）须配 `CX_AUTH_TOKEN` 令牌，或显式设 `CX_ALLOW_NO_TOKEN=1` 开放无登录上传；配合 `CX_ALLOWED_HOSTS` 与 HTTPS 反代使用，详见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
 - 请求与响应均为 JSON（文件上传、下载与 SSE 除外）。响应都带 `ok` 字段：成功为 `true`；失败为 `false` 并附带 `code` / `message` / `hint`。
 - 上传接口的请求体就是文件的原始字节（不是 multipart），文件名通过 `?name=` 查询参数传递。
 
@@ -277,6 +286,7 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 | `GET /api/stats` | 任务统计、实时队列状态与本地数据概览 | 200 |
 | `GET /api/security/posture` | 运行时安全姿态、证书状态与本地数据概览 | 200 |
 | `POST /api/maintenance/clear` | 一键彻底清除本机输入、输出、临时文件与历史 | 200 |
+| `GET /api/work-records` | 聚合格式转换 / 装配体拆分 / 打印风险 / CNC 四类任务记录，按创建时间倒序返回（仅 Go；Node 回退版返回 501） | 200 |
 
 ### 7.3 调用示例
 
@@ -370,7 +380,7 @@ STL 不携带单位。请按建模时使用的单位选择「STL 源坐标单位
 源网格有开放边、非流形边或法向不一致的面，无法构成封闭实体。软件如实输出壳体并给出提示，请在建模软件中修补网格后重试。
 
 **能部署到服务器给团队用吗？**
-当前版本刻意只监听 `127.0.0.1`，是单机桌面工具。网页版在路线图的第二阶段，需要另行评估服务器资源、多用户隔离与并发限制。
+可以。本地运行默认只监听 `127.0.0.1`；团队共享可用 Docker Compose 部署（`CX_HOST=0.0.0.0`），推荐配合 `CX_AUTH_TOKEN` 与 HTTPS 反代；刻意完全公开的部署需显式设置 `CX_ALLOW_NO_TOKEN=1`，启动时会有风险警告。无令牌且无豁免时服务拒绝以非回环地址启动，详见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
 
 更多问题见 [`README.md`](README.md) 的「常见问题」与「已知限制」两节。
 
@@ -406,7 +416,7 @@ STL 不携带单位。请按建模时使用的单位选择「STL 源坐标单位
 ### 10.3 开发约定
 
 - **契约同步**：后端改了任何接口字段，必须同步修改 `src/types.ts`（前后端唯一的接口契约文件），`npm run build` 会在编译期暴露不一致。
-- **安全姿态不可削弱**：服务只绑定 `127.0.0.1`，不开 CORS、不加遥测、不引入外部资源；不得伪造转换结果或认证状态。
+- **安全姿态不可削弱**：本地默认只绑定 `127.0.0.1`，不开 CORS、不加遥测、不引入外部资源；非回环监听必须配 `CX_AUTH_TOKEN` 或显式 `CX_ALLOW_NO_TOKEN=1` 豁免，绝不静默裸奔；不得伪造转换结果或认证状态。
 - **不捆绑、不破解商业内核**：新格式只有在完成识别、实现、验证、错误提示与兼容性测试之后，才能在界面中呈现为可用。
 - **注释与文档**：核心模块、公共函数与关键逻辑要有中文注释；新增或移动文件、格式支持变化时，同步更新 `docs/project-structure.md` 与 `docs/format-matrix.md`（文档索引见 [`docs/README.md`](docs/README.md)）。
 - **个人数据不入库**：本机测试模型（`text/`）与会话文件（`*.miora`）已列入 `.gitignore`，请勿提交。
@@ -529,6 +539,8 @@ Every non-STP output is produced by first generating an intermediate STEP and th
 
 ## 3. Quick Start
 
+Prefer not to build? Download the [v1.0.0 Windows release package](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip) (executable plus all runtime DLLs), unzip and double-click `start-openshapebridge.bat`; [all releases](https://github.com/hongligongsi/OpenShapeBridge/releases).
+
 Three steps to your first conversion:
 
 1. **Start** `go-backend/dist/OpenShapeBridge.exe` (or `start-openshapebridge.bat` in the repository root) and open <http://127.0.0.1:5178> in your browser. If the port is taken the service moves to the next free one — the console prints the actual address.
@@ -627,6 +639,11 @@ The "Backend" column: **both** = read by the Go build and the Node build alike; 
 | Variable | Description | Default | Backend |
 | --- | --- | --- | --- |
 | `PORT` | Service port; moves to the next free port if taken | `5178` | both |
+| `CX_HOST` | Bind address; use `0.0.0.0` for server/container deployments, which then requires `CX_AUTH_TOKEN` or the explicit opt-out `CX_ALLOW_NO_TOKEN=1` | `127.0.0.1` | Go only |
+| `CX_AUTH_TOKEN` | Access token; setting it enables server deployment mode and requires the token on API calls | not set | Go only |
+| `CX_ALLOW_NO_TOKEN` | Explicit opt-out for public no-login deployment (`1` / `true` / `yes` / `y`); effective only with a non-loopback bind and no token, prints a risk warning at startup | off | Go only |
+| `CX_ALLOWED_HOSTS` | Host header allow-list (comma-separated, `*` supported); empty = loopback only | empty | Go only |
+| `CX_DWG_CONVERTER_CMD` | External DWG converter template (needs `{input}` and `{output}`); if unset, auto-detects `dwg2dxf` on `PATH` | auto-detected | Go only |
 | `CX_DATA_DIR` | Local data directory (input copies, outputs, history) | `.openshapebridge/` next to the executable | both |
 | `CX_MAX_STL_TRIANGLES` | Maximum STL triangle count | `4000000` | both |
 | `CX_RETENTION_HOURS` | Data retention in hours | `24` | both |
@@ -659,7 +676,7 @@ Full steps, placeholders and the format mapping are in [`docs/bridge-engine.md`]
 
 ### 7.1 Conventions
 
-- The base URL is `http://127.0.0.1:5178` (the port is whatever the service actually started on). The service binds to the loopback address only, **enables no CORS**, and validates the `Host` header (only `127.0.0.1` / `localhost` are accepted), so it is reachable from the local machine only.
+- The base URL is `http://127.0.0.1:5178` (the port is whatever the service actually started on). By default the service binds to the loopback address only, **enables no CORS**, and validates the `Host` header (only `127.0.0.1` / `localhost` are accepted), so it is reachable from the local machine only. Server deployment (`CX_HOST=0.0.0.0`) requires `CX_AUTH_TOKEN`, or an explicit `CX_ALLOW_NO_TOKEN=1` opt-out for public no-login uploads; combine with `CX_ALLOWED_HOSTS` and an HTTPS reverse proxy — see [`docs/docker-deployment.md`](docs/docker-deployment.md).
 - Requests and responses are JSON (except file upload, download and SSE). Every response carries an `ok` field: `true` on success; `false` on failure, accompanied by `code` / `message` / `hint`.
 - The upload endpoints take the raw file bytes as the request body (not multipart); the file name is passed in the `?name=` query parameter.
 
@@ -684,6 +701,7 @@ Full steps, placeholders and the format mapping are in [`docs/bridge-engine.md`]
 | `GET /api/stats` | Job statistics, live queue state and a local data overview | 200 |
 | `GET /api/security/posture` | Runtime security posture, certificate status and local data overview | 200 |
 | `POST /api/maintenance/clear` | Erase all local inputs, outputs, temporary files and history in one go | 200 |
+| `GET /api/work-records` | Aggregate task records from conversion, assembly splitting, print-risk and CNC analysis in reverse chronological order (Go only; the Node fallback returns 501) | 200 |
 
 ### 7.3 Examples
 
@@ -779,7 +797,7 @@ These are proprietary commercial CAD formats that open-source kernels cannot dec
 The source mesh has open edges, non-manifold edges or inconsistent normals, so it cannot form a closed solid. The software honestly writes a shell and tells you so; repair the mesh in your modeling software and try again.
 
 **Can I deploy it on a server for my team?**
-The current version deliberately listens on `127.0.0.1` only — it is a single-machine desktop tool. A web version is the second stage of the roadmap and needs a separate evaluation of server resources, multi-user isolation and concurrency limits.
+Yes. Local runs bind to `127.0.0.1` by default; for team sharing use Docker Compose (`CX_HOST=0.0.0.0`), preferably with `CX_AUTH_TOKEN` and an HTTPS reverse proxy. A deliberately public no-login deployment requires an explicit `CX_ALLOW_NO_TOKEN=1` and prints a risk warning at startup. Without a token and without the opt-out, the service refuses to start on a non-loopback address — see [`docs/docker-deployment.md`](docs/docker-deployment.md).
 
 More questions in the "常见问题" (FAQ) and "已知限制" (known limitations) sections of [`README.md`](README.md).
 
@@ -815,7 +833,7 @@ Please include the following in an [Issue](https://github.com/hongligongsi/OpenS
 ### 10.3 Development conventions
 
 - **Keep the contract in sync**: whenever the backend changes any API field, update `src/types.ts` — the single contract file between frontend and backend. `npm run build` surfaces any mismatch at compile time.
-- **Never weaken the security posture**: the service binds to `127.0.0.1` only — no CORS, no telemetry, no external assets; never fake conversion results or certification status.
+- **Never weaken the security posture**: local runs bind to `127.0.0.1` only — no CORS, no telemetry, no external assets; a non-loopback bind requires `CX_AUTH_TOKEN` or an explicit `CX_ALLOW_NO_TOKEN=1` opt-out, never a silent open deployment; never fake conversion results or certification status.
 - **Do not bundle or crack commercial kernels**: a new format may be shown as available in the UI only after identification, implementation, verification, error messages and compatibility tests are all complete.
 - **Comments and docs**: core modules, public functions and key logic need Chinese comments; whenever files are added or moved or format support changes, update `docs/project-structure.md` and `docs/format-matrix.md` (documentation index: [`docs/README.md`](docs/README.md)).
 - **No personal data in Git**: local test models (`text/`) and session files (`*.miora`) are listed in `.gitignore` — please do not commit them.

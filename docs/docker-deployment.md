@@ -6,24 +6,46 @@
 
 ## 1. 前置条件
 
-- 服务器：x86_64 Linux，≥ 2 GB 内存（大模型建议 4 GB+），约 5 GB 磁盘（构建缓存 + 镜像）
-- Docker 24+ 与 Docker Compose v2
-- 构建机器可访问 GitHub（拉取 OCCT / openNURBS 源码）与 npm registry
+- **方式 A（直接拉镜像，推荐）**：macOS（Intel / Apple Silicon）、Linux、Windows 均可；Docker 24+ 与 Docker Compose v2，≥ 2 GB 内存（大模型建议 4 GB+）。无需编译、无需访问 GitHub/npm。
+- **方式 B（本地源码构建）**：x86_64 或 arm64 Linux / macOS，≥ 4 GB 内存（OCCT 编译期），约 5 GB 磁盘；构建机需可访问 GitHub（拉取 OCCT / openNURBS 源码）与 npm registry。
 
-## 2. 快速开始（Docker Compose）
+## 2. 快速开始
+
+### 方式 A：直接拉取官方多架构镜像（推荐，macOS / Linux / Windows 通用）
+
+Docker 容器运行的是 Linux，因此 **macOS 不需要 `.dmg` / `.app` 安装包，也不需要 Windows 的 zip/DLL 包**；直接拉取 `ghcr.io/hongligongsi/openshapebridge` 即可，镜像同时包含 `linux/amd64` 与 `linux/arm64`，Apple Silicon（M 系列）原生运行、无需 Rosetta / QEMU 模拟。
 
 ```bash
-# 1) 鉴权部署（推荐）：生成访问令牌并写入 .env（与 docker-compose.yml 同目录）
-echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+# 1) 在 docker-compose.yml 同目录写 .env（二选一）
+echo "CX_ALLOW_NO_TOKEN=1" > .env       # 无登录公开部署：无需登录、任何人可上传
+# 或：echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env   # 鉴权部署（推荐给公网）
 
-# 1') 或无登录公开部署（无需登录、任何人可上传）：.env 写入
-#   CX_ALLOW_NO_TOKEN=1
+# 2) 拉取与本机架构匹配的镜像并启动（秒级，无需编译）
+docker compose pull && docker compose up -d
 
-# 2) 构建并启动（首次构建 20–40 分钟，OCCT 编译占大头）
+# 3) 浏览器打开 http://localhost:5178（远程服务器换 http://<服务器>:5178）
+#    鉴权部署输入 .env 里的 CX_AUTH_TOKEN 登录；无登录公开部署直接进入。
+```
+
+裸 `docker run` 等价写法：
+
+```bash
+docker run -d --name osb --restart unless-stopped \
+  -e CX_ALLOW_NO_TOKEN=1 \
+  -v osb-data:/data \
+  -p 5178:5178 \
+  ghcr.io/hongligongsi/openshapebridge:latest
+```
+
+> 若 `docker pull` 报 401 / `denied`：GHCR 包首次发布可能仍是私有，需在 GitHub 仓库右侧 **Packages → openshapebridge → Package settings → Change visibility → Public** 点一次公开（工作流会尝试自动公开，但失败不影响镜像推送）。
+
+### 方式 B：本地从源码构建（离线 / 自定义 Dockerfile）
+
+```bash
+# 1) .env 配置同上（CX_ALLOW_NO_TOKEN=1 或 CX_AUTH_TOKEN=...）
+
+# 2) 首次构建 20–40 分钟（OCCT 7.9.3 源码编译占大头；Apple Silicon 建议 ≥ 6 GB 内存）
 docker compose up -d --build
-
-# 3) 浏览器打开 http://<服务器>:5178 ；鉴权部署输入 .env 里的 CX_AUTH_TOKEN 登录，
-#    无登录公开部署直接进入。
 ```
 
 裸 `docker run` 等价写法：
@@ -31,7 +53,7 @@ docker compose up -d --build
 ```bash
 docker build -f docker/Dockerfile -t openshapebridge .
 docker run -d --name osb --restart unless-stopped \
-  -e CX_AUTH_TOKEN="$(openssl rand -hex 32)" \
+  -e CX_ALLOW_NO_TOKEN=1 \
   -v osb-data:/data \
   -p 5178:5178 \
   openshapebridge
@@ -115,7 +137,7 @@ server {
 - 数据全在 `osb-data` 卷的 `/data`：`uploads/`（暂存输入，转换成功即删）、`outputs/`（成品，按保留期清理）、`history.json`（任务记录）。
 - 备份：`docker run --rm -v osb-data:/data -v $(pwd):/backup debian tar czf /backup/osb-data.tar.gz -C /data .`
 - 清空：应用内「隐私与安全 → 彻底清除」，或直接删卷：`docker compose down -v`
-- 升级：`git pull && docker compose up -d --build`；镜像重建后旧卷数据不受影响。
+- 升级：用官方镜像部署时执行 `docker compose pull && docker compose up -d`；本地源码构建部署时执行 `git pull && docker compose up -d --build`。镜像重建后旧卷数据不受影响。
 
 ## 6. 已知限制
 
@@ -123,10 +145,11 @@ server {
 - **原生 CAD 桥接**（SLDPRT / PRT / X_T / JT / SAT 等）：需要你拥有合法授权的转换引擎，镜像内不含。可在 compose 里挂载后设 `CX_BRIDGE_CMD`（见 `docs/bridge-engine.md`），否则这些格式按设计报「需授权桥接」。
 - **DWG**：容器镜像内置 GNU LibreDWG 的 `dwg2dxf`（GPL-3.0，独立进程，源码在镜像构建阶段从 GNU 官方下载），DWG 预览开箱即用；R2021 及更高版本的 DWG 不支持（LibreDWG 上游限制）。Windows 本机运行时请执行 `scripts/build-libredwg.ps1` 构建并把 `programs` 目录加入 PATH，或用 `CX_DWG_CONVERTER_CMD` 指向 ODA File Converter。
 - **IFC**：容器镜像不含 IfcOpenShell 精确几何内核（构建时长与体积权衡；LGPL-3.0 静态链接需另行履行合规义务）。镜像构建以 `OSB_NO_IFCOPENSHELL` stub 编译，IFC 转换与预览自动回退内置轻量 IFC-SPF 解析器——只认三角化 / 面片几何（`IfcTriangulatedFaceSet` / `IfcPolygonalFaceSet` / `IfcFacetedBrep`），纯参数化 IFC 会明确报 `E_IFC_NO_GEOMETRY`，不伪造几何。需要精确链路时，在源码构建（`scripts/build-ifcopenshell.ps1` + `scripts/build-go.ps1`）里提供 `IFCO_ROOT`。
-- 构建机需能访问 GitHub 与 npm；内网离线构建需自行镜像这两个源。
-- 镜像基于 linux/amd64；ARM 服务器需自行交叉构建（OCCT 编译时间更长）。
+- 本地源码构建需能访问 GitHub 与 npm；内网离线构建请直接拉取 GHCR 预构建镜像，或自行镜像这两个源。
+- **镜像架构**：GHCR 官方镜像为 `linux/amd64` + `linux/arm64` 多架构 manifest，x86_64 服务器与 Apple Silicon Mac 均原生运行；本地 `--build` 时按宿主机架构构建（ARM 上 OCCT 编译时间更长）。
+- **镜像与 Windows 发行包的差异**：镜像不含 IfcOpenShell 精确 IFC 内核（IFC 走轻量面片回退），但内置 GNU LibreDWG `dwg2dxf` 与 p7zip；Windows 发行包正好相反（含 IfcOpenShell，DWG 需另装 LibreDWG）。详见上文与 `format-matrix.md`。
 
-## 7. 构建原理（docker/Dockerfile 四阶段）
+## 7. 构建与发布原理（docker/Dockerfile 四阶段 + GitHub Actions）
 
 1. **frontend**：`node:22` 构建 Vite 产物（由 Go 二进制 `go:embed` 内嵌）；
 2. **occt**：源码编译 OpenCascade **V7_9_3**（与 Windows 版 MSYS2 包同版本，关闭 Draw），安装到 `/opt/occt` 并 strip；
@@ -135,10 +158,13 @@ server {
 
 Linux 主机不走 Docker 也可直接 `bash scripts/build-linux.sh`（需自备 OCCT，`OCCT_ROOT` 指定前缀）。
 
+自动化发布由 `.github/workflows/docker-publish.yml` 完成：推送 `v*` tag 或手动触发 Actions 的「Publish Docker images」后，amd64（`ubuntu-24.04`）与 arm64（`ubuntu-24.04-arm`）在各自原生 runner 并行构建，再合并为同一个多架构 manifest 推送到 `ghcr.io/hongligongsi/openshapebridge:latest`（及版本标签）。这样 Mac 用户无需本地编译 OCCT 即可获得与本机芯片匹配的镜像。
+
 ## 8. 故障排查
 
 | 现象 | 处理 |
 |---|---|
+| `docker compose pull` 报 401 / `denied` | GHCR 包尚未公开：在 GitHub Packages 页面把 `openshapebridge` 可见性改为 Public，再重试 |
 | 容器启动即退出，日志报「必须设置 CX_AUTH_TOKEN」 | `.env` 里补上 `CX_AUTH_TOKEN` 后 `docker compose up -d`；或确实要无登录公开部署就设 `CX_ALLOW_NO_TOKEN=1` |
 | 401「需要访问令牌」 | 登录页输入 `.env` 中的令牌；换过令牌需退出登录（侧栏）后重登 |
 | 403「该 Host 不在允许列表内」 | `CX_ALLOWED_HOSTS` 没包含实际访问域名；补上或临时用 `*` |

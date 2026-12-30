@@ -40,7 +40,7 @@
 3. [`../compliance/certificate.json`](../compliance/certificate.json) —— 认证状态的唯一数据源（当前 `not_certified`）。
 4. [`third-party-notices.md`](third-party-notices.md) —— 第三方依赖清单与许可证；全文在 [`../licenses/`](../licenses/)。
 5. [`../NOTICE`](../NOTICE) —— 版权、Open CASCADE LGPL 声明、商标与认证声明。
-6. 对外文案：[`official-readme.md`](official-readme.md)（官网 / 发行页）、[`wiki-entry-draft.md`](wiki-entry-draft.md)（百科条目）、[`../README.bilingual.md`](../README.bilingual.md)（英文 / 中文双语 README）。
+6. 对外文案：[`about.md`](about.md)（一页纸项目总览）、[`promotion-copy.md`](promotion-copy.md)（仓库 About / Release 导语 / 社区推广文案与口径红线）、[`official-readme.md`](official-readme.md)（官网 / 发行页）、[`wiki-entry-draft.md`](wiki-entry-draft.md)（百科条目）、[`../README.bilingual.md`](../README.bilingual.md)（英文 / 中文双语 README）。
 7. [`opensource-benchmark.md`](opensource-benchmark.md) —— 参考了哪些开源项目、如何避免许可证污染。
 
 ---
@@ -49,6 +49,8 @@
 
 | 文档 | 一句话说明 | 主要读者 | 什么时候必须更新 |
 | --- | --- | --- | --- |
+| [`about.md`](about.md) | 关于本项目：定位、能力、架构、部署姿态、许可合规与诚实的边界（一页纸总览） | 所有人 / 对外发布 | 版本发布、能力或部署姿态变化时 |
+| [`promotion-copy.md`](promotion-copy.md) | 对外简介与推广文案：GitHub About、Release 导语、社区短文与口径红线 | 对外发布 | 功能、边界或版本变化时 |
 | [`../README.md`](../README.md) | 项目主页：功能、格式、限制、快速开始、API | 所有人 | 功能、格式、限制、API 有任何变化 |
 | [`../README.bilingual.md`](../README.bilingual.md) | 英文 / 中文双语版 README：概述、功能、快速开始、安装、使用、配置、API、贡献指南、许可证 | 国际用户 / 对外发布 | **与 `README.md` 同步**：功能、格式、限制、配置项、API 变化时两种语言一起改 |
 | [`../SECURITY.md`](../SECURITY.md) | 安全设计与隐私承诺 | 用户 / 合规 | 安全机制或数据策略变化 |

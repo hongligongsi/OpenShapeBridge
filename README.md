@@ -51,7 +51,7 @@
 | 本机 OpenCascade 三角化 | STEP / STP / IGES / IGS / 3DM | 独立 `--preview` 子进程三角化为二进制 STL 后渲染（3DM 由内置 openNURBS 读取） |
 | 本机 IfcOpenShell / 轻量 IFC-SPF 解析 | IFC | 优先 IfcOpenShell 精确求解参数化几何后三角化；未编译精确内核或其他 schema 时回退轻量解析器提取三角化 / 面片几何 |
 | 本机授权桥接 → STEP | X_T / SAT / JT / PRT / SLDPRT / SLDASM | 需已配置桥接引擎；未配置时如实提示，不伪造预览 |
-| 本机外部 DWG 转换 | DWG | 需配置 `CX_DWG_CONVERTER_CMD` 转为 DXF 后查看 |
+| 本机外部 DWG 转换 | DWG | 自动探测 PATH 中的 `dwg2dxf`（GNU LibreDWG，容器镜像已内置）转为 DXF 后查看；也可用 `CX_DWG_CONVERTER_CMD` 指定其他转换器；R2021+ 不支持 |
 
 查看器与模型格式转换共用同一份格式表与限额；无法解码的格式会明确显示原因与处理建议。
 
@@ -92,6 +92,8 @@
 
 ## 3. 快速开始
 
+**不想编译？** 直接下载 [v1.0.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
+
 **默认后端是纯 Go 单二进制**（`go-backend/dist/OpenShapeBridge.exe`）：转换引擎、HTTP 服务、串行队列与 SSE 全部在同一个可执行文件里，前端页面已内嵌其中；运行期只需同目录的 OpenCascade 运行库 DLL，**不再需要 Node.js**。旧的 Node 版后端仍保留在 `server/`，可随时回退。
 
 要求：Node.js 18+（推荐 22）仅用于前端构建与测试脚本。`go-backend/dist/` 是本机构建产物，**不纳入 Git**（`.gitignore` 中的 `dist/` 与 `*.exe`）：全新克隆的仓库需要先 `npm run build:go` 生成，或使用发行包。
@@ -105,7 +107,7 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 
 也可以直接双击或运行 `go-backend/dist/OpenShapeBridge.exe`；`npm run start:node` 可切回旧 Node 后端对照。
 
-编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库；内置 3DM 解码还需要 openNURBS 源码（首次构建时 `scripts/build-go.ps1` 会自动调用 `scripts/build-opennurbs.ps1` 编译静态库）。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN`、`OPENNURBS_SOURCE`、`OPENNURBS_LIB` 覆盖，详见 `docs/go-backend.md` 与 `scripts/build-go.ps1`。
+编译 Go 版的工具链（仅首次需要）：Go 1.22+、MinGW-w64 (UCRT) 的 `g++`，以及 OpenCascade 7.9 开发包（MSYS2 `mingw-w64-ucrt-x86_64-opencascade`）：`include/opencascade` 头文件与 `lib/libTK*.dll.a` 导入库；内置 3DM 解码还需要 openNURBS 源码（首次构建时 `scripts/build-go.ps1` 会自动调用 `scripts/build-opennurbs.ps1` 编译静态库）。可选的 IFC 精确内核由 `scripts/build-ifcopenshell.ps1` 构建并通过 `IFCO_ROOT` 接入；DWG 预览由 `scripts/build-libredwg.ps1` 构建外部 `dwg2dxf` 并自动探测。构建后 `scripts/resolve-runtime-dlls.ps1` 会按 PE 导入表自动补齐运行期 DLL。路径可用 `GO_EXE`、`OCCT_ROOT`、`MINGW_BIN`、`OPENNURBS_SOURCE`、`OPENNURBS_LIB`、`IFCO_ROOT` 覆盖，详见 `docs/go-backend.md` 与 `scripts/build-go.ps1`。
 
 开发模式（Node 后端 + Vite 热更新，便于改前端）：
 
@@ -113,23 +115,28 @@ npm start          # 启动 Go 版，访问 http://127.0.0.1:5178
 npm run dev
 ```
 
-**Docker 服务器部署**（Go 完整链路镜像，供团队 / 公网访问；隐私文案自动切换为「文件仅上传到你的服务器」）：
+**Docker 服务器部署**（Go 完整链路，macOS / Linux / Windows 通用；隐私文案自动切换为「文件仅上传到你的服务器」）：
 
 ```bash
-echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
-docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT 7.9.3）
+# 官方多架构镜像（linux/amd64 + linux/arm64，Apple Silicon Mac 原生运行，无需本地编译）
+echo "CX_ALLOW_NO_TOKEN=1" > .env   # 无登录公开部署；或改用 CX_AUTH_TOKEN=随机令牌
+docker compose pull && docker compose up -d
+
+# 想从源码自行构建：docker compose up -d --build（首次约 20–40 分钟，OCCT 编译占大头）
 ```
 
-公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`，完整指南见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
+镜像发布在 `ghcr.io/hongligongsi/openshapebridge:latest`；公网开放访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`，完整指南见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
 
-服务仅绑定 `127.0.0.1`；若端口被占用会自动顺延。可用环境变量（标注「仅 Go」的只有默认后端读取；完整说明见 [`docs/project-structure.md`](docs/project-structure.md) §11）：
+服务默认绑定 `127.0.0.1`；若端口被占用会自动顺延。可用环境变量（标注「仅 Go」的只有默认后端读取；完整说明见 [`docs/project-structure.md`](docs/project-structure.md) §11）：
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
 | `PORT` | 服务端口 | `5178` |
-| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` | `127.0.0.1` |
+| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` 或显式豁免 `CX_ALLOW_NO_TOKEN=1` | `127.0.0.1` |
 | `CX_AUTH_TOKEN` | 访问令牌；非空即进入服务器部署模式，API 需携带令牌（仅 Go） | 未设置 |
+| `CX_ALLOW_NO_TOKEN` | 显式无登录公开部署豁免（`1` / `true` / `yes` / `y`）；仅在「非回环监听 + 未设令牌」时生效，启动向 stderr 打风险警告（仅 Go） | 关 |
 | `CX_ALLOWED_HOSTS` | Host 头白名单（逗号分隔，支持 `*`）；空 = 仅本机回环（仅 Go） | 空 |
+| `CX_DWG_CONVERTER_CMD` | 外部 DWG 转换器命令模板（需含 `{input}` `{output}`）；未配置时自动探测 PATH 中的 `dwg2dxf`（仅 Go） | 自动探测 |
 | `CX_DATA_DIR` | 本地数据目录 | 可执行文件同级 `.openshapebridge/` |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000`（Node 回退版 `300000`） |
 | `CX_RETENTION_HOURS` | 数据保留小时数 | `24` |
@@ -238,12 +245,13 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | `POST /api/cnc-analysis/:id/cancel` | 取消排队或执行中的分析任务 |
 | `GET /api/cnc-analysis/:id/mesh` | 获取问题位置着色网格（`OSBRISK1` 二进制：0 正常 / 1 中风险 / 2 高风险） |
 | `GET /api/cnc-analysis/:id/report` | 一键生成自包含 HTML CNC 制造分析报告（可下载 / 打印为 PDF） |
+| `GET /api/work-records` | 聚合格式转换 / 装配体拆分 / 打印风险 / CNC 四类任务记录，按创建时间倒序返回（仅 Go；Node 回退版返回 501） |
 
 ---
 
 ## 7. 隐私与认证说明
 
-- **不上传、不遥测、无外链**（本地模式）：严格 CSP（`default-src 'self'`、`connect-src 'self'`）、Host 白名单防 DNS 重绑定、无 CORS、内置引擎全程离线。**服务器部署模式**（Docker / 公网，见 [`docs/docker-deployment.md`](docs/docker-deployment.md)）下需解码的文件只上传到你自己部署的服务器，强制访问令牌，界面文案如实切换，其余承诺（零遥测、零第三方外链、按保留期清理）不变。
+- **不上传、不遥测、无外链**（本地模式）：严格 CSP（`default-src 'self'`、`connect-src 'self'`）、Host 白名单防 DNS 重绑定、无 CORS、内置引擎全程离线。**服务器部署模式**（Docker / 公网，见 [`docs/docker-deployment.md`](docs/docker-deployment.md)）下需解码的文件只上传到你自己部署的服务器，界面文案如实切换，其余承诺（零遥测、零第三方外链、按保留期清理）不变。非回环监听时有三种明确姿态：默认必须设 `CX_AUTH_TOKEN` 才允许启动；也可显式设 `CX_ALLOW_NO_TOKEN=1` 开放无登录上传（启动时打印风险警告）；不存在静默裸奔路径。
 - **ISO/IEC 27001 & 27701**：软件按这两个标准的管理与技术控制域设计并完成自评，但**认证必须由认可的第三方认证机构对运营组织审核后签发**。当前版本**尚未取得证书**，`compliance/certificate.json` 中 `status` 为 `not_certified`，界面如实显示「待认证机构签发」，不展示虚构证书编号。详见 [`SECURITY.md`](SECURITY.md) 与 [`docs/compliance-self-assessment.md`](docs/compliance-self-assessment.md)。
 
 ---
@@ -267,6 +275,7 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 
 - 项目自身采用 **Apache License 2.0**（`LICENSE`、`NOTICE`）。
 - 第三方依赖清单、许可证文本与 OCCT 的 LGPL 2.1 + Open CASCADE Exception 声明见 `docs/third-party-notices.md` 与 `licenses/`。
+- **关于本项目**（一页纸总览：定位、能力、架构、部署、许可与边界）：[`docs/about.md`](docs/about.md)；**对外简介与推广文案**：[`docs/promotion-copy.md`](docs/promotion-copy.md)。
 - **全部文档的索引与按角色的阅读路线**：[`docs/README.md`](docs/README.md)。
 - **英文 / 中文双语版 README**（同等的 11 个章节，供非中文读者使用）：[`README.bilingual.md`](README.bilingual.md)。
 - 项目结构说明（每个文件的作用、依赖关系、扩展点）：[`docs/project-structure.md`](docs/project-structure.md)。
@@ -302,7 +311,7 @@ STL 不携带单位。请在模型格式转换顶部选择「STL 源坐标单位
 「隐私与安全」页 → 「一键彻底清除」，立即删除全部输入副本、输出、临时文件与任务工作记录。不操作的话，成功任务的输入在完成时即删除，其余文件 24 小时后自动清理。
 
 **能部署到服务器给团队用吗？**
-当前版本刻意只监听 `127.0.0.1`，是单机桌面工具。网页版是路线图的第二阶段，需要另行评估服务器资源、多用户隔离与并发限制。
+可以。本地运行默认只监听 `127.0.0.1`；需要团队共享时可用 Docker Compose 部署（`CX_HOST=0.0.0.0`），推荐配合 `CX_AUTH_TOKEN` 令牌认证与 HTTPS 反代；刻意完全公开的部署需显式设置 `CX_ALLOW_NO_TOKEN=1`，启动时会有风险警告。无令牌且无豁免时服务拒绝以非回环地址启动。详见 [`docs/docker-deployment.md`](docs/docker-deployment.md)。
 
 ---
 

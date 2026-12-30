@@ -82,6 +82,8 @@ OpenShapeBridge/
 ├── compliance/                   【合规】认证状态登记（certificate.json）
 ├── licenses/                     【合规】第三方依赖的许可证全文
 ├── public/                       静态资源：favicon、内置示例模型（原样复制进 dist）
+├── docker/                       Docker 镜像构建（Dockerfile 四阶段）与容器入口脚本
+├── .github/workflows/            GitHub Actions：amd64/arm64 原生构建并发布 GHCR 多架构镜像
 │
 ├── dist/                         【产物·不入库】Vite 构建输出（前端）
 ├── node_modules/                 【依赖·不入库】npm 依赖
