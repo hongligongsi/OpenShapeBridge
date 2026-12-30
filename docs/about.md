@@ -6,7 +6,7 @@ OpenShapeBridge 是一款开源、本地优先的 3D 模型与 2D 图纸查看�
 
 | 项目名片 | |
 | --- | --- |
-| 当前版本 | **v1.0.0**（2026-12-30 发布） |
+| 当前版本 | **v1.1.0**（2026-12-30 发布） |
 | 仓库 | https://github.com/hongligongsi/OpenShapeBridge |
 | 发行包 | `OpenShapeBridge-v1.1.0-win64.zip`（单文件 Go 二进制 + 运行期 DLL，解压即用） |
 | 许可 | Apache License 2.0；第三方依赖见 [`third-party-notices.md`](third-party-notices.md) |
@@ -27,7 +27,7 @@ OpenShapeBridge 把转换能力完整搬到本机：单一可执行文件内嵌�
 | 模型格式转换 | `/` | STL / OBJ / PLY / GLB / GLTF / IGES / STEP / 3DM / IFC → STEP AP214，可选 IGES / STL / VRML / DXF 及本机授权桥接输出；容差感知焊点、共面三角面合并、封闭流形判定、OCCT 回读复核 |
 | 模型查看器 | `/viewer` | 3D（Three.js）与 2D（Canvas DXF）渲染；浏览器直读网格与 DXF，STEP / IGES / 3DM / IFC / DWG 由本机内核或外部工具解码 |
 | 装配体拆分 | `/split` | STEP 按产品结构树、网格按连通壳体拆出独立零件，逐件预览与下载 |
-| 打印风险分析 | `/print-risk` | BVH 射线壁厚检测，低 / 中 / 高三档风险着色，薄壁明细与自包含 HTML 报告 |
+| 打印风险分析 | `/print-risk` | BVH 射线壁厚检测，低 / 中 / 高三档风险着色，薄壁明细与「薄壁检测结果」（三档 pcs、最大/最小壁厚、可调区间与面积阈值，保存后基于快照重算），自包含 HTML 报告 |
 | CNC 制造分析 | `/cnc-analysis` | 19 项可加工性检查（尺寸/R角/槽孔/薄壁/尖角边/倒扣/螺纹/Logo/STL网格/相同特征/内部结构），问题位置着色与逐条修改建议 |
 
 另有统一的「任务工作记录」接口（`GET /api/work-records`），把四个模块的任务记录按创建时间倒序聚合成一份可跳转的列表。

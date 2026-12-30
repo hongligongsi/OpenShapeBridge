@@ -25,7 +25,7 @@ go-backend/
 │   ├── ply.go                   内置 PLY 解析（ASCII / binary_little_endian / binary_big_endian）
 │   ├── mesh_step.go             网格类格式（STL / OBJ / PLY / GLB / GLTF）→ STEP 公共写出与校验
 │   ├── split.go                 装配体拆分：STEP 结构树（XCAF）→ 零件 .stp；3MF/OBJ/STL 连通壳体 → 零件 .stl
-│   ├── printrisk.go             打印风险分析：BVH 射线壁厚检测、低/中/高风险分级、薄壁区域聚类、OSBRISK1 风险网格
+│   ├── printrisk.go             打印风险分析：BVH 射线壁厚检测、低/中/高风险分级、薄壁区域聚类、薄壁检测结果（可配置三档区间 + OSBTHK01 壁厚快照）、OSBRISK1 风险网格
 │   ├── cnc.go                   CNC 制造分析：19 项检查（尺寸/R角/深腔槽孔/圆角/窄槽/薄壁/尖角边/倒扣/螺纹/Logo/STL网格/相同特征/内部结构）与 OSBRISK1 着色
 │   ├── cnc_rules.go             CNC 特征组合：面级 B-Rep → 孔/圆角/槽/薄壁/螺纹/Logo/倒扣
 │   ├── three_mf.go              内置 3MF 几何解析（ZIP + XML、组件/实例变换、单位换算）
@@ -55,6 +55,10 @@ go-backend/
   （`Message::DefaultMessenger()->ChangePrinters().Clear()`），避免内核统计文字污染协议。
 - **原生桥接**：未配置 `CX_BRIDGE_CMD` / `CX_CROSSMANAGER_CMD` 时，原生 CAD 格式立即返回
   `E_BRIDGE_REQUIRED` 与接入指引，不启动子进程、不伪造输出。
+- **薄壁统计快照**：打印风险分析完成后，除 `riskmesh.bin` 外额外写出 `thinwall.bin`（`OSBTHK01`），
+  保存每面壁厚、面积与邻接对；用户在「薄壁区间设置」保存新的三档边界/颜色或面积阈值时，
+  `POST /api/print-risk/{id}/thin-wall` 直接基于快照重算「薄壁检测结果」并写回 `meta.json` 与 HTML 报告，
+  无需重跑 BVH 射线检测。
 - **前端内嵌**：`internal/server/webdist` 由 `scripts/build-go.ps1` 在编译前从根目录 `dist/`
   镜像而来；开发态若磁盘上存在 `dist/index.html` 则优先读取磁盘版本。
 
