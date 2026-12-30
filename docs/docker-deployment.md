@@ -13,13 +13,17 @@
 ## 2. 快速开始（Docker Compose）
 
 ```bash
-# 1) 生成访问令牌并写入 .env（与 docker-compose.yml 同目录）
+# 1) 鉴权部署（推荐）：生成访问令牌并写入 .env（与 docker-compose.yml 同目录）
 echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
+
+# 1') 或无登录公开部署（无需登录、任何人可上传）：.env 写入
+#   CX_ALLOW_NO_TOKEN=1
 
 # 2) 构建并启动（首次构建 20–40 分钟，OCCT 编译占大头）
 docker compose up -d --build
 
-# 3) 浏览器打开 http://<服务器>:5178 ，输入 .env 里的 CX_AUTH_TOKEN 登录
+# 3) 浏览器打开 http://<服务器>:5178 ；鉴权部署输入 .env 里的 CX_AUTH_TOKEN 登录，
+#    无登录公开部署直接进入。
 ```
 
 裸 `docker run` 等价写法：
@@ -33,13 +37,24 @@ docker run -d --name osb --restart unless-stopped \
   openshapebridge
 ```
 
-未设置 `CX_AUTH_TOKEN` 时入口脚本与二进制都会**拒绝启动**——非回环监听不配令牌是不可接受的默认值。
+未设置 `CX_AUTH_TOKEN` 且未设置 `CX_ALLOW_NO_TOKEN=1` 时，入口脚本与二进制都会**拒绝启动**——非回环监听不配令牌是不可接受的默认值；设了豁免开关则放行为无登录公开部署（启动时打醒目警告）。
 
 ## 3. 访问控制与安全
+
+OpenShapeBridge 支持三种部署姿态，按「是否设置令牌 / 豁免开关」自动切换：
+
+| 姿态 | 配置 | 行为 |
+|---|---|---|
+| 本地模式（默认） | 什么都不设 | 仅监听 127.0.0.1，零上传，无登录页 |
+| 鉴权服务器模式（推荐） | 设 `CX_AUTH_TOKEN` | 全 API 需令牌，前端登录门；文件仅上传到你的服务器 |
+| 无登录公开部署 | 设 `CX_ALLOW_NO_TOKEN=1`，不设令牌 | 无任何鉴权对外开放，任何人可上传；启动时打醒目警告 |
+
+> 非回环监听 + 无令牌 + 无豁免开关 = 拒绝启动（二进制与入口脚本双重兜底）。「无登录公开部署」必须显式设 `CX_ALLOW_NO_TOKEN=1`，不会有任何静默裸奔路径。
 
 | 机制 | 说明 |
 |---|---|
 | 访问令牌 | `CX_AUTH_TOKEN` 设置后，除 `/api/health` 外全部 API 需携带令牌；前端显示登录门。令牌可从 `Authorization: Bearer`、`X-Auth-Token`、`?token=`（SSE / 下载专用）三处传入 |
+| 无令牌豁免 | `CX_ALLOW_NO_TOKEN=1` 显式选择「无需登录、随意上传」的公开姿态。仅当未设令牌时生效；启动横幅与 stderr 均给出风险提示。适合信任网络内共享或刻意完全公开的场景 |
 | Host 白名单 | `CX_ALLOWED_HOSTS`（逗号分隔，支持 `*`）控制允许的 Host 头；默认 `*` 便于直接 IP 访问，公网请收紧为实际域名 |
 | 非 root 运行 | 容器内以 `osb` 用户运行，数据只写 `/data` 卷 |
 | HTTPS | 应用本身不做 TLS；**公网开放访问必须**在前面加 HTTPS 反向代理（见下） |
@@ -82,8 +97,9 @@ server {
 
 | 变量 | 含义 | 默认 | 说明 |
 |---|---|---|---|
-| `CX_AUTH_TOKEN` | 访问令牌 | **必填** | 非空即进入服务器模式；请用长随机串（如 `openssl rand -hex 32`） |
-| `CX_HOST` | 监听地址 | 容器内 `0.0.0.0` | 非回环监听时必须同时设置 `CX_AUTH_TOKEN` |
+| `CX_AUTH_TOKEN` | 访问令牌 | 空 | 非空即进入服务器模式（登录门 + 全 API 校验）；请用长随机串（如 `openssl rand -hex 32`）。无登录公开部署则留空并设 `CX_ALLOW_NO_TOKEN=1` |
+| `CX_ALLOW_NO_TOKEN` | 无令牌豁免开关 | 空 | 设 `1` 且未设令牌时，服务无鉴权对外开放（任何人可上传）；`1` / `true` / `yes` / `y` 均可，其余值视为关闭 |
+| `CX_HOST` | 监听地址 | 容器内 `0.0.0.0` | 非回环监听时必须设置 `CX_AUTH_TOKEN` 或 `CX_ALLOW_NO_TOKEN=1` |
 | `CX_ALLOWED_HOSTS` | Host 头白名单 | compose 里 `*` | 逗号分隔；公网建议收紧为实际域名 |
 | `CX_DATA_DIR` | 数据目录 | 容器内 `/data` | 已挂卷，勿改 |
 | `CX_RETENTION_HOURS` | 输出保留小时数 | `24` | 越小越隐私安全 |
@@ -121,7 +137,7 @@ Linux 主机不走 Docker 也可直接 `bash scripts/build-linux.sh`（需自备
 
 | 现象 | 处理 |
 |---|---|
-| 容器启动即退出，日志报「必须设置 CX_AUTH_TOKEN」 | `.env` 里补上 `CX_AUTH_TOKEN` 后 `docker compose up -d` |
+| 容器启动即退出，日志报「必须设置 CX_AUTH_TOKEN」 | `.env` 里补上 `CX_AUTH_TOKEN` 后 `docker compose up -d`；或确实要无登录公开部署就设 `CX_ALLOW_NO_TOKEN=1` |
 | 401「需要访问令牌」 | 登录页输入 `.env` 中的令牌；换过令牌需退出登录（侧栏）后重登 |
 | 403「该 Host 不在允许列表内」 | `CX_ALLOWED_HOSTS` 没包含实际访问域名；补上或临时用 `*` |
 | 上传大文件被代理拒绝 | nginx 补 `client_max_body_size 210m`（见上文示例） |

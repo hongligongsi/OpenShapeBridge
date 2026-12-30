@@ -35,12 +35,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	// 安全策略：监听非回环地址（0.0.0.0 等，即服务器 / 容器部署）时，
-	// 必须显式设置 CX_AUTH_TOKEN 访问令牌，否则拒绝启动——公网裸奔是不可接受的默认值。
+	// 安全策略：监听非回环地址（0.0.0.0 等，即服务器 / 容器部署）时，默认必须设置
+	// CX_AUTH_TOKEN 访问令牌，否则拒绝启动——公网裸奔是不可接受的默认值。
+	// 豁免路径：显式设置 CX_ALLOW_NO_TOKEN=1（无登录公开部署，任何人可上传），此时放行但给出醒目风险提示。
 	if !config.IsLoopbackBind() && config.AuthToken == "" {
-		fmt.Fprintln(os.Stderr, "安全策略：监听非回环地址（如 0.0.0.0）时必须设置 CX_AUTH_TOKEN 访问令牌。")
-		fmt.Fprintln(os.Stderr, "示例：CX_AUTH_TOKEN=$(openssl rand -hex 32) CX_HOST=0.0.0.0 ./OpenShapeBridge")
-		os.Exit(1)
+		if !config.AllowNoToken {
+			fmt.Fprintln(os.Stderr, "安全策略：监听非回环地址（如 0.0.0.0）时必须设置 CX_AUTH_TOKEN 访问令牌。")
+			fmt.Fprintln(os.Stderr, "示例：CX_AUTH_TOKEN=$(openssl rand -hex 32) CX_HOST=0.0.0.0 ./OpenShapeBridge")
+			fmt.Fprintln(os.Stderr, "如确要无登录公开部署（任何人可上传文件、占用转换资源），显式加 CX_ALLOW_NO_TOKEN=1。")
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "警告：CX_ALLOW_NO_TOKEN=1，服务将以「无需登录、任何人可上传」的方式对外开放。")
+		fmt.Fprintln(os.Stderr, "任何人都能上传文件并占用 CPU / 内存转换资源；请确认网络环境可信或这就是你的意图。")
 	}
 
 	port := config.Port()
@@ -64,7 +70,8 @@ func main() {
 		// 不做全局 WriteTimeout，避免大文件下载被提前截断。
 	}
 	bridge := engine.ResolveBridge()
-	// 隐私文案随部署模式切换：本地模式是「零上传」承诺；服务器模式如实说明文件上传到部署者的服务器。
+	// 隐私文案随部署模式切换：本地模式是「零上传」承诺；服务器模式（鉴权或无登录公开部署）
+	// 如实说明文件上传到这台服务器处理。无登录公开部署在令牌行如实标注「未启用」。
 	privacy := "仅本机回环 · 零上传 · 零遥测"
 	if config.DeployMode() == "server" {
 		privacy = "服务器部署 · 文件仅在本服务器处理 · 按保留期自动清理 · 零遥测"
@@ -74,8 +81,12 @@ func main() {
 	fmt.Printf("  数据目录:    %s\n", config.DataDir())
 	fmt.Printf("  保留策略:    %.0f 小时（成功即删除输入副本）\n", config.RetentionHours)
 	fmt.Printf("  原生桥接:    %s\n", bridge.Label)
-	if config.AuthToken != "" {
+	switch {
+	case config.AuthToken != "":
 		fmt.Printf("  访问令牌:    已启用（CX_AUTH_TOKEN）\n")
+	case config.DeployMode() == "server":
+		// 无登录公开部署：与上面的启动警告呼应，横幅里再留一次痕。
+		fmt.Printf("  访问令牌:    未启用（CX_ALLOW_NO_TOKEN=1，任何人可上传）\n")
 	}
 	fmt.Printf("  隐私策略:    %s\n\n", privacy)
 

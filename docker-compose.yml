@@ -1,9 +1,13 @@
 # OpenShapeBridge 容器部署（Go 完整链路：OCCT + openNURBS 内置，功能与 Windows 版一致）。
 #
-# 快速开始：
+# 快速开始（推荐，带访问令牌）：
 #   echo "CX_AUTH_TOKEN=$(openssl rand -hex 32)" > .env
 #   docker compose up -d --build
 #   浏览器打开 http://<服务器>:5178 ，输入 .env 里的 CX_AUTH_TOKEN 登录。
+#
+# 无登录公开部署（无需登录、任何人可上传）：
+#   在 .env 里设 CX_ALLOW_NO_TOKEN=1，不设 CX_AUTH_TOKEN。
+#   服务不带任何鉴权对外开放——任何人都能上传文件并占用转换资源，仅适合信任网络或刻意完全公开的场景。
 #
 # 公网开放访问建议在前面加 HTTPS 反向代理（Caddy / nginx 示例见 docs/docker-deployment.md），
 # 并把 CX_ALLOWED_HOSTS 从 * 收紧为实际访问域名。
@@ -17,8 +21,11 @@ services:
     ports:
       - "${OSB_PORT:-5178}:5178"
     environment:
-      # 访问令牌必填（缺省时 compose 直接报错提示）：公网开放访问的安全前提。
-      CX_AUTH_TOKEN: "${CX_AUTH_TOKEN:?请在 .env 中设置 CX_AUTH_TOKEN，例如 openssl rand -hex 32}"
+      # 访问令牌：设了即进入鉴权服务器模式（登录门 + 全 API 校验）。
+      # 不设时由二进制的安全策略兜底：无 CX_ALLOW_NO_TOKEN=1 会拒绝启动，不会公网裸奔。
+      CX_AUTH_TOKEN: "${CX_AUTH_TOKEN:-}"
+      # 无登录公开部署豁免开关：设 1 且未设令牌时，服务无鉴权对外开放（启动时打警告）。
+      CX_ALLOW_NO_TOKEN: "${CX_ALLOW_NO_TOKEN:-}"
       # Host 头白名单：默认 * 便于任意域名/IP 直接访问；公网部署请收紧为实际域名，如 converter.example.com。
       CX_ALLOWED_HOSTS: "${CX_ALLOWED_HOSTS:-*}"
       # 文件保留小时数：转换输出在服务器上保留多久后自动清理（越小越隐私安全）。

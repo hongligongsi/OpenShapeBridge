@@ -66,6 +66,10 @@ const (
 //	                        服务器部署按实际访问域名填写，例如 "converter.example.com"。
 //	CX_AUTH_TOKEN           访问令牌。非空即进入「服务器部署」模式：除 /api/health 外的全部 API 需携带
 //	                        Authorization: Bearer <token>（SSE / 下载可用 ?token= 查询参数）。
+//	                        公开部署（无需登录、任何人可上传）：不设令牌，改设 CX_ALLOW_NO_TOKEN=1。
+//	CX_ALLOW_NO_TOKEN       无令牌公开部署的显式豁免开关。仅当监听非回环地址且未设 CX_AUTH_TOKEN 时生效；
+//	                        设 1 / true / yes 后服务不带任何鉴权对外开放，启动横幅给出醒目风险提示。
+//	                        这是给「信任网络内共享」或「刻意完全公开」场景的后门：默认关闭，公网裸奔仍拒绝启动。
 //	CX_MAX_STL_TRIANGLES    STL 三角面上限。默认 4,000,000（对齐 200 MB 二进制 STL ≈ 4,194,304 面）。合法值：正整数。
 //	CX_RETENTION_HOURS      文件保留小时数。默认 24。合法值：正数（可带小数）。越小越隐私安全，但用户回来下载时文件可能已没了。
 //	CX_CONVERT_TIMEOUT_MS   单任务转换超时（毫秒）。默认 180,000（3 分钟）。到时子进程被强杀，任务标 E_TIMEOUT。
@@ -87,6 +91,9 @@ var (
 	// AuthToken 是服务器 / 公网部署的访问令牌。非空即进入「服务器部署」模式：
 	// 除 /api/health 外全部 API 需携带 Authorization: Bearer <token>（SSE / 下载可用 ?token=）。
 	AuthToken = strings.TrimSpace(os.Getenv("CX_AUTH_TOKEN"))
+	// AllowNoToken 是无令牌公开部署的显式豁免开关（见上方变量注释）。只有在 main.go 的
+	// 「非回环监听且无令牌」检查里被消费：设为真值才放行完全公开的无鉴权部署。
+	AllowNoToken = envTrue("CX_ALLOW_NO_TOKEN")
 
 	// STL 三角面上限：默认 4,000,000 面，与「单文件 ≤ 200 MB」的体积上限对齐
 	// （200 MB 二进制 STL 约 4,194,304 面）。精简写出后每面约 0.72 KB STEP。
@@ -96,10 +103,15 @@ var (
 	BridgeTimeoutMs  = envPositiveInt("CX_BRIDGE_TIMEOUT_MS", 300000)
 )
 
-// DeployMode 返回部署形态："local"（默认，仅本机回环、零上传）或 "server"（设置了 CX_AUTH_TOKEN）。
-// 前端通过 /api/capabilities 拿到它来切换隐私文案（「零上传」↔「仅上传到你的服务器」）。
+// DeployMode 返回部署形态："local"（默认，仅本机回环、零上传）或 "server"（文件上传到服务器处理）。
+// 两种 "server" 形态都算：设了 CX_AUTH_TOKEN 的鉴权部署，或 CX_ALLOW_NO_TOKEN=1 的无登录公开部署——
+// 对用户的隐私语义完全一致（模型离开浏览器、上传到这台服务器），前端文案不需要区分是否需要登录。
 func DeployMode() string {
 	if AuthToken != "" {
+		return "server"
+	}
+	// 无令牌公开部署：监听非回环地址 + 显式豁免开关，文件同样会上传到服务器，按 server 模式如实告示。
+	if !IsLoopbackBind() && AllowNoToken {
 		return "server"
 	}
 	return "local"
@@ -110,6 +122,16 @@ func IsLoopbackBind() bool {
 	h := strings.ToLower(strings.TrimSpace(Host))
 	h = strings.Trim(h, "[]")
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+}
+
+// envTrue 读取布尔环境变量（1 / true / yes / y，不区分大小写）；未设置或其它值视为 false。
+// 用于 CX_ALLOW_NO_TOKEN 这类「显式开门」型开关——宽松匹配反而危险，宁可要求写清楚。
+func envTrue(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(key))) {
+	case "1", "true", "yes", "y":
+		return true
+	}
+	return false
 }
 
 // envDefault 读取字符串环境变量；未设置时返回 fallback。
