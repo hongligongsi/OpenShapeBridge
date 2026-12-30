@@ -48,12 +48,20 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     steps:
-      - name: 检出源码
-        uses: actions/checkout@v4
-        # 按分支 / tag 名检出，避免 workflow_dispatch 按 GITHUB_SHA 抓取时
-        # 遇到 GitHub git 后端 replica 尚未同步该提交（couldn't find remote ref <sha>）。
-        with:
-          ref: ${{ github.ref_name }}
+      # 直接下载 codeload 源码归档，绕开 actions/checkout 的 git fetch：
+      # 该仓库在 GitHub Actions runner 上出现哈希算法不匹配（client sha1; server sha256），
+      # 而镜像构建只需要工作树文件、不需要 git 历史。
+      - name: 下载源码归档
+        run: |
+          set -euo pipefail
+          REF_KIND="heads"
+          case "${GITHUB_REF}" in
+            refs/tags/*) REF_KIND="tags" ;;
+          esac
+          curl -fsSL "https://codeload.github.com/${GITHUB_REPOSITORY}/tar.gz/refs/${REF_KIND}/${GITHUB_REF_NAME}" \
+            -o /tmp/osb-src.tar.gz
+          tar -xzf /tmp/osb-src.tar.gz -C "${GITHUB_WORKSPACE}" --strip-components=1
+          test -f "${GITHUB_WORKSPACE}/docker/Dockerfile"
 
       - name: 准备 Buildx
         uses: docker/setup-buildx-action@v3
