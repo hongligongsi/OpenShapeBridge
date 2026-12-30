@@ -92,7 +92,7 @@
 
 ## 3. 快速开始
 
-**不想编译？** 直接下载 [v1.0.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
+**不想编译？** 直接下载 [v1.1.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.0/OpenShapeBridge-v1.1.0-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
 
 **默认后端是纯 Go 单二进制**（`go-backend/dist/OpenShapeBridge.exe`）：转换引擎、HTTP 服务、串行队列与 SSE 全部在同一个可执行文件里，前端页面已内嵌其中；运行期只需同目录的 OpenCascade 运行库 DLL，**不再需要 Node.js**。旧的 Node 版后端仍保留在 `server/`，可随时回退。
 

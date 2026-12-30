@@ -34,7 +34,7 @@ Local-first, zero-upload 3D model & 2D drawing viewer and converter. Inspect and
 >
 > 模型不上传、无遥测、无外链；200 MB 单文件上限，STL 转 STEP 为平面片 B-Rep（不还原参数化特征），商业 CAD 格式需自备合法桥接引擎，ISO/IEC 认证尚未取得——所有限制都在界面和文档中如实标注。
 >
-> 下载 `OpenShapeBridge-v1.0.0-win64.zip` 或查看完整 [Release Notes](https://github.com/hongligongsi/OpenShapeBridge/releases/tag/v1.0.0)。
+> 下载 `OpenShapeBridge-v1.1.0-win64.zip` 或查看完整 [Release Notes](https://github.com/hongligongsi/OpenShapeBridge/releases/tag/v1.1.0)。
 
 ## 4. 社区推广短文案
 

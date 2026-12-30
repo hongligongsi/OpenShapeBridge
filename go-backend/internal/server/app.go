@@ -467,9 +467,19 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 			"maxFileMB": config.CNCMaxFileMB, "maxFileBytes": config.CNCMaxFileBytes,
 			"formats": []string{"STEP"},
 			"note":    "仅支持 STEP / STP 单零件模型，不支持装配体格式",
+			// 与 engine.CNCThresholds 保持一致：19 项检查的全部阈值一次性下发给前端。
 			"thresholds": map[string]float64{
 				"envelopeMediumMM": engine.CNCEnvelopeMediumMM, "envelopeHighMM": engine.CNCEnvelopeHighMM,
+				"minDimMediumMM": engine.CNCMinDimMediumMM, "minDimHighMM": engine.CNCMinDimHighMM,
+				"smallHoleMediumMM": engine.CNCSmallHoleMediumMM, "smallHoleHighMM": engine.CNCSmallHoleHighMM,
 				"deepRatioMedium": engine.CNCDeepRatioMedium, "deepRatioHigh": engine.CNCDeepRatioHigh,
+				"edgeMarginMediumMM": engine.CNCEdgeMarginMedium, "edgeMarginHighMM": engine.CNCEdgeMarginHigh,
+				"sharpMediumDeg": engine.CNCSharpMediumDeg, "sharpHighDeg": engine.CNCSharpHighDeg,
+				"filletHighMM": engine.CNCFilletHighMM, "filletMediumMM": engine.CNCFilletMediumMM,
+				"slotWidthHighMM": engine.CNCSlotWidthHighMM, "slotWidthMediumMM": engine.CNCSlotWidthMediumMM,
+				"deepSlotRatioMedium": engine.CNCDeepSlotRatioMedium, "deepSlotRatioHigh": engine.CNCDeepSlotRatioHigh,
+				"thinWallHighMM": engine.CNCThinWallHighMM, "thinWallMediumMM": engine.CNCThinWallMediumMM,
+				"duplicateMinCount": engine.CNCDuplicateMinCount,
 			},
 		},
 	})

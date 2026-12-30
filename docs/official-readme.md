@@ -13,7 +13,7 @@
 | | |
 | --- | --- |
 | **模型不出本机** | 本地模式只监听 `127.0.0.1`，严格 CSP 与 Host 白名单，无外链、无遥测；输入文件在转换成功后即删除，其余文件 24 小时后自动清理，也可随时一键彻底清除。需要团队共享时可自行部署服务器版（令牌认证或显式无登录豁免），文件只上传到你自己部署的服务器。 |
-| **双击即用** | 单一可执行文件，前端界面内嵌其中；[v1.0.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip)附带全部运行库，解压后无需安装任何运行时。 |
+| **双击即用** | 单一可执行文件，前端界面内嵌其中；[v1.1.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.0/OpenShapeBridge-v1.1.0-win64.zip)附带全部运行库，解压后无需安装任何运行时。 |
 | **诚实的引擎** | 不捆绑、不破解任何商业 CAD 内核。没有桥接引擎时明确告知，绝不伪造转换结果；未认证就显示未认证。 |
 | **稳定优先于炫技** | 串行队列、每个任务独立子进程、超时强制终止、大文件先提醒、损坏文件隔离后继续、失败项一键重试。 |
 
@@ -66,7 +66,7 @@
 
 **方式一：直接运行（推荐）**
 
-下载 [v1.0.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.0.0/OpenShapeBridge-v1.0.0-win64.zip)并解压，保持可执行文件与依赖库在同一目录，双击 `start-openshapebridge.bat`（或 `go-backend/dist/OpenShapeBridge.exe`）。控制台会打印访问地址，默认 **http://127.0.0.1:5178**；端口被占用时会自动顺延。
+下载 [v1.1.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.0/OpenShapeBridge-v1.1.0-win64.zip)并解压，保持可执行文件与依赖库在同一目录，双击 `start-openshapebridge.bat`（或 `go-backend/dist/OpenShapeBridge.exe`）。控制台会打印访问地址，默认 **http://127.0.0.1:5178**；端口被占用时会自动顺延。
 
 **团队 / 服务器部署**：提供官方多架构 Docker 镜像 `ghcr.io/hongligongsi/openshapebridge:latest`（`linux/amd64` + `linux/arm64`，macOS 含 Apple Silicon 与 Linux 均可直接 `docker compose pull && docker compose up -d`，无需本地编译 OCCT）；`CX_HOST=0.0.0.0` 时必须设置 `CX_AUTH_TOKEN`（推荐），或在确认风险后显式设 `CX_ALLOW_NO_TOKEN=1` 开放无登录上传；公网访问须加 HTTPS 反代并收紧 `CX_ALLOWED_HOSTS`。详见 [`docker-deployment.md`](docker-deployment.md)。
 

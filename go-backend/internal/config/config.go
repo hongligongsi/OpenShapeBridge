@@ -27,7 +27,7 @@ const (
 	// AppName 是展示给用户的产品名（启动横幅、/api/health、/api/capabilities）。
 	AppName = "OpenShapeBridge"
 	// AppVersion 是版本号，同时出现在 package.json 与启动横幅里。发新版时两处一起改。
-	AppVersion = "1.0.0"
+	AppVersion = "1.1.0"
 
 	// 需求硬约束：任意输入文件不超过 200 MB（含查看器上传与模型格式转换上传）。
 	// 两道防线：streamUpload 先看声明的 Content-Length，再边读边计数——客户端可能谎报长度。
