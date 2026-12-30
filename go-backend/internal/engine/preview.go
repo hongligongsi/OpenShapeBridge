@@ -94,26 +94,43 @@ func BuildPreview(job PreviewJob) (*PreviewResult, error) {
 	}
 }
 
-// buildOcctPreview 把 STEP / IGES 先规范成中间 STEP，再经 BRepMesh 三角化写为二进制 STL。
-// 中间文件与输出预览放在同一临时目录，函数返回前一定删除。
+// buildOcctPreview 按源格式选择解码链路：
+//   - STEP：直读通道——读入 shape 后直接并行三角化写 STL，跳过「规范化 STEP → 再读回」往返
+//     （规范化几何不变，直读结果与旧两段式逐字节一致）；
+//   - 3DM / IGES：保留「源格式 → 中间 STEP → STL」两段式。这不是多余的中转：
+//     STEP 写读过程会执行 OCCT 的 ShapeFix 修复（补 pcurves、缝合检查），
+//     实测 3DM compound 跳过修复直接网格化会漏面（外圈部位缺失，包围盒 447 vs 714 mm），
+//     IGES 则依赖写出侧做单位规范化。中转文件在函数返回前删除。
 func buildOcctPreview(job PreviewJob) (*PreviewResult, error) {
-	stepPath := job.OutputPath + ".step.tmp"
-	defer os.Remove(stepPath)
-	var err error
-	if job.FormatKey == "IGES" {
-		err = OcctIgesToStep(job.InputPath, stepPath)
-	} else if job.FormatKey == "3DM" {
-		_, err = OpenNURBSThreeDMToStep(job.InputPath, stepPath)
-	} else {
-		err = OcctStepToStep(job.InputPath, stepPath)
+	if job.FormatKey != "STEP" {
+		// 3DM / IGES：先规范成中间 STEP（修复 + mm 单位 + AP214 结构），再三角化写 STL。
+		stepPath := job.OutputPath + ".step.tmp"
+		defer os.Remove(stepPath)
+		var err error
+		if job.FormatKey == "IGES" {
+			err = OcctIgesToStep(job.InputPath, stepPath)
+		} else {
+			_, err = OpenNURBSThreeDMToStep(job.InputPath, stepPath)
+		}
+		if err != nil {
+			return nil, err
+		}
+		triangles, err := OcctExportFromStep(stepPath, job.OutputPath, "STL")
+		if err != nil {
+			return nil, err
+		}
+		return stlPreviewResult(triangles)
 	}
+	// STEP / STP：直读通道。
+	triangles, err := StepPreviewToSTL(job.InputPath, job.OutputPath)
 	if err != nil {
 		return nil, err
 	}
-	triangles, err := OcctExportFromStep(stepPath, job.OutputPath, "STL")
-	if err != nil {
-		return nil, err
-	}
+	return stlPreviewResult(triangles)
+}
+
+// stlPreviewResult 组装三维预览结果；triangles == 0 说明模型没有可渲染的面。
+func stlPreviewResult(triangles int) (*PreviewResult, error) {
 	if triangles == 0 {
 		return nil, newError("E_STEP_EMPTY", "模型中没有可预览的三角面。", 400,
 			"请确认文件中包含三维实体或曲面，而不是空白或仅注释数据。")

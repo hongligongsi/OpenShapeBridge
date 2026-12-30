@@ -95,6 +95,8 @@
 // 共用的原因：3DM 路径与 IGES / STEP 路径必须产出完全一致的文件结构（AP214IS、mm），
 // 各写一份的话日后很容易一个改了另一个忘改。
 int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, char* err, int errLen);
+// 共享的并行网格化 + 二进制 STL 写出（预览直读通道用，避免 3DM 预览先绕道 STEP 文件）。
+int cx_mesh_write_stl(const TopoDS_Shape& shape, const char* outPath, int* triangles, char* err, int errLen);
 void cx_silence_occt();
 
 namespace {
@@ -917,11 +919,12 @@ void ConvertObject(const ON_Geometry& geometry, const ON_Xform& placement, Conve
 
 extern "C" {
 
-// 读取 3DM 并写出 STEP AP214。返回 0 成功；2 = 读不了文件；3 = 读到了但没有可转换的几何；
-// 其它值 = 转换或写出异常（err 里是错误码或异常文本）。
-int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* err, int errLen) {
-  EnsureOpenNurbsInitialized();
-  cx_silence_occt();
+// 读取 3DM 并在内存中转换为 OCCT compound（含单位换算、缝合容差、块实例展开）。
+// 成功返回 0 并填充 result，stats 写入统计；2 = 读不了文件；3 = 无可转换几何（err 写错误码）；
+// 其它非零 = 转换异常（err 里是错误码或异常文本）。
+// 抽成共享入口的原因：on_3dm_to_step（写出 STEP）与 on_3dm_preview_stl（直读预览）
+// 必须走完全相同的转换逻辑，否则预览与转换结果会出现不易察觉的偏差。
+static int Build3dmCompound(const char* inPath, TopoDS_Compound& result, int* stats, char* err, int errLen) {
   ConversionContext ctx;
   try {
     const std::wstring widePath = Utf8ToWide(inPath);
@@ -966,7 +969,6 @@ int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* er
     }
 
     // 第二遍：逐个转换顶层对象。
-    TopoDS_Compound result;
     ctx.builder.MakeCompound(result);
     for (const ON_ModelGeometryComponent* modelGeometry : topLevel) {
       const ON_Geometry* geometry = ON_Geometry::Cast(modelGeometry->Geometry(nullptr));
@@ -982,6 +984,31 @@ int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* er
       SetError(err, errLen, ctx.stats[STAT_CURVES] > 0 ? "E_3DM_NO_SURFACE" : "E_3DM_TRANSFER");
       return 3;
     }
+    return 0;
+  } catch (const Standard_Failure& failure) {
+    SetError(err, errLen, failure.GetMessageString());
+    return 1;
+  } catch (const std::exception& failure) {
+    SetError(err, errLen, failure.what());
+    return 1;
+  } catch (...) {
+    SetError(err, errLen, "unknown exception");
+    return 1;
+  }
+}
+
+// 读取 3DM 并写出 STEP AP214。返回 0 成功；2 = 读不了文件；3 = 读到了但没有可转换的几何；
+// 其它值 = 转换或写出异常（err 里是错误码或异常文本）。
+// 注意：3DM 的预览链路（preview.go buildOcctPreview）刻意不提供「内存直读网格化」通道——
+// 预览必须经中间 STEP 走一遍 OCCT 的 ShapeFix 修复（补 pcurves、缝合检查），
+// 否则部分面网格化失败导致预览漏面（实测 wheel 样本包围盒 447 vs 714 mm）。
+int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* err, int errLen) {
+  EnsureOpenNurbsInitialized();
+  cx_silence_occt();
+  try {
+    TopoDS_Compound result;
+    int rc = Build3dmCompound(inPath, result, stats, err, errLen);
+    if (rc != 0) return rc;
     return cx_write_step_ap214(result, outPath, err, errLen);
   } catch (const Standard_Failure& failure) {
     SetError(err, errLen, failure.GetMessageString());

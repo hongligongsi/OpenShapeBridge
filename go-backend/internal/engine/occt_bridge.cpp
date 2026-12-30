@@ -66,6 +66,31 @@ int cx_write_step_ap214(const TopoDS_Shape& shape, const char* outPath, char* er
   return 0;
 }
 
+// 对形状做并行三角化（线性偏转 0.5 mm 兼顾精度与体积）并写出二进制 STL。
+// 与 cx_write_step_ap214 同为跨编译单元的共享 helper：occt_bridge.cpp 与 opennurbs_bridge.cpp 都会用。
+// 返回 0 成功（triangles 写入三角面总数）；失败返回非零并在 err 写错误码。
+int cx_mesh_write_stl(const TopoDS_Shape& shape, const char* outPath, int* triangles, char* err, int errLen) {
+  // isInParallel = true：OCCT 在多核上并行网格化各面（OpenCascade 7.9 IMeshTools 并行管线）。
+  BRepMesh_IncrementalMesh mesher(shape, 0.5, Standard_False, 0.5, Standard_True);
+  mesher.Perform();
+  if (triangles) {
+    int count = 0;
+    for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+      TopLoc_Location loc;
+      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(TopoDS::Face(exp.Current()), loc);
+      if (!tri.IsNull()) count += tri->NbTriangles();
+    }
+    *triangles = count;
+  }
+  StlAPI_Writer writer;
+  writer.ASCIIMode() = Standard_False;
+  if (!writer.Write(shape, outPath)) {
+    cx_set_err(err, errLen, "E_STL_WRITE");
+    return 5;
+  }
+  return 0;
+}
+
 extern "C" {
 
 // 读取中间 STEP 文件，供多格式写出器复用。
@@ -170,6 +195,26 @@ int occt_step_to_step(const char* inPath, const char* outPath, char* err, int er
   }
 }
 
+// STEP / STP 源文件的预览直读通道：读入 shape 后直接并行三角化写 STL，
+// 跳过「STEP→规范化 STEP→再读回」的中间文件往返（规范化对预览无增益，几何不变）。
+// 与 OcctStepToStep + OcctExportFromStep 两段式相比，省掉一次 STEP 写盘与一次 STEP 读盘。
+// 返回 0 成功（triangles 写入三角面总数）；非零时 err 写入错误码。
+int occt_step_preview_stl(const char* inPath, const char* outPath, int* triangles, char* err, int errLen) {
+  cx_silence_occt();
+  try {
+    TopoDS_Shape shape;
+    int rc = cx_read_step_shape(inPath, shape, err, errLen);
+    if (rc != 0) return rc;
+    return cx_mesh_write_stl(shape, outPath, triangles, err, errLen);
+  } catch (const Standard_Failure& e) {
+    cx_set_err(err, errLen, e.GetMessageString());
+    return 1;
+  } catch (...) {
+    cx_set_err(err, errLen, "OCCT unknown exception");
+    return 1;
+  }
+}
+
 // 用 OpenCascade 独立回读 STEP，返回面数与顶层形状类型（TopAbs_SOLID = 2）。
 int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, int errLen) {
   cx_silence_occt();
@@ -227,7 +272,10 @@ int occt_export_from_step(const char* inPath, const char* outPath, const char* f
       return 0;
     }
 
-    // 网格类输出统一先做三角化，线性偏转 0.5 mm 兼顾精度与体积。
+    // 网格类输出统一先做三角化（并行），再按格式写出。
+    if (fmt == "STL") {
+      return cx_mesh_write_stl(shape, outPath, triangles, err, errLen);
+    }
     BRepMesh_IncrementalMesh mesher(shape, 0.5, Standard_False, 0.5, Standard_True);
     mesher.Perform();
     if (triangles) {
@@ -238,15 +286,6 @@ int occt_export_from_step(const char* inPath, const char* outPath, const char* f
         if (!tri.IsNull()) count += tri->NbTriangles();
       }
       *triangles = count;
-    }
-    if (fmt == "STL") {
-      StlAPI_Writer writer;
-      writer.ASCIIMode() = Standard_False;
-      if (!writer.Write(shape, outPath)) {
-        cx_set_err(err, errLen, "E_STL_WRITE");
-        return 5;
-      }
-      return 0;
     }
     if (fmt == "WRL") {
       VrmlAPI_Writer writer;
