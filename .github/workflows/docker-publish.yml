@@ -50,6 +50,10 @@ jobs:
     steps:
       - name: 检出源码
         uses: actions/checkout@v4
+        # 按分支 / tag 名检出，避免 workflow_dispatch 按 GITHUB_SHA 抓取时
+        # 遇到 GitHub git 后端 replica 尚未同步该提交（couldn't find remote ref <sha>）。
+        with:
+          ref: ${{ github.ref_name }}
 
       - name: 准备 Buildx
         uses: docker/setup-buildx-action@v3
