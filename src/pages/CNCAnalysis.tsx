@@ -60,8 +60,10 @@ function riskLabel(risk?: string): { text: string; cls: string } {
 }
 
 /**
- * CNC 制造分析页面：上传 STEP / STP 单零件模型，Go + OCCT 引擎自动检查
- * 尺寸、孔位、尖角、深腔等常见加工问题，在模型上着色标出问题位置，并给出修改建议与报告。
+ * CNC 制造分析页面：上传 STEP / STP 单零件模型，Go + OCCT 引擎自动执行 19 项可加工性检查
+ * （尺寸、底部 R 角、深腔、深槽、深孔、微孔、内圆角、窄槽、薄壁、通/盲尖角边、倒扣孔、
+ * 斜孔、Logo、倒扣特征、螺纹、STL 网格、相同特征、内部结构），在模型上着色标出问题位置，
+ * 逐条给出修改建议与自包含 HTML 报告，检测完成后第一时间通知用户。
  */
 export default function CNCAnalysis() {
   const { caps, notify } = useApp();
@@ -344,7 +346,9 @@ export default function CNCAnalysis() {
   const progressPct = uploadPct !== null ? uploadPct : (job?.progress ?? (job?.status === 'done' ? 100 : 0));
   const risk = riskLabel(sum?.overallRisk);
   const issueCount = sum ? sum.highRiskCount + sum.mediumRiskCount : 0;
-  const deepCount = sum?.checks.find((c) => c.key === 'deep_cavity')?.issues ?? 0;
+  const deepCount = (sum?.checks ?? [])
+    .filter((c) => c.key === 'deep_cavity' || c.key === 'deep_slot' || c.key === 'deep_hole')
+    .reduce((acc, c) => acc + c.issues, 0);
 
   return (
     <div className="page split-page print-risk-page cnc-page">
@@ -364,7 +368,7 @@ export default function CNCAnalysis() {
       <section className="split-guide">
         <p className="split-guide__lead">
           <Info size={15} />
-          CNC制造分析说明：自动检查尺寸、孔位、尖角、深腔等常见加工问题，在模型上标出问题位置，并给出修改建议；检测完成后第一时间通知你。
+          CNC制造分析说明：自动执行 19 项可加工性检查（尺寸、底部R角、深腔/深槽/深孔、微孔、内圆角、窄槽、薄壁、通/盲尖角边、倒扣孔与倒扣特征、斜孔、Logo、螺纹、STL网格、相同特征、内部结构），在模型上标出问题位置并给出修改建议；检测完成后第一时间通知你。
         </p>
         <p className="split-guide__lead split-guide__lead--sub">
           <CheckCircle2 size={15} />
@@ -372,7 +376,7 @@ export default function CNCAnalysis() {
         </p>
         <div className="split-guide__steps">
           <div><span className="split-step-num">1</span><strong>上传 STEP / STP 单零件模型文件</strong><span>不支持装配体格式；单文件 ≤ {maxMB} MB</span></div>
-          <div><span className="split-step-num">2</span><strong>自动检查，在模型上标出问题位置</strong><span>尺寸 / 孔位 / 尖角 / 深腔逐项检查，问题面片着色标记</span></div>
+          <div><span className="split-step-num">2</span><strong>自动检查，在模型上标出问题位置</strong><span>19 项检查逐项判定，问题面片着色标记</span></div>
           <div><span className="split-step-num">3</span><strong>给出修改建议并一键生成报告</strong><span>自包含 HTML 报告，可查看、下载或打印为 PDF</span></div>
         </div>
       </section>
@@ -553,7 +557,7 @@ export default function CNCAnalysis() {
                   <div className="pr-card">
                     <span>问题数量</span>
                     <strong className={sum.highRiskCount > 0 ? 'is-danger' : sum.mediumRiskCount > 0 ? 'is-warn' : 'is-ok'}>{issueCount} 项</strong>
-                    <em>高风险 {sum.highRiskCount} 项 · 中风险 {sum.mediumRiskCount} 项</em>
+                    <em>高风险 {sum.highRiskCount} · 中风险 {sum.mediumRiskCount}{sum.infoCount > 0 ? ` · 提示 ${sum.infoCount}` : ''}</em>
                   </div>
                   <div className="pr-card">
                     <span>外形尺寸</span>
@@ -562,27 +566,29 @@ export default function CNCAnalysis() {
                   </div>
                   <div className="pr-card">
                     <span>特征统计</span>
-                    <strong>{sum.holeCount} 孔 · {sum.sharpCornerCount} 尖角</strong>
-                    <em>深腔/深孔 {deepCount} 项 · 三角面 {sum.faces.toLocaleString()}</em>
+                    <strong>{sum.holeCount} 孔 · {sum.filletCount} 圆角 · {sum.slotCount} 槽</strong>
+                    <em>深腔/槽/孔 {deepCount} 项 · 内腔 {sum.internalVoidCount} 个 · 三角面 {sum.faces.toLocaleString()}</em>
                   </div>
                 </div>
 
                 <div className="split-parts-card">
                   <div className="split-parts-head">
-                    <strong>检查项汇总</strong>
-                    <span>尺寸 · 孔位 · 尖角 · 深腔</span>
+                    <strong>检查项汇总（19 项）</strong>
+                    <span>尺寸 · 圆角 · 槽/孔/薄壁 · 尖角边 · 倒扣 · 螺纹 · Logo · STL网格 · 内部结构</span>
                   </div>
                   <div className="cnc-checks">
                     {sum.checks.map((ck) => (
                       <div className="cnc-check" key={ck.key}>
                         <div className="cnc-check-head">
                           <strong>{ck.label}</strong>
-                          <span className={`pr-badge ${ck.high > 0 ? 'pr-badge--high' : ck.medium > 0 ? 'pr-badge--medium' : 'cnc-badge--ok'}`}>
+                          <span className={`pr-badge ${ck.high > 0 ? 'pr-badge--high' : ck.medium > 0 ? 'pr-badge--medium' : ck.info > 0 ? 'cnc-badge--info' : 'cnc-badge--ok'}`}>
                             {ck.issues === 0 ? '通过' : `${ck.issues} 项`}
                           </span>
                         </div>
                         <span className="split-muted">
-                          {ck.issues === 0 ? '未发现明显风险' : `高风险 ${ck.high} · 中风险 ${ck.medium}`}
+                          {ck.issues === 0
+                            ? '未发现明显风险'
+                            : [ck.high > 0 ? `高风险 ${ck.high}` : '', ck.medium > 0 ? `中风险 ${ck.medium}` : '', ck.info > 0 ? `提示 ${ck.info}` : ''].filter(Boolean).join(' · ')}
                         </span>
                       </div>
                     ))}
@@ -604,7 +610,7 @@ export default function CNCAnalysis() {
                   {result.issues.length === 0 ? (
                     <div className="pr-clear">
                       <CheckCircle2 size={18} />
-                      <span>未发现尺寸、孔位、尖角、深腔方面的常见加工风险。</span>
+                      <span>19 项检查均未发现加工风险。</span>
                     </div>
                   ) : (
                     <div className="pr-regions">
@@ -612,8 +618,8 @@ export default function CNCAnalysis() {
                         <div className="pr-region cnc-issue" key={issue.id}>
                           <div className="pr-region-head">
                             <span className="pr-region-id">#{issue.id}</span>
-                            <span className={`pr-badge ${issue.severity === 'high' ? 'pr-badge--high' : 'pr-badge--medium'}`}>
-                              {issue.severity === 'high' ? '高风险' : '中风险'}
+                            <span className={`pr-badge ${issue.severity === 'high' ? 'pr-badge--high' : issue.severity === 'medium' ? 'pr-badge--medium' : 'cnc-badge--info'}`}>
+                              {issue.severity === 'high' ? '高风险' : issue.severity === 'medium' ? '中风险' : '提示'}
                             </span>
                             <span className="pr-region-faces">{issue.categoryLabel}</span>
                           </div>
@@ -638,10 +644,13 @@ export default function CNCAnalysis() {
                     <span>结果可在文件有效期内随时查看</span>
                   </div>
                   <p className="split-muted">
-                    检查项：尺寸（外形过小或超出常规加工行程）、孔位（微孔 / 小孔 / 斜孔 / 孔边距）、尖角（平面凹棱内尖角）、深腔 / 深孔（深径比过大）。模型上以灰蓝 = 正常、橙 = 中风险、红 = 高风险标出问题位置。
+                    检查项（19 项）：尺寸检测、底部R角检测、深腔检测、深槽检测、深孔检测、微孔检测、内圆角检测、窄槽检测、薄壁检测、通尖角边检测、盲尖角边检测、倒扣孔特征检测、斜孔检测、Logo检测、倒扣特征检测、螺纹检测、STL模型检测、检测相同特征、内部结构检测。模型上以灰蓝 = 正常、橙 = 中风险、红 = 高风险标出问题位置；提示性发现（如相同特征聚合）不参与风险扣分。
                   </p>
                   <p className="split-muted">
-                    当前阈值：任一外形 &gt; {result.thresholds.envelopeMediumMM.toFixed(0)} mm 或最小外形 &lt; {result.thresholds.minDimMediumMM.toFixed(1)} mm 提示尺寸风险；孔径 &lt; {result.thresholds.smallHoleMediumMM.toFixed(1)} mm 提示小孔风险；深径比 &gt; {result.thresholds.deepRatioMedium.toFixed(1)} 提示深腔风险；凹棱法向夹角 ≤ {result.thresholds.sharpMediumDeg.toFixed(0)}° 提示尖角风险。结果基于几何规则自动判定，仅供加工前自查参考。
+                    主要阈值：任一外形 &gt; {result.thresholds.envelopeMediumMM.toFixed(0)} mm 或最小外形 &lt; {result.thresholds.minDimMediumMM.toFixed(1)} mm；孔径 &lt; {result.thresholds.smallHoleMediumMM.toFixed(1)} mm；孔深径比 &gt; {result.thresholds.deepRatioMedium.toFixed(1)}；槽深宽比 &gt; {result.thresholds.deepSlotRatioMedium.toFixed(1)}；内圆角 / 底部 R &lt; {result.thresholds.filletMediumMM.toFixed(1)} mm；槽宽 &lt; {result.thresholds.slotWidthMediumMM.toFixed(1)} mm；壁厚 &lt; {result.thresholds.thinWallMediumMM.toFixed(1)} mm；凹棱法向夹角 ≤ {result.thresholds.sharpMediumDeg.toFixed(0)}°。
+                  </p>
+                  <p className="split-muted">
+                    判定边界：Logo、螺纹、倒扣特征基于 B-Rep 曲面类型与朝向的几何启发式识别，内部空腔基于 14³ 采样网格估计，STL模型检测针对 STEP 三角化后的中间网格（不开放 STL 上传）；上述项目均在问题详情中标注局限，请结合工程图人工复核。全部结果基于几何规则自动判定，仅供加工前自查参考。
                   </p>
                   <div className="split-status-actions">
                     <a className="button button--primary button--sm" href={authUrl(`/api/cnc-analysis/${job.id}/report`)} download>

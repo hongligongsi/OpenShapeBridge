@@ -346,14 +346,23 @@ export interface CNCThresholds {
   edgeMarginHighMM: number;
   sharpMediumDeg: number;
   sharpHighDeg: number;
+  filletHighMM: number;
+  filletMediumMM: number;
+  slotWidthHighMM: number;
+  slotWidthMediumMM: number;
+  deepSlotRatioMedium: number;
+  deepSlotRatioHigh: number;
+  thinWallHighMM: number;
+  thinWallMediumMM: number;
+  duplicateMinCount: number;
 }
 
-/** 一条加工风险问题：类别、级别、位置与修改建议。 */
+/** 一条加工风险问题：类别、级别、位置与修改建议（info 为不计扣分的提示性发现）。 */
 export interface CNCIssue {
   id: number;
-  category: 'size' | 'hole' | 'sharp_corner' | 'deep_cavity' | string;
+  category: string;
   categoryLabel: string;
-  severity: 'high' | 'medium' | string;
+  severity: 'high' | 'medium' | 'info' | string;
   title: string;
   detail: string;
   location: [number, number, number];
@@ -366,12 +375,25 @@ export interface CNCCheckStat {
   issues: number;
   high: number;
   medium: number;
+  info: number;
+}
+
+/** STEP 三角化生成的 STL 中间网格质量（「STL模型检测」依据）。 */
+export interface CNCMeshStats {
+  triangles: number;
+  openEdges: number;
+  nonManifoldEdges: number;
+  inconsistentEdges: number;
+  dropped: number;
+  repairedFaces: number;
+  closed: boolean;
 }
 
 export interface CNCSummary {
   brepFaces: number;
   brepEdges: number;
   solids: number;
+  shells: number;
   faces: number;
   vertices: number;
   dimensions: [number, number, number];
@@ -380,10 +402,21 @@ export interface CNCSummary {
   volumeMM3: number;
   holeCount: number;
   sharpCornerCount: number;
+  throughSharpCount: number;
+  blindSharpCount: number;
+  filletCount: number;
+  slotCount: number;
+  threadCount: number;
+  undercutCount: number;
+  logoCount: number;
+  internalVoidCount: number;
+  duplicateGroups: number;
   highRiskCount: number;
   mediumRiskCount: number;
+  infoCount: number;
   overallRisk: 'low' | 'medium' | 'high' | string;
   score: number;
+  meshStats: CNCMeshStats;
   checks: CNCCheckStat[];
 }
 

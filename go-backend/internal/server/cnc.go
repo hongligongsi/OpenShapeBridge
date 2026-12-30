@@ -1,4 +1,3 @@
-
 // cnc.go 实现「CNC 制造分析」服务端子系统：
 //   - CNCManager：分析任务队列（单并发）、结果持久化（cnc/<id>/meta.json + cncmesh.bin）、
 //     保留期清理、最近记录列表；
@@ -707,6 +706,34 @@ type cncReportView struct {
 	Warnings    []string
 }
 
+// cncCheckDescriptions 是 19 项检查在 HTML 报告表格中的一句话说明（按稳定 key 索引）。
+var cncCheckDescriptions = map[string]string{
+	"size":               "外形尺寸是否过小或超出常规加工行程",
+	"bottom_fillet":      "底面/腔底过渡 R 角是否过小、能否清根",
+	"deep_cavity":        "近似方形凹腔按深宽比检查排屑与刚性",
+	"deep_slot":          "细长槽按深宽比检查铣刀悬伸与振刀风险",
+	"deep_hole":          "孔深与孔径之比过大时排屑与断刀风险",
+	"micro_hole":         "微孔/小孔直径过小导致钻头刚性不足",
+	"inner_fillet":       "内壁凹圆角是否小于常规刀具半径",
+	"narrow_slot":        "槽宽过小导致小径刀具刚性差",
+	"thin_wall":          "相对表面间距/孔边余量过小导致让刀变形",
+	"through_sharp_edge": "两竖直平面凹棱（通尖角边）无法清根",
+	"blind_sharp_edge":   "含水平底面的凹棱（盲尖角边）清根困难",
+	"undercut_hole":      "埋入孔或局部扩径倒扣孔无法从端面加工",
+	"slanted_hole":       "孔轴线偏离 X/Y/Z 主轴超过 1°，需五轴或夹具",
+	"logo":               "疑似 Logo/文字雕刻浅小曲面（启发式，需复核）",
+	"undercut_feature":   "朝下凹面形成倒扣，+Z 刀具无法直接下刀（启发式）",
+	"thread":             "孔壁附近周期性牙型曲面（启发式，需复核）",
+	"stl_mesh":           "STEP 三角化中间 STL 网格的流形与退化面质量",
+	"duplicate_feature":  "聚合同参数孔/圆角/槽，提示批量加工（提示项）",
+	"internal_structure": "封闭内腔与壳结构（14³ 网格采样估计）",
+}
+
+// CheckDesc 供报告模板按检查项 key 取说明文案。
+func (v cncReportView) CheckDesc(key string) string {
+	return cncCheckDescriptions[key]
+}
+
 var cncReportTmpl = template.Must(template.New("cnc-report").Parse(cncReportHTML))
 
 func renderCNCReport(job *CNCJob) (string, error) {
@@ -753,6 +780,7 @@ const cncReportHTML = `<!DOCTYPE html>
   .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .badge.high { background: #fde8e8; color: #c22b32; }
   .badge.medium { background: #fdf1de; color: #b36a0c; }
+  .badge.info { background: #e9f0ff; color: #1c4f9c; }
   .badge.low { background: #e3f6ee; color: #0f7a5b; }
   .suggestion { color: #1c4f9c; }
   .loc { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #5b6878; white-space: nowrap; }
@@ -764,7 +792,7 @@ const cncReportHTML = `<!DOCTYPE html>
 <body>
 <div class="page">
   <h1>CNC 制造分析报告</h1>
-  <p class="sub">智能检测加工风险，降低返工成本 · 自动检查尺寸、孔位、尖角、深腔等常见加工问题</p>
+  <p class="sub">智能检测加工风险，降低返工成本 · 自动执行 19 项 CNC 可加工性检查</p>
   <div class="meta">
     <span>源文件：<b>{{.SourceName}}</b></span>
     <span>格式：<b>{{.FormatLabel}}</b></span>
@@ -780,15 +808,18 @@ const cncReportHTML = `<!DOCTYPE html>
   <div class="meta">
     <span>外形尺寸：<b>{{printf "%.1f × %.1f × %.1f mm" (index .Summary.Dimensions 0) (index .Summary.Dimensions 1) (index .Summary.Dimensions 2)}}</b></span>
     <span>孔数量：<b>{{.Summary.HoleCount}}</b></span>
-    <span>尖角数量：<b>{{.Summary.SharpCornerCount}}</b></span>
+    <span>圆角：<b>{{.Summary.FilletCount}}</b></span>
+    <span>槽：<b>{{.Summary.SlotCount}}</b></span>
+    <span>尖角边：<b>{{.Summary.SharpCornerCount}}（通 {{.Summary.ThroughSharpCount}} / 盲 {{.Summary.BlindSharpCount}}）</b></span>
+    <span>封闭内腔：<b>{{.Summary.InternalVoidCount}}</b></span>
     <span>B-Rep 面数：<b>{{.Summary.BRepFaces}}</b></span>
     <span>三角面数：<b>{{.Summary.Faces}}</b></span>
     {{if gt .Summary.VolumeMM3 0.0}}<span>体积：<b>{{printf "%.1f mm³" .Summary.VolumeMM3}}</b></span>{{end}}
   </div>
 
-  <h2>检查项汇总</h2>
+  <h2>检查项汇总（19 项）</h2>
   <table>
-    <thead><tr><th>检查项</th><th>问题数</th><th>高风险</th><th>中风险</th><th>说明</th></tr></thead>
+    <thead><tr><th>检查项</th><th>问题数</th><th>高风险</th><th>中风险</th><th>提示</th><th>说明</th></tr></thead>
     <tbody>
       {{range .Summary.Checks}}
       <tr>
@@ -796,7 +827,8 @@ const cncReportHTML = `<!DOCTYPE html>
         <td>{{.Issues}}</td>
         <td class="risk-high">{{.High}}</td>
         <td class="risk-medium">{{.Medium}}</td>
-        <td>{{if eq .Key "size"}}检查外形尺寸是否过小或超出常规加工行程{{else if eq .Key "hole"}}检查微孔、小孔、斜孔与孔边距{{else if eq .Key "sharp_corner"}}检查平面凹棱（内尖角）是否可清根{{else}}按深径比检查深腔 / 深孔排屑与刚性风险{{end}}</td>
+        <td>{{.Info}}</td>
+        <td>{{$.CheckDesc .Key}}</td>
       </tr>
       {{end}}
     </tbody>
@@ -811,7 +843,7 @@ const cncReportHTML = `<!DOCTYPE html>
       <tr>
         <td>{{.ID}}</td>
         <td>{{.CategoryLabel}}</td>
-        <td><span class="badge {{if eq .Severity "high"}}high{{else}}medium{{end}}">{{if eq .Severity "high"}}高风险{{else}}中风险{{end}}</span></td>
+        <td><span class="badge {{if eq .Severity "high"}}high{{else if eq .Severity "medium"}}medium{{else}}info{{end}}">{{if eq .Severity "high"}}高风险{{else if eq .Severity "medium"}}中风险{{else}}提示{{end}}</span></td>
         <td><b>{{.Title}}</b><br>{{.Detail}}<br><span class="loc">位置 ({{printf "%.1f, %.1f, %.1f" (index .Location 0) (index .Location 1) (index .Location 2)}}) mm</span></td>
         <td class="suggestion">{{.Suggestion}}</td>
       </tr>
@@ -819,7 +851,7 @@ const cncReportHTML = `<!DOCTYPE html>
     </tbody>
   </table>
   {{else}}
-  <p>未发现尺寸、孔位、尖角、深腔方面的常见加工风险。</p>
+  <p>19 项检查均未发现加工风险。</p>
   {{end}}
 
   {{if .Warnings}}
@@ -830,11 +862,12 @@ const cncReportHTML = `<!DOCTYPE html>
   <h2>判定阈值说明</h2>
   <ul style="color:#435063;font-size:13px;margin:8px 0 0;padding-left:20px">
     <li>尺寸：任一外形尺寸 &gt; {{printf "%.0f" .Thresholds.EnvelopeMediumMM}} mm 记中风险，&gt; {{printf "%.0f" .Thresholds.EnvelopeHighMM}} mm 记高风险；最小外形尺寸 &lt; {{printf "%.1f" .Thresholds.MinDimMediumMM}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.MinDimHighMM}} mm 记高风险。</li>
-    <li>孔位：孔径 &lt; {{printf "%.1f" .Thresholds.SmallHoleMediumMM}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.SmallHoleHighMM}} mm 记高风险；孔轴线偏离 X/Y/Z 主轴超过 1° 记斜孔中风险；孔壁到外形边界余量 &lt; {{printf "%.1f" .Thresholds.EdgeMarginMedium}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.EdgeMarginHigh}} mm 记高风险。</li>
-    <li>尖角：两相邻平面构成的凹棱，法向夹角 ≤ {{printf "%.0f" .Thresholds.SharpMediumDeg}}° 记中风险，≤ {{printf "%.0f" .Thresholds.SharpHighDeg}}°（约内直角）记高风险。</li>
-    <li>深腔 / 深孔：按深度与直径之比（深径比）计算，&gt; {{printf "%.1f" .Thresholds.DeepRatioMedium}} 记中风险，&gt; {{printf "%.1f" .Thresholds.DeepRatioHigh}} 记高风险。</li>
+    <li>孔与深孔：孔径 &lt; {{printf "%.1f" .Thresholds.SmallHoleMediumMM}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.SmallHoleHighMM}} mm 记高风险（微孔）；孔深径比 &gt; {{printf "%.1f" .Thresholds.DeepRatioMedium}} 记中风险，&gt; {{printf "%.1f" .Thresholds.DeepRatioHigh}} 记高风险；孔轴线偏离 X/Y/Z 主轴超过 1° 记斜孔中风险；孔壁到外形边界余量 &lt; {{printf "%.1f" .Thresholds.EdgeMarginMedium}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.EdgeMarginHigh}} mm 记高风险。</li>
+    <li>圆角、槽与薄壁：内圆角 / 底部 R &lt; {{printf "%.1f" .Thresholds.FilletMediumMM}} mm 记中风险，&lt; {{printf "%.1f" .Thresholds.FilletHighMM}} mm 记高风险；槽宽 &lt; {{printf "%.1f" .Thresholds.SlotWidthMediumMM}} / {{printf "%.1f" .Thresholds.SlotWidthHighMM}} mm、深宽比 &gt; {{printf "%.1f" .Thresholds.DeepSlotRatioMedium}} / {{printf "%.1f" .Thresholds.DeepSlotRatioHigh}} 分别记中/高风险；壁厚 &lt; {{printf "%.1f" .Thresholds.ThinWallMediumMM}} / {{printf "%.1f" .Thresholds.ThinWallHighMM}} mm 记中/高风险。</li>
+    <li>尖角边：两相邻平面凹棱按相邻面朝向分为通尖角边与盲尖角边；法向夹角 ≤ {{printf "%.0f" .Thresholds.SharpMediumDeg}}° 记中风险，≤ {{printf "%.0f" .Thresholds.SharpHighDeg}}° 记高风险（盲尖角边因底面清根更困难，高风险线额外收紧 10°）。</li>
+    <li>启发式与局限：Logo、螺纹、倒扣特征由 B-Rep 曲面类型与朝向近似识别；内部空腔由 14³ 网格采样估计（小腔可能漏检）；STL模型检测针对 STEP 三角化生成的中间网格（不开放 STL 上传）；相同特征聚合为不计扣分的提示项。相关条目均在问题详情中标注，需结合工程图人工复核。</li>
   </ul>
-  <p class="note">检测结果与报告可在文件有效期内随时查看；免费使用，不限次数。本报告由 OpenShapeBridge 在本地生成，模型文件未离开本机。分析结果基于几何规则自动判定，仅供加工前自查参考，具体工艺请结合设备、材料与装夹条件确认。</p>
+  <p class="note">检测结果与报告可在文件有效期内随时查看；免费使用，不限次数。本报告由 OpenShapeBridge 在本地生成，模型文件未离开本机。评分仅按高风险每项扣 8 分、中风险每项扣 3 分计算（提示项不扣分）；分析结果基于几何规则自动判定，仅供加工前自查参考，具体工艺请结合设备、材料与装夹条件确认。</p>
 </div>
 </body>
 </html>`

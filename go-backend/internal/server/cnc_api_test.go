@@ -97,7 +97,7 @@ func TestCNCAPI(t *testing.T) {
 		if s, _ := m["suggestion"].(string); s != "" {
 			hasSuggestion = true
 		}
-		if m["category"] == "deep_cavity" {
+		if m["category"] == "deep_hole" {
 			hasDeep = true
 		}
 	}
@@ -105,7 +105,10 @@ func TestCNCAPI(t *testing.T) {
 		t.Errorf("问题清单应包含修改建议")
 	}
 	if !hasDeep {
-		t.Errorf("应命中 deep_cavity 类别问题")
+		t.Errorf("应命中 deep_hole 类别问题")
+	}
+	if checks, _ := result["summary"].(map[string]any)["checks"].([]any); len(checks) != 19 {
+		t.Errorf("检查项汇总应返回 19 项，实际 %d", len(checks))
 	}
 
 	// 问题着色网格：应返回 OSBRISK1 二进制并带 X-CNC-Mesh 头。
@@ -148,7 +151,11 @@ func TestCNCAPI(t *testing.T) {
 		t.Fatalf("报告应返回 200，实际 %d %s", repRes.StatusCode, string(repBody[:min(len(repBody), 200)]))
 	}
 	html := string(repBody)
-	for _, want := range []string{"CNC 制造分析报告", "cnc_part.step", "修改建议", "风险等级"} {
+	for _, want := range []string{
+		"CNC 制造分析报告", "cnc_part.step", "修改建议", "风险等级",
+		"19 项", "底部R角检测", "通尖角边检测", "盲尖角边检测",
+		"STL模型检测", "检测相同特征", "内部结构检测", "启发式与局限",
+	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("报告内容缺少 %q", want)
 		}
