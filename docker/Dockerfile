@@ -58,9 +58,10 @@ RUN bash scripts/build-linux.sh
 FROM debian:bookworm-slim AS libredwg
 ARG LIBREDWG_VERSION=0.14
 # build-essential 提供 gcc / libc6-dev / make：只装 gcc 时 autotools configure
-# 会因缺少 C 标准库头文件报「C compiler cannot create executables」。
+# 会因缺少 C 标准库头文件报「C compiler cannot create executables」；
+# pkg-config 是 libredwg 0.14 configure 的硬性依赖（缺少即报 pkg-config not found）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl xz-utils \
+      build-essential pkg-config ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
       | tar xJ -C /tmp \
