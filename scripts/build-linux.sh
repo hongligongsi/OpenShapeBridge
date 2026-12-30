@@ -52,6 +52,10 @@ if [ ! -f "$OPENNURBS_BUILD/libOpenNURBS.a" ]; then
     mkdir -p "$(dirname "$OPENNURBS_SRC")"
     git clone --depth 1 --branch "$OPENNURBS_REF" https://github.com/mcneel/opennurbs.git "$OPENNURBS_SRC"
   fi
+  # openNURBS v9.2.26342.13001 上游笔误：opennurbs_archive.cpp:17215 写成「0 == m_chunk」，
+  # 把整数与 ON_SimpleArray 对象直接比较；GCC 12+（Debian bookworm）报 ambiguous overload
+  # 而中止编译。同文件其余 20+ 处判断空数组均用 m_chunk.Count()，这里补齐 .Count()（幂等）。
+  sed -i 's/&& 0 == m_chunk$/&& 0 == m_chunk.Count()/' "$OPENNURBS_SRC/opennurbs_archive.cpp"
   echo "==> 构建 openNURBS 静态库 → $OPENNURBS_BUILD"
   cmake -S "$OPENNURBS_SRC" -B "$OPENNURBS_BUILD" \
     -DCMAKE_BUILD_TYPE=Release \
