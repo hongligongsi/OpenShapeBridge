@@ -63,10 +63,12 @@ ARG LIBREDWG_VERSION=0.14
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
+# --disable-python：configure 默认会为测试脚本查找 Python 解释器，
+# 即使 --disable-bindings 也照样检查；本阶段只需 dwg2dxf，直接禁用以保持镜像精简。
 RUN curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
       | tar xJ -C /tmp \
  && cd "/tmp/libredwg-${LIBREDWG_VERSION}" \
- && ./configure --disable-shared --disable-bindings --disable-docs \
+ && ./configure --disable-shared --disable-bindings --disable-python --disable-docs \
  && make -j"$(nproc)" \
  && cp programs/dwg2dxf /usr/local/bin/dwg2dxf \
  && /usr/local/bin/dwg2dxf --version
