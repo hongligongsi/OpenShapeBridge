@@ -67,8 +67,12 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Solid.hxx>
+#include <BRepGProp.hxx>
+#include <GProp_GProps.hxx>
+#include <GeomAbs_SurfaceType.hxx>
 #include <string>
 #include <set>
+#include <queue>
 #include <cstring>
 #include <algorithm>
 
@@ -665,43 +669,242 @@ void occt_split_step_close(void* sessionPtr) {
   delete static_cast<StepSplitSession*>(sessionPtr);
 }
 
-/* --------------------------- CNC 制造分析特征提取 --------------------------- */
+}  // extern "C"（前面是 STEP / IGES / 拆分相关导出函数）
+
+/* --------------------------- CNC 制造分析特征提取 ---------------------------
+ * 设计说明：
+ *   C++ 侧只负责「忠实导出 B-Rep 几何事实」，不写制造规则；规则全部放在 Go 侧
+ *   （cnc.go / cnc_rules.go），便于阅读、单测与迭代。
+ *
+ *   导出三类数据：
+ *     1) 面级描述 CncFaceDesc：曲面类型、朝向/凹面标记、解析参数、包围盒、面积。
+ *        Go 侧据此组合出孔、圆角、槽、薄壁、螺纹、Logo、倒扣等特征；
+ *     2) 平面凹棱 CncEdgeDesc：通尖角边 / 盲尖角边的几何判据（相邻面是否含水平面）；
+ *     3) 内部空腔 CncVoidDesc：用实体分类器在包围盒内做 3D 网格采样，
+ *        从外部不可达的 TopAbs_OUT 连通块即封闭内腔（内部结构检测）。
+ *
+ *   采用不透明句柄 + getter，避免 C ABI 上十几个输出参数。
+ */
+
+// 曲面类型：与 GeomAbs_SurfaceType 对齐的精简枚举。
+enum {
+  CNC_SURFACE_PLANE = 0,
+  CNC_SURFACE_CYLINDER = 1,
+  CNC_SURFACE_CONE = 2,
+  CNC_SURFACE_SPHERE = 3,
+  CNC_SURFACE_TORUS = 4,
+  CNC_SURFACE_OTHER = 5  // B-Spline / Bezier / 放样 / 旋转等自由曲面
+};
 
 typedef struct {
-  double cx, cy, cz;   // 轴线中点
-  double dx, dy, dz;   // 轴向单位向量
-  double radius;       // 半径（mm）
-  double height;       // 圆柱面轴向高度（mm）
-} CncCylinder;
+  int type;            // CNC_SURFACE_*
+  int concave;         // 1 = 面外法向指向实体内部（孔壁 / 内圆角 / 内凹腔面）
+  double normal[3];    // 平面外法向；圆柱/圆锥/圆环的轴向单位向量
+  double origin[3];    // 平面采样点 / 轴线点 / 球心 / 圆环中心
+  double radius;       // 圆柱半径 / 圆环主半径 / 球半径 / 圆锥参考半径
+  double minorRadius;  // 圆环小半径（内圆角半径）
+  double halfAngle;    // 圆锥半角（弧度）
+  double uSpan;        // 参数 u 跨度（弧度；圆柱/圆环接近 2π 表示整圈）
+  double vSpan;        // 参数 v 跨度（圆柱=轴向高度 mm；圆环=管截面角跨度 rad）
+  double bmin[3], bmax[3]; // 面的包围盒（mm）
+  double area;         // 面面积（mm²）
+} CncFaceDesc;
 
 typedef struct {
-  double x0, y0, z0;   // 尖角边端点 0
-  double x1, y1, z1;   // 尖角边端点 1
+  double x0, y0, z0;   // 凹棱端点 0
+  double x1, y1, z1;   // 凹棱端点 1
   double angleDeg;     // 两平面法向夹角（度，越小越尖）
-} CncSharpEdge;
+  int through;         // 1 = 通尖角边（两相邻面均近似竖直）；0 = 盲尖角边（含水平底面/顶面）
+} CncEdgeDesc;
 
-int occt_cnc_extract(const char* inPath, char* err, int errLen,
-                     double* outMin, double* outMax,
-                     int* outIsAssembly, int* outSolidCount, int* outFaceCount, int* outEdgeCount,
-                     void** outCylPtr, int* outCylCount,
-                     void** outSharpPtr, int* outSharpCount) {
-  if (!inPath || !outMin || !outMax) {
-    cx_set_err(err, errLen, "E_CNC_READ");
-    return 1;
+typedef struct {
+  double center[3];    // 内腔包围盒中心（mm）
+  double size[3];      // 内腔估计尺寸（mm，受采样分辨率限制）
+  int cells;           // 采样网格中属于该内腔的体素数
+} CncVoidDesc;
+
+namespace {
+
+struct CncExtraction {
+  double min[3], max[3];
+  int isAssembly, solidCount, faceCount, edgeCount, shellCount;
+  std::vector<CncFaceDesc> faces;
+  std::vector<CncEdgeDesc> sharps;
+  std::vector<CncVoidDesc> voids;
+};
+
+// 判定单个面是否为「凹面」（孔壁 / 内圆角 / 凹槽壁 / 腔底面），供 Go 侧组合制造特征。
+//
+// 注意：沿外法向 n 偏移一个采样点永远落在实体外（TopAbs_OUT），无法用单点分类器区分凹凸；
+// 因此按曲面类型分别用解析曲率方向判断：
+//   - 圆柱 / 圆锥：外法向指向轴线（与径向相反）→ 孔壁（凹）；
+//   - 圆环：外法向指向管截面中心（与小半径径向相反）→ 内圆角（凹）；
+//   - 球：外法向指向球心 → 内凹球面；
+//   - 平面 / 自由曲面：在面上方 eps 处沿两个切向各偏移 probe 距离做 4 点分类器探测，
+//     若任一方向撞到材料（TopAbs_IN），说明处在凹槽/腔体内部（凹）。
+static int cnc_face_concave(const BRepAdaptor_Surface& surf, const TopoDS_Face& face,
+                            double u1, double u2, double v1, double v2,
+                            BRepClass3d_SolidClassifier* classifier, double eps) {
+  const double u = (u1 + u2) / 2, v = (v1 + v2) / 2;
+  gp_Pnt p;
+  gp_Vec du, dv;
+  surf.D1(u, v, p, du, dv);
+  gp_Vec n = du.Crossed(dv);
+  if (n.Magnitude() <= 1e-12) return 0;
+  n.Normalize();
+  if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+
+  const GeomAbs_SurfaceType st = surf.GetType();
+  if (st == GeomAbs_Cylinder || st == GeomAbs_Cone) {
+    gp_Pnt loc = (st == GeomAbs_Cylinder) ? surf.Cylinder().Location() : surf.Cone().Location();
+    gp_Dir ax = (st == GeomAbs_Cylinder) ? surf.Cylinder().Axis().Direction() : surf.Cone().Axis().Direction();
+    gp_Vec axis(ax);
+    gp_Vec radial = gp_Vec(loc, p);
+    radial = radial - axis * radial.Dot(axis);
+    if (radial.Magnitude() <= 1e-9) return 0;
+    radial.Normalize();
+    return n.Dot(radial) < 0.0 ? 1 : 0;
   }
-  *outIsAssembly = 0;
-  *outSolidCount = *outFaceCount = *outEdgeCount = 0;
-  *outCylPtr = nullptr;
-  *outCylCount = 0;
-  *outSharpPtr = nullptr;
-  *outSharpCount = 0;
+  if (st == GeomAbs_Torus) {
+    gp_Torus tor = surf.Torus();
+    gp_Vec axis(tor.Axis().Direction());
+    gp_Vec rel = gp_Vec(tor.Location(), p);
+    gp_Pnt axisPt = tor.Location().Translated(axis * rel.Dot(axis));
+    gp_Vec major = gp_Vec(axisPt, p);
+    if (major.Magnitude() <= 1e-9) return 0;
+    major.Normalize();
+    gp_Pnt tubeCenter = axisPt.Translated(major * tor.MajorRadius());
+    gp_Vec minor = gp_Vec(tubeCenter, p);
+    if (minor.Magnitude() <= 1e-9) return 0;
+    minor.Normalize();
+    return n.Dot(minor) < 0.0 ? 1 : 0;
+  }
+  if (st == GeomAbs_Sphere) {
+    gp_Vec radial = gp_Vec(surf.Sphere().Location(), p);
+    if (radial.Magnitude() <= 1e-9) return 0;
+    radial.Normalize();
+    return n.Dot(radial) < 0.0 ? 1 : 0;
+  }
+  if (!classifier) return 0;
+  // 平面 / B-Spline：从面上方 eps 处沿两切向 ±probe 探测是否撞到相对壁面。
+  gp_Vec t1 = du.Magnitude() > 1e-12 ? gp_Vec(du).Normalized() : gp_Vec(1, 0, 0);
+  gp_Vec t2 = n.Crossed(t1);
+  if (t2.Magnitude() > 1e-12) t2.Normalize();
+  const double probe = std::min(2.0, std::max(0.4, eps * 8));
+  const gp_Pnt q = p.Translated(n * eps);
+  const gp_Vec dirs[4] = {t1, gp_Vec(-t1.X(), -t1.Y(), -t1.Z()), t2, gp_Vec(-t2.X(), -t2.Y(), -t2.Z())};
+  for (int k = 0; k < 4; ++k) {
+    classifier->Perform(q.Translated(dirs[k] * probe), 1e-5);
+    if (classifier->State() == TopAbs_IN) return 1;
+  }
+  return 0;
+}
+
+// 3D 网格采样找封闭内腔：从包围盒边界的 TopAbs_OUT 体素做 BFS 标记「外部空气」，
+// 剩余未连通的 OUT 体素团就是被实体完全包裹的内部空腔。
+static std::vector<CncVoidDesc> cnc_find_internal_voids(const TopoDS_Shape& shape,
+                                                        double min[3], double max[3]) {
+  const int N = 14;  // 每轴 14 格（2744 次分类器调用，足以识别 ≥ 包围盒 1/14 的内腔）
+  const double d[3] = {max[0] - min[0], max[1] - min[1], max[2] - min[2]};
+  const double cell[3] = {d[0] / N, d[1] / N, d[2] / N};
+  if (cell[0] <= 1e-6 || cell[1] <= 1e-6 || cell[2] <= 1e-6) return {};
+
+  BRepClass3d_SolidClassifier classifier(shape);
+  auto idx = [N](int i, int j, int k) { return (i * N + j) * N + k; };
+  const int total = N * N * N;
+  std::vector<int> state(total, 1); // 1=材料/面上, 0=外部空气, 2=内部空腔
+  for (int i = 0; i < N; ++i) {
+    for (int j = 0; j < N; ++j) {
+      for (int k = 0; k < N; ++k) {
+        gp_Pnt p(min[0] + (i + 0.5) * cell[0],
+                 min[1] + (j + 0.5) * cell[1],
+                 min[2] + (k + 0.5) * cell[2]);
+        classifier.Perform(p, 1e-5);
+        state[idx(i, j, k)] = (classifier.State() == TopAbs_OUT) ? 0 : 1;
+      }
+    }
+  }
+  // 从边界空气体素出发，标记与外界连通的空气。
+  std::queue<int> q;
+  std::vector<char> visited(total, 0);
+  for (int i = 0; i < N; ++i) {
+    for (int j = 0; j < N; ++j) {
+      for (int k = 0; k < N; ++k) {
+        if (i != 0 && i != N - 1 && j != 0 && j != N - 1 && k != 0 && k != N - 1) continue;
+        const int id = idx(i, j, k);
+        if (state[id] == 0 && !visited[id]) { visited[id] = 1; q.push(id); }
+      }
+    }
+  }
+  const int di[6] = {1, -1, 0, 0, 0, 0};
+  const int dj[6] = {0, 0, 1, -1, 0, 0};
+  const int dk[6] = {0, 0, 0, 0, 1, -1};
+  while (!q.empty()) {
+    const int id = q.front(); q.pop();
+    const int k = id % N, j = (id / N) % N, i = id / (N * N);
+    for (int t = 0; t < 6; ++t) {
+      const int ni = i + di[t], nj = j + dj[t], nk = k + dk[t];
+      if (ni < 0 || ni >= N || nj < 0 || nj >= N || nk < 0 || nk >= N) continue;
+      const int nid = idx(ni, nj, nk);
+      if (!visited[nid] && state[nid] == 0) { visited[nid] = 1; q.push(nid); }
+    }
+  }
+  std::vector<CncVoidDesc> voids;
+  for (int si = 1; si < N - 1; ++si) {
+    for (int sj = 1; sj < N - 1; ++sj) {
+      for (int sk = 1; sk < N - 1; ++sk) {
+        const int start = idx(si, sj, sk);
+        if (state[start] != 0 || visited[start]) continue;
+        // 找到一个未访问的内部空气团，BFS 收集其体素范围。
+        int lo[3] = {si, sj, sk}, hi[3] = {si, sj, sk}, cells = 0;
+        std::queue<int> cq;
+        visited[start] = 1; cq.push(start);
+        while (!cq.empty()) {
+          const int id = cq.front(); cq.pop();
+          const int k = id % N, j = (id / N) % N, i = id / (N * N);
+          cells++;
+          lo[0] = std::min(lo[0], i); hi[0] = std::max(hi[0], i);
+          lo[1] = std::min(lo[1], j); hi[1] = std::max(hi[1], j);
+          lo[2] = std::min(lo[2], k); hi[2] = std::max(hi[2], k);
+          for (int t = 0; t < 6; ++t) {
+            const int ni = i + di[t], nj = j + dj[t], nk = k + dk[t];
+            if (ni < 0 || ni >= N || nj < 0 || nj >= N || nk < 0 || nk >= N) continue;
+            const int nid = idx(ni, nj, nk);
+            if (!visited[nid] && state[nid] == 0) { visited[nid] = 1; cq.push(nid); }
+          }
+        }
+        // 单个体素可能是数值噪声；至少 2 个体素才算真实内腔。
+        if (cells < 2 || voids.size() >= 16) continue;
+        CncVoidDesc v;
+        for (int a = 0; a < 3; ++a) {
+          v.center[a] = min[a] + (lo[a] + hi[a] + 1) * 0.5 * cell[a];
+          v.size[a] = (hi[a] - lo[a] + 1) * cell[a];
+        }
+        v.cells = cells;
+        voids.push_back(v);
+      }
+    }
+  }
+  return voids;
+}
+
+} // anonymous namespace（静态辅助函数）
+
+extern "C" {
+
+// 读取 STEP 单零件并提取全部 CNC 特征；返回非 NULL 句柄，失败返回 nullptr 并写 err。
+void* occt_cnc_extract(const char* inPath, char* err, int errLen) {
+  if (!inPath) {
+    cx_set_err(err, errLen, "E_CNC_READ");
+    return nullptr;
+  }
   try {
     Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
     Handle(TDocStd_Document) doc;
     app->NewDocument("MDTV-XCAF", doc);
     if (doc.IsNull()) {
       cx_set_err(err, errLen, "E_CNC_READ");
-      return 1;
+      return nullptr;
     }
     STEPCAFControl_Reader reader;
     reader.SetNameMode(Standard_True);
@@ -710,11 +913,11 @@ int occt_cnc_extract(const char* inPath, char* err, int errLen,
     reader.SetPropsMode(Standard_False);
     if (reader.ReadFile(inPath) != IFSelect_RetDone) {
       cx_set_err(err, errLen, "E_CNC_READ");
-      return 1;
+      return nullptr;
     }
     if (!reader.Transfer(doc)) {
       cx_set_err(err, errLen, "E_CNC_TRANSFER");
-      return 1;
+      return nullptr;
     }
     Handle(XCAFDoc_ShapeTool) shapeTool = XCAFDoc_DocumentTool::ShapeTool(doc->Main());
     TDF_LabelSequence roots;
@@ -730,82 +933,129 @@ int occt_cnc_extract(const char* inPath, char* err, int errLen,
       cx_collect_parts(shapeTool, root, TopLoc_Location(), "", shapes, names);
     }
     if (shapes.size() > 1) isAssembly = true;
-    if (isAssembly) {
-      *outIsAssembly = 1;
-      return 0;
-    }
+    CncExtraction* out = new CncExtraction();
+    out->isAssembly = isAssembly ? 1 : 0;
+    if (isAssembly) return out;  // 装配体：由 Go 侧给出明确提示，不做后续几何提取
     if (shapes.empty()) {
+      delete out;
       cx_set_err(err, errLen, "E_CNC_EMPTY");
-      return 1;
+      return nullptr;
     }
     TopoDS_Shape shape = shapes[0];
     Bnd_Box box;
     BRepBndLib::Add(shape, box, Standard_False);
     if (box.IsVoid()) {
+      delete out;
       cx_set_err(err, errLen, "E_CNC_EMPTY");
-      return 1;
+      return nullptr;
     }
     Standard_Real xmin, ymin, zmin, xmax, ymax, zmax;
     box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
-    outMin[0] = xmin; outMin[1] = ymin; outMin[2] = zmin;
-    outMax[0] = xmax; outMax[1] = ymax; outMax[2] = zmax;
-    const double diag = std::sqrt((xmax - xmin) * (xmax - xmin) + (ymax - ymin) * (ymax - ymin) + (zmax - zmin) * (zmax - zmin));
+    out->min[0] = xmin; out->min[1] = ymin; out->min[2] = zmin;
+    out->max[0] = xmax; out->max[1] = ymax; out->max[2] = zmax;
+    const double diag = std::sqrt((xmax - xmin) * (xmax - xmin) +
+                                  (ymax - ymin) * (ymax - ymin) +
+                                  (zmax - zmin) * (zmax - zmin));
+    const double eps = std::min(0.2, std::max(0.01, diag * 1e-4));
 
-    int solids = 0;
+    int solids = 0, shells = 0;
     for (TopExp_Explorer ex(shape, TopAbs_SOLID); ex.More(); ex.Next()) solids++;
+    for (TopExp_Explorer ex(shape, TopAbs_SHELL); ex.More(); ex.Next()) shells++;
     int faces = 0;
     for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next()) faces++;
     TopTools_IndexedDataMapOfShapeListOfShape edgeFaceMap;
     TopExp::MapShapesAndAncestors(shape, TopAbs_EDGE, TopAbs_FACE, edgeFaceMap);
-    *outSolidCount = solids;
-    *outFaceCount = faces;
-    *outEdgeCount = edgeFaceMap.Extent();
+    out->solidCount = solids;
+    out->shellCount = shells;
+    out->faceCount = faces;
+    out->edgeCount = edgeFaceMap.Extent();
 
-    // 1) 圆柱面 → 只保留向内凹的孔壁（法向指向轴线 = 孔；背离轴线 = 外圆凸台）。
-    std::vector<CncCylinder> cyls;
-    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More() && cyls.size() < 2000; ex.Next()) {
+    BRepClass3d_SolidClassifier classifier(shape);
+    BRepClass3d_SolidClassifier* cls = solids > 0 ? &classifier : nullptr;
+
+    // 1) 面级描述：逐面导出曲面参数、凹凸性、包围盒与面积。
+    const size_t kMaxFaces = 12000; // 防止极端密曲面模型耗尽内存
+    for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More() && out->faces.size() < kMaxFaces; ex.Next()) {
       TopoDS_Face face = TopoDS::Face(ex.Current());
       BRepAdaptor_Surface surf(face, Standard_True);
-      if (surf.GetType() != GeomAbs_Cylinder) continue;
-      gp_Cylinder cyl = surf.Cylinder();
-      const double r = cyl.Radius();
-      if (r <= 1e-6) continue;
+      Bnd_Box fb;
+      BRepBndLib::Add(face, fb, Standard_False);
+      if (fb.IsVoid()) continue;
+      Standard_Real bx0, by0, bz0, bx1, by1, bz1;
+      fb.Get(bx0, by0, bz0, bx1, by1, bz1);
       Standard_Real u1, u2, v1, v2;
       BRepTools::UVBounds(face, u1, u2, v1, v2);
-      const double h = std::abs(v2 - v1);
-      if (h <= 1e-6) continue;
-      const double um = (u1 + u2) / 2, vm = (v1 + v2) / 2;
+      GProp_GProps props;
+      BRepGProp::SurfaceProperties(face, props);
+
+      CncFaceDesc fd{};
+      fd.bmin[0] = bx0; fd.bmin[1] = by0; fd.bmin[2] = bz0;
+      fd.bmax[0] = bx1; fd.bmax[1] = by1; fd.bmax[2] = bz1;
+      fd.area = props.Mass();
+      fd.uSpan = std::abs(u2 - u1);
+      fd.vSpan = std::abs(v2 - v1);
+      fd.concave = cnc_face_concave(surf, face, u1, u2, v1, v2, cls, eps) ? 1 : 0;
+
+      const GeomAbs_SurfaceType st = surf.GetType();
       gp_Pnt p;
       gp_Vec du, dv;
-      surf.D1(um, vm, p, du, dv);
-      gp_Vec normal = du.Crossed(dv);
-      if (normal.Magnitude() <= 1e-12) continue;
-      normal.Normalize();
-      if (face.Orientation() == TopAbs_REVERSED) normal.Reverse();
-      gp_Dir axisDir = cyl.Axis().Direction();
-      gp_Pnt loc = cyl.Location();
-      gp_Vec dvec(axisDir);
-      gp_Vec rel(loc, p);
-      const double along = rel.Dot(dvec);
-      gp_Vec radial = rel - dvec * along;
-      if (radial.Magnitude() <= 1e-9) continue;
-      radial.Normalize();
-      if (normal.Dot(radial) >= 0.0) continue; // 外圆（凸台）不是孔
-      gp_Pnt center = loc.Translated(dvec * along);
-      CncCylinder c;
-      c.cx = center.X(); c.cy = center.Y(); c.cz = center.Z();
-      c.dx = axisDir.X(); c.dy = axisDir.Y(); c.dz = axisDir.Z();
-      c.radius = r;
-      c.height = h;
-      cyls.push_back(c);
+      surf.D1((u1 + u2) / 2, (v1 + v2) / 2, p, du, dv);
+      gp_Vec n = du.Crossed(dv);
+      if (n.Magnitude() > 1e-12) {
+        n.Normalize();
+        if (face.Orientation() == TopAbs_REVERSED) n.Reverse();
+      }
+      fd.normal[0] = n.X(); fd.normal[1] = n.Y(); fd.normal[2] = n.Z();
+      fd.origin[0] = p.X(); fd.origin[1] = p.Y(); fd.origin[2] = p.Z();
+
+      if (st == GeomAbs_Plane) {
+        fd.type = CNC_SURFACE_PLANE;
+        gp_Vec pn = surf.Plane().Axis().Direction();
+        if (face.Orientation() == TopAbs_REVERSED) pn.Reverse();
+        fd.normal[0] = pn.X(); fd.normal[1] = pn.Y(); fd.normal[2] = pn.Z();
+      } else if (st == GeomAbs_Cylinder) {
+        fd.type = CNC_SURFACE_CYLINDER;
+        gp_Cylinder cyl = surf.Cylinder();
+        gp_Dir ax = cyl.Axis().Direction();
+        fd.normal[0] = ax.X(); fd.normal[1] = ax.Y(); fd.normal[2] = ax.Z();
+        gp_Pnt loc = cyl.Location();
+        fd.origin[0] = loc.X(); fd.origin[1] = loc.Y(); fd.origin[2] = loc.Z();
+        fd.radius = cyl.Radius();
+      } else if (st == GeomAbs_Cone) {
+        fd.type = CNC_SURFACE_CONE;
+        gp_Cone cone = surf.Cone();
+        gp_Dir ax = cone.Axis().Direction();
+        fd.normal[0] = ax.X(); fd.normal[1] = ax.Y(); fd.normal[2] = ax.Z();
+        gp_Pnt loc = cone.Location();
+        fd.origin[0] = loc.X(); fd.origin[1] = loc.Y(); fd.origin[2] = loc.Z();
+        fd.radius = cone.RefRadius();
+        fd.halfAngle = cone.SemiAngle();
+      } else if (st == GeomAbs_Sphere) {
+        fd.type = CNC_SURFACE_SPHERE;
+        gp_Pnt loc = surf.Sphere().Location();
+        fd.origin[0] = loc.X(); fd.origin[1] = loc.Y(); fd.origin[2] = loc.Z();
+        fd.radius = surf.Sphere().Radius();
+      } else if (st == GeomAbs_Torus) {
+        fd.type = CNC_SURFACE_TORUS;
+        gp_Torus tor = surf.Torus();
+        gp_Dir ax = tor.Axis().Direction();
+        fd.normal[0] = ax.X(); fd.normal[1] = ax.Y(); fd.normal[2] = ax.Z();
+        gp_Pnt loc = tor.Location();
+        fd.origin[0] = loc.X(); fd.origin[1] = loc.Y(); fd.origin[2] = loc.Z();
+        fd.radius = tor.MajorRadius();
+        fd.minorRadius = tor.MinorRadius();
+      } else {
+        fd.type = CNC_SURFACE_OTHER; // B-Spline / 放样 / 旋转等自由曲面
+      }
+      out->faces.push_back(fd);
     }
 
-    // 2) 尖角：两相邻平面之间的凹棱（法向夹角 ≤ 120°），用实体分类器判定凹凸。
-    std::vector<CncSharpEdge> sharps;
+    // 2) 尖角：两相邻平面构成的凹棱（法向夹角 ≤ 120.5°），并区分通/盲尖角边。
+    //    两个相邻面都近似竖直（|n.z| < 0.35）→ 沿深度贯通的通尖角边；
+    //    任一面近似水平（|n.z| > 0.8，槽/腔底面）→ 盲尖角边（刀具底面清根更困难）。
+    const size_t kMaxSharps = 800;
     if (solids > 0) {
-      BRepClass3d_SolidClassifier classifier(shape);
-      const double eps = std::min(0.2, std::max(0.01, diag * 1e-4));
-      for (Standard_Integer i = 1; i <= edgeFaceMap.Extent() && sharps.size() < 400; ++i) {
+      for (Standard_Integer i = 1; i <= edgeFaceMap.Extent() && out->sharps.size() < kMaxSharps; ++i) {
         const TopTools_ListOfShape& fl = edgeFaceMap.FindFromIndex(i);
         if (fl.Extent() != 2) continue;
         TopoDS_Edge edge = TopoDS::Edge(edgeFaceMap.FindKey(i));
@@ -828,44 +1078,73 @@ int occt_cnc_extract(const char* inPath, char* err, int errLen,
         gp_Vec n2 = s2.Plane().Axis().Direction();
         if (f1.Orientation() == TopAbs_REVERSED) n1.Reverse();
         if (f2.Orientation() == TopAbs_REVERSED) n2.Reverse();
-        const double angRad = n1.Angle(n2);
-        const double angDeg = angRad * 180.0 / 3.14159265358979323846;
+        const double angDeg = n1.Angle(n2) * 180.0 / 3.14159265358979323846;
         if (angDeg > 120.5) continue;
-        // 凹边判定：沿 (-n1 + n2) 偏移一点，落在材料内部说明是凹角。
-        gp_Pnt q = pm.Translated((n2 - n1) * eps);
-        classifier.Perform(q, 1e-5);
+        // 凹边判定：沿 (n2 - n1) 偏移一点落在材料内部说明是凹角（沿用既有判据）。
+        classifier.Perform(pm.Translated((n2 - n1) * eps), 1e-5);
         if (classifier.State() != TopAbs_IN) continue;
-        CncSharpEdge e;
+        CncEdgeDesc e{};
         e.x0 = p0.X(); e.y0 = p0.Y(); e.z0 = p0.Z();
         e.x1 = p1.X(); e.y1 = p1.Y(); e.z1 = p1.Z();
         e.angleDeg = angDeg;
-        sharps.push_back(e);
+        e.through = (std::abs(n1.Z()) < 0.35 && std::abs(n2.Z()) < 0.35) ? 1 : 0;
+        out->sharps.push_back(e);
       }
     }
 
-    if (!cyls.empty()) {
-      CncCylinder* arr = new CncCylinder[cyls.size()];
-      for (size_t i = 0; i < cyls.size(); ++i) arr[i] = cyls[i];
-      *outCylPtr = arr;
-      *outCylCount = static_cast<int>(cyls.size());
+    // 3) 封闭内腔（内部结构）：仅在真实实体上采样，曲面/片体没有「内部」概念。
+    if (solids > 0) {
+      out->voids = cnc_find_internal_voids(shape, out->min, out->max);
     }
-    if (!sharps.empty()) {
-      CncSharpEdge* arr = new CncSharpEdge[sharps.size()];
-      for (size_t i = 0; i < sharps.size(); ++i) arr[i] = sharps[i];
-      *outSharpPtr = arr;
-      *outSharpCount = static_cast<int>(sharps.size());
-    }
-    return 0;
+    return out;
   } catch (const Standard_Failure&) {
     cx_set_err(err, errLen, "E_CNC_READ");
-    return 1;
+    return nullptr;
   } catch (...) {
     cx_set_err(err, errLen, "E_CNC_READ");
-    return 1;
+    return nullptr;
   }
 }
 
-void occt_cnc_free_cyls(void* p) { delete[] static_cast<CncCylinder*>(p); }
-void occt_cnc_free_sharps(void* p) { delete[] static_cast<CncSharpEdge*>(p); }
+void occt_cnc_summary(void* handle, double* outMin, double* outMax,
+                      int* outIsAssembly, int* outSolidCount, int* outFaceCount,
+                      int* outEdgeCount, int* outShellCount) {
+  CncExtraction* h = static_cast<CncExtraction*>(handle);
+  if (!h) return;
+  for (int i = 0; i < 3; ++i) {
+    if (outMin) outMin[i] = h->min[i];
+    if (outMax) outMax[i] = h->max[i];
+  }
+  if (outIsAssembly) *outIsAssembly = h->isAssembly;
+  if (outSolidCount) *outSolidCount = h->solidCount;
+  if (outFaceCount) *outFaceCount = h->faceCount;
+  if (outEdgeCount) *outEdgeCount = h->edgeCount;
+  if (outShellCount) *outShellCount = h->shellCount;
+}
+
+const CncFaceDesc* occt_cnc_faces(void* handle, int* outCount) {
+  CncExtraction* h = static_cast<CncExtraction*>(handle);
+  if (!h) { if (outCount) *outCount = 0; return nullptr; }
+  if (outCount) *outCount = static_cast<int>(h->faces.size());
+  return h->faces.empty() ? nullptr : h->faces.data();
+}
+
+const CncEdgeDesc* occt_cnc_sharps(void* handle, int* outCount) {
+  CncExtraction* h = static_cast<CncExtraction*>(handle);
+  if (!h) { if (outCount) *outCount = 0; return nullptr; }
+  if (outCount) *outCount = static_cast<int>(h->sharps.size());
+  return h->sharps.empty() ? nullptr : h->sharps.data();
+}
+
+const CncVoidDesc* occt_cnc_voids(void* handle, int* outCount) {
+  CncExtraction* h = static_cast<CncExtraction*>(handle);
+  if (!h) { if (outCount) *outCount = 0; return nullptr; }
+  if (outCount) *outCount = static_cast<int>(h->voids.size());
+  return h->voids.empty() ? nullptr : h->voids.data();
+}
+
+void occt_cnc_free(void* handle) {
+  delete static_cast<CncExtraction*>(handle);
+}
 
 }

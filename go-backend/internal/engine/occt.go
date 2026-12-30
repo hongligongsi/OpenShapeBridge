@@ -42,16 +42,32 @@ void* occt_split_step_open(const char* inPath, int maxParts, int* outCount, char
 int occt_split_step_part_name(void* session, int index, char* buf, int bufLen);
 int occt_split_step_export_part(void* session, int index, const char* outPath, char* err, int errLen);
 void occt_split_step_close(void* session);
-// CNC 制造分析：提取 STEP 单零件的 B-Rep 解析特征（圆柱孔面、平面凹棱尖角、包围盒）。
-typedef struct { double cx, cy, cz, dx, dy, dz, radius, height; } CncCylinder;
-typedef struct { double x0, y0, z0, x1, y1, z1, angleDeg; } CncSharpEdge;
-int occt_cnc_extract(const char* inPath, char* err, int errLen,
-                     double* outMin, double* outMax,
-                     int* outIsAssembly, int* outSolidCount, int* outFaceCount, int* outEdgeCount,
-                     void** outCylPtr, int* outCylCount,
-                     void** outSharpPtr, int* outSharpCount);
-void occt_cnc_free_cyls(void* p);
-void occt_cnc_free_sharps(void* p);
+// CNC 制造分析：提取 STEP 单零件的面级 B-Rep 描述、凹棱与封闭内腔。
+// C++ 侧只导出几何事实，全部制造规则在 Go 侧实现（见 cnc.go / cnc_rules.go）。
+enum {
+  CNC_SURFACE_PLANE = 0, CNC_SURFACE_CYLINDER = 1, CNC_SURFACE_CONE = 2,
+  CNC_SURFACE_SPHERE = 3, CNC_SURFACE_TORUS = 4, CNC_SURFACE_OTHER = 5
+};
+typedef struct {
+  int type, concave;
+  double normal[3], origin[3];
+  double radius, minorRadius, halfAngle, uSpan, vSpan;
+  double bmin[3], bmax[3];
+  double area;
+} CncFaceDesc;
+typedef struct {
+  double x0, y0, z0, x1, y1, z1, angleDeg;
+  int through;
+} CncEdgeDesc;
+typedef struct { double center[3], size[3]; int cells; } CncVoidDesc;
+void* occt_cnc_extract(const char* inPath, char* err, int errLen);
+void occt_cnc_summary(void* handle, double* outMin, double* outMax,
+                      int* outIsAssembly, int* outSolidCount, int* outFaceCount,
+                      int* outEdgeCount, int* outShellCount);
+const CncFaceDesc* occt_cnc_faces(void* handle, int* outCount);
+const CncEdgeDesc* occt_cnc_sharps(void* handle, int* outCount);
+const CncVoidDesc* occt_cnc_voids(void* handle, int* outCount);
+void occt_cnc_free(void* handle);
 */
 import "C"
 
@@ -524,31 +540,61 @@ func containsASCII(s, sub string) bool {
 	return false
 }
 
-// CNCCylinder 是 STEP 实体上的圆柱形孔壁特征（已排除外圆凸台）。
-type CNCCylinder struct {
-	Center [3]float64 // 轴线中点（mm）
-	Dir    [3]float64 // 轴向单位向量
-	Radius float64    // 半径（mm）
-	Height float64    // 圆柱面沿轴向高度（mm）
+// 曲面类型常量：与 occt_bridge.cpp 的 CNC_SURFACE_* 一一对应。
+const (
+	CNCFacePlane    = 0
+	CNCFaceCylinder = 1
+	CNCFaceCone     = 2
+	CNCFaceSphere   = 3
+	CNCFaceTorus    = 4
+	CNCFaceOther    = 5
+)
+
+// CNCFace 是 STEP B-Rep 单个面的几何描述（全部长度单位 mm）。
+// Concave 由 OCCT 实体分类器判定：外法向指向实体内部即为凹面（孔壁 / 内圆角 / 内腔面）。
+type CNCFace struct {
+	Type        int
+	Concave     bool
+	Normal      [3]float64 // 平面外法向；圆柱/圆锥/圆环的轴向
+	Origin      [3]float64 // 平面采样点 / 轴线点 / 球心 / 圆环中心
+	Radius      float64    // 圆柱半径 / 圆环主半径 / 球半径 / 圆锥参考半径
+	MinorRadius float64    // 圆环小半径（内圆角半径）
+	HalfAngle   float64    // 圆锥半角（弧度）
+	USpan       float64    // 参数 u 跨度（弧度；≈2π 表示整圈）
+	VSpan       float64    // 参数 v 跨度（圆柱=轴向高度 mm；圆环=管截面角跨度 rad）
+	BMin        [3]float64
+	BMax        [3]float64
+	Area        float64
 }
 
 // CNCSharpEdge 是两相邻平面构成的凹棱（加工内尖角候选）。
+// Through 由相邻面的朝向判定：两面均近似竖直 → 通尖角边；含水平面 → 盲尖角边。
 type CNCSharpEdge struct {
 	P0       [3]float64
 	P1       [3]float64
-	AngleDeg float64 // 两平面法向夹角（度），越小越尖
+	AngleDeg float64
+	Through  bool
 }
 
-// StepCNCFeatures 是 CNC 制造分析从 STEP B-Rep 中提取的几何特征。
+// CNCVoid 是实体分类器网格采样发现的封闭内腔（外部空气不可达的 TopAbs_OUT 连通块）。
+type CNCVoid struct {
+	Center [3]float64
+	Size   [3]float64
+	Cells  int
+}
+
+// StepCNCFeatures 是 CNC 制造分析从 STEP B-Rep 中提取的全部几何事实。
 type StepCNCFeatures struct {
 	Min          [3]float64
 	Max          [3]float64
 	IsAssembly   bool
 	SolidCount   int
+	ShellCount   int
 	FaceCount    int
 	EdgeCount    int
-	Cylinders    []CNCCylinder
+	Faces        []CNCFace
 	SharpCorners []CNCSharpEdge
+	Voids        []CNCVoid
 }
 
 // ExtractStepCNCFeatures 调用 OCCT 读取 STEP 单零件的 B-Rep 特征。
@@ -557,15 +603,8 @@ func ExtractStepCNCFeatures(inPath string) (*StepCNCFeatures, error) {
 	cin := C.CString(inPath)
 	defer C.free(unsafe.Pointer(cin))
 	var errBuf [512]C.char
-	var outMin, outMax [3]C.double
-	var isAssembly, solidCount, faceCount, edgeCount C.int
-	var cylPtr, sharpPtr unsafe.Pointer
-	var cylCount, sharpCount C.int
-	rc := C.occt_cnc_extract(cin, &errBuf[0], C.int(len(errBuf)),
-		&outMin[0], &outMax[0],
-		&isAssembly, &solidCount, &faceCount, &edgeCount,
-		&cylPtr, &cylCount, &sharpPtr, &sharpCount)
-	if rc != 0 {
+	handle := C.occt_cnc_extract(cin, &errBuf[0], C.int(len(errBuf)))
+	if handle == nil {
 		detail := C.GoString(&errBuf[0])
 		switch detail {
 		case "E_CNC_TRANSFER":
@@ -579,9 +618,16 @@ func ExtractStepCNCFeatures(inPath string) (*StepCNCFeatures, error) {
 				"请用原建模软件重新导出 STEP（AP203 / AP214），再重试。")
 		}
 	}
+	defer C.occt_cnc_free(handle)
+
+	var outMin, outMax [3]C.double
+	var isAssembly, solidCount, faceCount, edgeCount, shellCount C.int
+	C.occt_cnc_summary(handle, &outMin[0], &outMax[0],
+		&isAssembly, &solidCount, &faceCount, &edgeCount, &shellCount)
 	out := &StepCNCFeatures{
 		IsAssembly: isAssembly != 0,
 		SolidCount: int(solidCount),
+		ShellCount: int(shellCount),
 		FaceCount:  int(faceCount),
 		EdgeCount:  int(edgeCount),
 	}
@@ -589,34 +635,61 @@ func ExtractStepCNCFeatures(inPath string) (*StepCNCFeatures, error) {
 		out.Min[i] = float64(outMin[i])
 		out.Max[i] = float64(outMax[i])
 	}
-	if cylPtr != nil && cylCount > 0 {
-		raw := unsafe.Slice((*C.CncCylinder)(cylPtr), int(cylCount))
-		out.Cylinders = make([]CNCCylinder, 0, len(raw))
-		for _, c := range raw {
-			out.Cylinders = append(out.Cylinders, CNCCylinder{
-				Center: [3]float64{float64(c.cx), float64(c.cy), float64(c.cz)},
-				Dir:    [3]float64{float64(c.dx), float64(c.dy), float64(c.dz)},
-				Radius: float64(c.radius),
-				Height: float64(c.height),
-			})
+	// 装配体无需继续读取数组（C 侧已提前返回）；Go 侧直接返回结果供上层提示。
+	if out.IsAssembly {
+		return out, nil
+	}
+
+	var faceCountC, sharpCountC, voidCountC C.int
+	fp := C.occt_cnc_faces(handle, &faceCountC)
+	if fp != nil && faceCountC > 0 {
+		raw := unsafe.Slice(fp, int(faceCountC))
+		out.Faces = make([]CNCFace, 0, len(raw))
+		for _, f := range raw {
+			cf := CNCFace{
+				Type:        int(f._type),
+				Concave:     f.concave != 0,
+				Radius:      float64(f.radius),
+				MinorRadius: float64(f.minorRadius),
+				HalfAngle:   float64(f.halfAngle),
+				USpan:       float64(f.uSpan),
+				VSpan:       float64(f.vSpan),
+				Area:        float64(f.area),
+			}
+			for k := 0; k < 3; k++ {
+				cf.Normal[k] = float64(f.normal[k])
+				cf.Origin[k] = float64(f.origin[k])
+				cf.BMin[k] = float64(f.bmin[k])
+				cf.BMax[k] = float64(f.bmax[k])
+			}
+			out.Faces = append(out.Faces, cf)
 		}
 	}
-	if sharpPtr != nil && sharpCount > 0 {
-		raw := unsafe.Slice((*C.CncSharpEdge)(sharpPtr), int(sharpCount))
+	sp := C.occt_cnc_sharps(handle, &sharpCountC)
+	if sp != nil && sharpCountC > 0 {
+		raw := unsafe.Slice(sp, int(sharpCountC))
 		out.SharpCorners = make([]CNCSharpEdge, 0, len(raw))
 		for _, e := range raw {
 			out.SharpCorners = append(out.SharpCorners, CNCSharpEdge{
 				P0:       [3]float64{float64(e.x0), float64(e.y0), float64(e.z0)},
 				P1:       [3]float64{float64(e.x1), float64(e.y1), float64(e.z1)},
 				AngleDeg: float64(e.angleDeg),
+				Through:  e.through != 0,
 			})
 		}
 	}
-	if cylPtr != nil {
-		C.occt_cnc_free_cyls(cylPtr)
-	}
-	if sharpPtr != nil {
-		C.occt_cnc_free_sharps(sharpPtr)
+	vp := C.occt_cnc_voids(handle, &voidCountC)
+	if vp != nil && voidCountC > 0 {
+		raw := unsafe.Slice(vp, int(voidCountC))
+		out.Voids = make([]CNCVoid, 0, len(raw))
+		for _, v := range raw {
+			cv := CNCVoid{Cells: int(v.cells)}
+			for k := 0; k < 3; k++ {
+				cv.Center[k] = float64(v.center[k])
+				cv.Size[k] = float64(v.size[k])
+			}
+			out.Voids = append(out.Voids, cv)
+		}
 	}
 	return out, nil
 }
