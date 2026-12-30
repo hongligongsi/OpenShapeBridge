@@ -26,7 +26,8 @@ go-backend/
 │   ├── mesh_step.go             网格类格式（STL / OBJ / PLY / GLB / GLTF）→ STEP 公共写出与校验
 │   ├── split.go                 装配体拆分：STEP 结构树（XCAF）→ 零件 .stp；3MF/OBJ/STL 连通壳体 → 零件 .stl
 │   ├── printrisk.go             打印风险分析：BVH 射线壁厚检测、低/中/高风险分级、薄壁区域聚类、OSBRISK1 风险网格
-│   ├── cnc.go                   CNC 制造分析：STEP B-Rep 特征（孔壁/凹棱尖角）→ 尺寸/孔位/尖角/深腔检查、修改建议、OSBRISK1 问题着色网格
+│   ├── cnc.go                   CNC 制造分析：19 项检查（尺寸/R角/深腔槽孔/圆角/窄槽/薄壁/尖角边/倒扣/螺纹/Logo/STL网格/相同特征/内部结构）与 OSBRISK1 着色
+│   ├── cnc_rules.go             CNC 特征组合：面级 B-Rep → 孔/圆角/槽/薄壁/螺纹/Logo/倒扣
 │   ├── three_mf.go              内置 3MF 几何解析（ZIP + XML、组件/实例变换、单位换算）
 │   ├── stepwriter.go            焊点量化、边拓扑、封闭判定、流式 STEP AP214 写出
 │   ├── stepverify.go            STEP 结构回读校验与 SHA-256

@@ -246,7 +246,8 @@ OpenShapeBridge/
 | `split.go` | **核心** | 装配体拆分引擎：STEP 走 XCAF 结构树（`OpenStepAssembly`）逐零件导出 STEP AP214；3MF / OBJ / STL 走焊点 + 共享边并查集拆连通壳体并输出二进制 STL；由 `--worker` 的 `Operation=split` 调用。 |
 | `three_mf.go` | **核心** | 内置 3MF 几何读取：ZIP + `3D/3dmodel.model` XML，支持对象网格、组件与 build item 的 4×3 变换、单位换算，展平为毫米制三角面供拆分使用。 |
 | `printrisk.go` | **核心** | 打印风险分析引擎（Go）：STEP/STL/3MF/OBJ 读取 → 焊点拓扑 → BVH 射线壁厚检测（最多 4 协程）→ 低/中/高风险分级 → 薄壁区域并查集聚类与壁厚直方图 → `OSBRISK1` 风险着色网格写出。 |
-| `cnc.go` | **核心** | CNC 制造分析引擎（Go + OCCT）：STEP 单零件 B-Rep 特征提取（`ExtractStepCNCFeatures`：圆柱孔壁/平面凹棱/包围盒，装配体拒绝）→ 尺寸 / 孔位 / 尖角 / 深腔检查与修改建议 → 问题着色 `OSBRISK1` 网格（0 正常 / 1 中 / 2 高）；由 `--worker` 的 `Operation=cnc-analysis` 调用。 |
+| `cnc.go` | **核心** | CNC 制造分析引擎（Go + OCCT）：调用 `ExtractStepCNCFeatures` 获取面级 B-Rep 描述/凹棱/封闭内腔（装配体拒绝），按 `cnc_rules.go` 组合孔/圆角/槽/薄壁/螺纹/Logo/倒扣特征，执行 19 项检查并输出问题清单、修改建议与 `OSBRISK1` 问题着色网格（0 正常 / 1 中 / 2 高）；由 `--worker` 的 `Operation=cnc-analysis` 调用。 |
+| `cnc_rules.go` | 核心 | CNC 特征组合层：整圈凹圆柱聚合为孔、凹圆环与局部凹圆柱识别内/底部 R 角、平行相对面识别槽与薄壁、朝下凹面/周期牙型/浅小自由曲面启发式识别倒扣/螺纹/Logo；只做几何推导，不判风险等级。 |
 | `stepwriter.go` | **核心** | `WriteFacetedStep()`：自研的流式 STEP AP214 写出器。焊点、重建边拓扑、判定封闭流形，写出 `MANIFOLD_SOLID_BREP`（封闭）或 `OPEN_SHELL`（开放）。实数格式化刻意避免 `-0.0` 与科学计数法（部分 CAD 软件不认）。 |
 | `coplanar.go` | **核心** | 共面三角面合并：法向夹角与顶点平面距离在容差内的相邻三角形合并成一个平面片，大幅减小 STEP 体积与写出耗时（实测 342,250 面：246.9 MB → 68.3 MB）。容差可用 `CX_COPLANAR_COS` / `CX_COPLANAR_DIST_RATIO` 调，`CX_COPLANAR_MERGE=0` 关闭。 |
 | `stepverify.go` | **核心** | `VerifyStepFile()`：流式校验写出的 STEP——头尾标记、`ADVANCED_FACE` 数量、实体 / 壳体表达类型；`SHA256File()` 算指纹。 |
