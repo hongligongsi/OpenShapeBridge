@@ -134,7 +134,7 @@ func buildControlMapping() []map[string]any {
 		{"id": "A.5 / 数据最小化", "title": "只保留完成任务所需的最少数据",
 			"detail": "转换成功后立即删除输入副本；输出与未完成任务的输入最多保留 24 小时，之后自动清除。", "implemented": true},
 		{"id": "A.8 / 资产管理", "title": "模型内容不进入日志与遥测",
-			"detail": "转换记录只保存文件名、大小、哈希与状态等元数据；不记录几何内容，也不上报任何使用数据。", "implemented": true},
+			"detail": "任务工作记录只保存文件名、大小、哈希与状态等元数据；不记录几何内容，也不上报任何使用数据。", "implemented": true},
 		{"id": "A.8 / 访问控制", "title": "仅本机回环可访问",
 			"detail": "服务只绑定 127.0.0.1，并校验 Host 请求头，阻断 DNS 重绑定与局域网访问；不启用 CORS。", "implemented": true},
 		{"id": "A.8 / 传输保护", "title": "数据不经过网络传输",
@@ -142,7 +142,7 @@ func buildControlMapping() []map[string]any {
 		{"id": "A.8 / 恶意软件防护", "title": "每个任务独立进程与超时终止",
 			"detail": "解析在受限的子进程中执行，单任务超时会被强制终止，不会波及其他文件或主服务。", "implemented": true},
 		{"id": "A.5 / 隐私权利响应", "title": "一键彻底清除本机数据",
-			"detail": "“隐私与安全”页提供立即清除入口，删除全部输入、输出、临时文件与历史记录，无需等待保留期。", "implemented": true},
+			"detail": "“隐私与安全”页提供立即清除入口，删除全部输入、输出、临时文件与任务工作记录，无需等待保留期。", "implemented": true},
 		{"id": "PIMS / 组织治理", "title": "认证审核所需的管理体系材料",
 			"detail": "适用范围声明、风险评估、内部审核、管理评审与纠正措施等属于运营组织的管理责任，需在认证审核前另行准备（软件本身不构成认证）。", "implemented": false},
 	}
@@ -175,7 +175,7 @@ func BuildPosture(port int, data any) map[string]any {
 		{"id": "retention", "title": "自动保留策略：" + formatHours(retention) + " 小时",
 			"detail": "到期自动删除输入副本与输出文件；记录仅保留不含模型内容的元数据。", "ok": true},
 		{"id": "wipe", "title": "一键清除本机数据",
-			"detail": "无需等待保留期，可立即删除全部上传、输出、临时文件与历史记录。", "ok": true},
+			"detail": "无需等待保留期，可立即删除全部上传、输出、临时文件与任务工作记录。", "ok": true},
 	}
 	return map[string]any{
 		"generatedAt": time.Now().UTC().Format(time.RFC3339),

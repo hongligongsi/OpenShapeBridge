@@ -15,8 +15,8 @@ import type { FormatKey } from '../types';
 export interface ViewerSource {
   name: string;
   formatKey: FormatKey;
-  /** raw = 原始文件；stl-preview = 后端 STL 网格；dxf-preview = 后端 DXF 图纸。 */
-  sourceKind: 'raw' | 'stl-preview' | 'dxf-preview';
+  /** raw = 原始文件；stl-preview = 后端 STL 网格；dxf-preview = 后端 DXF 图纸；risk-mesh = 打印风险着色；cnc-mesh = CNC 问题位置着色（同为 OSBRISK1，色板不同）。 */
+  sourceKind: 'raw' | 'stl-preview' | 'dxf-preview' | 'risk-mesh' | 'cnc-mesh';
   data: ArrayBuffer | string;
   /** 后端给出的解码引擎名称（仅预览格式有）。 */
   engine?: string;
@@ -52,6 +52,49 @@ interface StageProps {
 /** 把 ViewerSource 解析成 Three.js 可渲染的对象；不支持或语法错误时抛出中文错误。 */
 async function parseThreeSource(source: ViewerSource): Promise<{ object: THREE.Object3D; triangles: number; vertices: number }> {
   const buffer = typeof source.data === 'string' ? new TextEncoder().encode(source.data).buffer : source.data;
+  // 着色网格（打印风险 / CNC 制造分析共用 OSBRISK1 格式）：
+  // 8B 魔数 + uint32 面数 + float32 坐标(面数×9) + uint8 等级(0/1/2)。
+  if (source.sourceKind === 'risk-mesh' || source.sourceKind === 'cnc-mesh') {
+    if (buffer.byteLength < 12) throw new Error('着色网格数据不完整');
+    const magic = new TextDecoder().decode(new Uint8Array(buffer, 0, 8));
+    if (magic !== 'OSBRISK1') throw new Error('着色网格格式无效');
+    const view = new DataView(buffer);
+    const count = view.getUint32(8, true);
+    const levelOffset = 12 + count * 36;
+    if (count <= 0) throw new Error('模型中没有可显示的三角面');
+    if (buffer.byteLength < levelOffset + count) throw new Error('着色网格数据不完整');
+    const positions = new Float32Array(buffer, 12, count * 9);
+    const levels = new Uint8Array(buffer, levelOffset, count);
+    const colors = new Float32Array(count * 9);
+    // 打印风险：低风险绿、中风险橙、高风险红；
+    // CNC 制造分析：正常金属灰蓝、中风险橙、高风险红（与界面图例一致）。
+    const palette: [number, number, number][] = source.sourceKind === 'cnc-mesh'
+      ? [
+          [0.55, 0.63, 0.72],
+          [0.96, 0.62, 0.18],
+          [0.9, 0.24, 0.28],
+        ]
+      : [
+          [0.16, 0.74, 0.55],
+          [0.96, 0.66, 0.22],
+          [0.9, 0.28, 0.3],
+        ];
+    for (let i = 0; i < count; i++) {
+      const c = palette[levels[i]] || palette[1];
+      for (let k = 0; k < 3; k++) {
+        const idx = (i * 3 + k) * 3;
+        colors[idx] = c[0];
+        colors[idx + 1] = c[1];
+        colors[idx + 2] = c[2];
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.08 });
+    return { object: new THREE.Mesh(geometry, material), triangles: count, vertices: count * 3 };
+  }
   // 后端生成的预览与 STL 原始文件统一交给 STLLoader（它同时支持二进制与 ASCII）。
   if (source.sourceKind === 'stl-preview' || source.formatKey === 'STL') {
     const geometry = new STLLoader().parse(buffer);
@@ -124,7 +167,7 @@ function setWireframe(root: THREE.Object3D, enabled: boolean): void {
 
 /**
  * 三维渲染舞台：使用 Three.js 在本地解析并渲染模型。
- * 与工作台预览弹窗相比，这里额外支持 OBJ / PLY / GLB / GLTF / 3MF 与后端三角化 STL，
+ * 与模型格式转换预览弹窗相比，这里额外支持 OBJ / PLY / GLB / GLTF / 3MF 与后端三角化 STL，
  * 并通过 ref 响应「线框 / 自动旋转 / 适配视图」切换，避免每次点按钮都重新解析大文件。
  */
 function ThreeStage({ source, wireframe, autoRotate, fitSignal, onStats }: Omit<StageProps, 'mode'>) {

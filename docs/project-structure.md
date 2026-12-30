@@ -51,7 +51,7 @@ OpenShapeBridge/
 ├── src/                          【核心】React + TypeScript 前端源码
 │   ├── components/               可复用 UI 组件（徽标、弹窗、预览、格式选择器…）
 │   ├── lib/                      纯函数工具：API 封装、格式化、ZIP 打包
-│   ├── pages/                    三个路由页面：工作台 / 转换记录 / 隐私与安全
+│   ├── pages/                    三个路由页面：模型格式转换 / 任务工作记录 / 隐私与安全
 │   ├── state/                    全局状态（AppContext）：能力表、任务列表、SSE、通知
 │   ├── App.tsx                   应用外壳与路由表
 │   ├── main.tsx                  ReactDOM 挂载入口
@@ -175,7 +175,7 @@ OpenShapeBridge/
 | 文件 | 类别 | 功能 |
 | --- | --- | --- |
 | `main.tsx` | 核心 | `createRoot` 挂载 `<App />` 到 `#root`，引入 `styles.css`。 |
-| `App.tsx` | 核心 | 应用外壳：`<AppProvider>` 包裹 → 左侧 `<Sidebar>` + 右侧 `<Routes>`。三个路由：`/`（工作台）、`/history`（转换记录）、`/privacy`（隐私与安全）。切换路由时回到顶部。能力表加载失败时显示可重试的错误页而不是白屏。 |
+| `App.tsx` | 核心 | 应用外壳：`<AppProvider>` 包裹 → 左侧 `<Sidebar>` + 右侧 `<Routes>`。三个路由：`/`（模型格式转换）、`/history`（任务工作记录）、`/privacy`（隐私与安全）。切换路由时回到顶部。能力表加载失败时显示可重试的错误页而不是白屏。 |
 | `types.ts` | **契约** | 前后端共享的全部数据结构：`Capabilities`、`Job`、`FileRecord`、`JobResult`、`Posture`、`WorkbenchItem`、`RejectedFile`…。**改后端任何接口字段，必须同步改这里**，否则 `tsc --noEmit` 会报错——这正是它存在的意义。 |
 | `styles.css` | 核心 | 全局样式，约 1300 行。定义了一组 CSS 变量作为设计令牌（暖白底色、克制蓝点缀），然后按页面 / 组件分区。响应式断点在文件末尾。 |
 
@@ -183,14 +183,14 @@ OpenShapeBridge/
 
 | 文件 | 类别 | 功能 |
 | --- | --- | --- |
-| `AppContext.tsx` | **核心** | 整个应用唯一的全局状态源。职责：① 首屏加载能力表、任务列表、隐私姿态；② 维护一条 `EventSource('/api/events')` 长连接，把 SSE 的 `hello / queue / job / reset` 四种事件分发到 `jobs` / `queue` / `resetToken`；③ 右下角 toast 通知队列 `notify()`；④ `clearAll()` 一键彻底清除。`connected` 标志断线时工作台会显示「正在重新连接」横幅。 |
+| `AppContext.tsx` | **核心** | 整个应用唯一的全局状态源。职责：① 首屏加载能力表、任务列表、隐私姿态；② 维护一条 `EventSource('/api/events')` 长连接，把 SSE 的 `hello / queue / job / reset` 四种事件分发到 `jobs` / `queue` / `resetToken`；③ 右下角 toast 通知队列 `notify()`；④ `clearAll()` 一键彻底清除。`connected` 标志断线时模型格式转换会显示「正在重新连接」横幅。 |
 
 ### 3.3 `pages/` —— 三个路由页面
 
 | 文件 | 类别 | 功能 | 关键逻辑 |
 | --- | --- | --- | --- |
-| `Workbench.tsx` | **核心** | 转换工作台（主页），最复杂的页面。流程：选文件 / 拖拽 / 文件夹 / 压缩包 → **本机校验**（格式、空文件、大小、重复、数量、STL 面数）→ 大文件确认 → 串行上传 → 创建任务 → SSE 驱动进度 → 预览 / 下载 / 定位 / 重试 / 取消 / 打包 ZIP。 | `resolveView()` 决定每行用哪份状态（SSE 的 job 优先于创建时的 snapshot）；`handleFiles()` 是校验总入口；`retryItem()` 有三条路径（直接重排 / 暂存丢失时自动重传 / 重新上传）；`collectDroppedFiles()` 递归展开拖入的文件夹（限 6 层） |
-| `History.tsx` | 核心 | 转换记录页：全部任务的列表，按状态筛选、按文件名 / 格式搜索、重新下载、定位输出。数据全部来自 `AppContext.jobs`。 | 文案与按钮按每个任务**实际的输出格式**显示（同一列表可能混有 STP / IGES / STL） |
+| `Workbench.tsx` | **核心** | 模型格式转换（主页），最复杂的页面。流程：选文件 / 拖拽 / 文件夹 / 压缩包 → **本机校验**（格式、空文件、大小、重复、数量、STL 面数）→ 大文件确认 → 串行上传 → 创建任务 → SSE 驱动进度 → 预览 / 下载 / 定位 / 重试 / 取消 / 打包 ZIP。 | `resolveView()` 决定每行用哪份状态（SSE 的 job 优先于创建时的 snapshot）；`handleFiles()` 是校验总入口；`retryItem()` 有三条路径（直接重排 / 暂存丢失时自动重传 / 重新上传）；`collectDroppedFiles()` 递归展开拖入的文件夹（限 6 层） |
+| `History.tsx` | 核心 | 任务工作记录页：全部任务的列表，按状态筛选、按文件名 / 格式搜索、重新下载、定位输出。数据全部来自 `AppContext.jobs`。 | 文案与按钮按每个任务**实际的输出格式**显示（同一列表可能混有 STP / IGES / STL） |
 | `Privacy.tsx` | 核心 | 隐私与安全页：读取 `GET /api/security/posture`，展示运行时姿态（绑定地址、CSP、遥测）、策略上限、检查项、认证状态（如实显示「待认证机构签发」）、本地数据占用统计，以及带确认框的「一键彻底清除」。 | — |
 
 ### 3.4 `components/` —— 可复用 UI 组件
@@ -205,7 +205,7 @@ OpenShapeBridge/
 | `FormatBadge.tsx` | 核心 | 彩色格式徽标：每种格式一个固定颜色 + 规范简称（IGES 而不是 IGS）。 |
 | `BrandMark.tsx` | 核心 | 品牌标记：左半三角网格、右半光滑实体的立方体 SVG。 |
 | `MeshToSolidArt.tsx` | 核心 | 首屏主视觉：网格宝石 → 流动箭头 → 光滑方块。纯内联 SVG。 |
-| `Sidebar.tsx` | 核心 | 左侧导航：工作台 / 转换记录 / 隐私与安全 三个入口 + 「本机处理」信任提示。 |
+| `Sidebar.tsx` | 核心 | 左侧导航：模型格式转换 / 任务工作记录 / 隐私与安全 三个入口 + 「本机处理」信任提示。 |
 | `ToastViewport.tsx` | 核心 | 右下角通知浮层，`aria-live` 保证读屏软件可读。 |
 
 ### 3.5 `lib/` —— 纯函数工具
@@ -237,13 +237,19 @@ OpenShapeBridge/
 | 文件 | 类别 | 功能 |
 | --- | --- | --- |
 | `worker.go` | **核心** | 子进程模式的入口 `RunWorkerCLI()` 与任务编排 `RunJob()`。**关键设计**：所有输出格式都先经过「输入 → STEP」这一段（`produceStep`），再由 `convertStepToOutput` 把 STEP 转成目标格式；非 STP 输出会先写 `<输出>.step.tmp` 中间文件。 |
-| `formats.go` | **核心·契约** | 输入格式表 `FORMATS`（10 种）与输出格式表 `OUTPUT_FORMATS`（9 种）。每种输出标 `ready`（内置可写）或 `bridge-required`（需本机授权桥接）。**新增格式从这里开始。** |
+| `formats.go` | **核心·契约** | 输入格式表 `FORMATS` 与输出格式表 `OUTPUT_FORMATS`（9 种）。每种输出标 `ready`（内置可写）或 `bridge-required`（需本机授权桥接）。**新增格式从这里开始。** |
 | `stl.go` | **核心** | `ParseSTL()`：自动识别二进制 / ASCII STL，返回每 9 个 float64 为一个三角面的连续切片；检查面数上限。 |
+| `ply.go` | **核心** | `ParsePLY()`：内置 PLY 解析器（OCCT 7.9 不支持 PLY 读取），支持 ASCII / binary_little_endian / binary_big_endian，按属性名读取 x/y/z，多边形面扇形三角化；点云明确报 `E_PLY_NO_FACE`。 |
+| `mesh_step.go` | **核心** | 网格类格式（STL / OBJ / PLY / GLB / GLTF）转 STEP 的公共收尾 `finishFacetedStep()`：回读校验、告警、OCCT 内核复核与结果组装；`produceSTLStep()`、`produceMeshStep()` 是各格式前半段。 |
+| `split.go` | **核心** | 装配体拆分引擎：STEP 走 XCAF 结构树（`OpenStepAssembly`）逐零件导出 STEP AP214；3MF / OBJ / STL 走焊点 + 共享边并查集拆连通壳体并输出二进制 STL；由 `--worker` 的 `Operation=split` 调用。 |
+| `three_mf.go` | **核心** | 内置 3MF 几何读取：ZIP + `3D/3dmodel.model` XML，支持对象网格、组件与 build item 的 4×3 变换、单位换算，展平为毫米制三角面供拆分使用。 |
+| `printrisk.go` | **核心** | 打印风险分析引擎（Go）：STEP/STL/3MF/OBJ 读取 → 焊点拓扑 → BVH 射线壁厚检测（最多 4 协程）→ 低/中/高风险分级 → 薄壁区域并查集聚类与壁厚直方图 → `OSBRISK1` 风险着色网格写出。 |
+| `cnc.go` | **核心** | CNC 制造分析引擎（Go + OCCT）：STEP 单零件 B-Rep 特征提取（`ExtractStepCNCFeatures`：圆柱孔壁/平面凹棱/包围盒，装配体拒绝）→ 尺寸 / 孔位 / 尖角 / 深腔检查与修改建议 → 问题着色 `OSBRISK1` 网格（0 正常 / 1 中 / 2 高）；由 `--worker` 的 `Operation=cnc-analysis` 调用。 |
 | `stepwriter.go` | **核心** | `WriteFacetedStep()`：自研的流式 STEP AP214 写出器。焊点、重建边拓扑、判定封闭流形，写出 `MANIFOLD_SOLID_BREP`（封闭）或 `OPEN_SHELL`（开放）。实数格式化刻意避免 `-0.0` 与科学计数法（部分 CAD 软件不认）。 |
 | `coplanar.go` | **核心** | 共面三角面合并：法向夹角与顶点平面距离在容差内的相邻三角形合并成一个平面片，大幅减小 STEP 体积与写出耗时（实测 342,250 面：246.9 MB → 68.3 MB）。容差可用 `CX_COPLANAR_COS` / `CX_COPLANAR_DIST_RATIO` 调，`CX_COPLANAR_MERGE=0` 关闭。 |
 | `stepverify.go` | **核心** | `VerifyStepFile()`：流式校验写出的 STEP——头尾标记、`ADVANCED_FACE` 数量、实体 / 壳体表达类型；`SHA256File()` 算指纹。 |
-| `occt.go` | **核心·依赖** | CGO 绑定层（Go 侧声明）：`ConvertIGESToStep`、`ConvertStepToStep`、`OcctExportFromStep`（写出 STL / IGES / WRL / DXF）、`OcctVerifyStep`（用 OpenCascade 独立回读校验）。编译需要 OpenCascade 头文件与导入库。 |
-| `occt_bridge.cpp` | **核心·依赖** | CGO 绑定层（C++ 侧实现）：直接调用 OCCT 的 `IGESControl_Reader`、`STEPControl_Writer` 等。 |
+| `occt.go` | **核心·依赖** | CGO 绑定层（Go 侧声明）：`ConvertIGESToStep`、`ConvertStepToStep`、`OcctExportFromStep`（写出 STL / IGES / WRL / DXF）、`OcctVerifySolid`（用 OpenCascade 独立回读校验）、`OcctMeshToFacetedStep`（OBJ / GLB / GLTF 网格读取并转 STEP）、`OpenStepAssembly`（STEP 装配体按 XCAF 结构树逐件导出）。编译需要 OpenCascade 头文件与导入库。 |
+| `occt_bridge.cpp` | **核心·依赖** | CGO 绑定层（C++ 侧实现）：直接调用 OCCT 的 `IGESControl_Reader`、`STEPControl_Writer` 等；`occt_mesh_to_triangles` 用 `RWObj_CafReader` / `RWGltf_CafReader` 提取 OBJ / GLB / GLTF 的三角面；`occt_split_step_*` 用 `STEPCAFControl_Reader` + XCAF 结构树收集叶子零件并应用实例位置。 |
 | `units.go` | 配置 | STL 源坐标单位 → 毫米的换算系数（mm / cm / m / in）。STL 本身不带单位，由用户声明。 |
 | `bridge.go` | **核心** | 本机桥接引擎：`ResolveBridge()` 读环境变量判断是否配置了 CrossManager Advanced CLI 或自定义命令；`RunBridgeConversion()` 在独立的短路径临时目录里调用它。命令不经过 shell，防注入。 |
 | `errors.go` | **契约** | `ConversionError`（code / message / hint / status）与错误码提示表 `ERROR_HINTS`。`ToPublicError()` 把任意 Go 错误归一化成可安全返回前端的结构（意外错误不会泄漏原始文本）。 |
@@ -255,12 +261,18 @@ OpenShapeBridge/
 | --- | --- | --- |
 | `app.go` | **核心** | HTTP 容器与全部路由。`Handler()` 是全局安全中间件：**Host 白名单**（只放行 127.0.0.1 / localhost / ::1，防 DNS 重绑定）+ 一组安全响应头（严格 CSP、nosniff、frame-ancestors none、Permissions-Policy…）。各 `handle*` 方法对应 README 的 API 表。`streamUpload()` 流式接收请求体，边读边算 SHA-256 并做 200 MB 硬限制。`handleEvents()` 是 SSE 端点（hello → 事件流 → 20s 心跳）。`handleStatic()` 托管前端并做 SPA 回落。`broadcast()` 对消费过慢的客户端丢最旧事件而不阻塞队列。 |
 | `manager.go` | **核心** | 任务管理器——整个系统的调度心脏。数据流：`files`（暂存）→ `CreateJobs` → `queue` → `pumpLocked` → `startLocked` → `runWorker`（子进程）→ `finishJob / failJobLocked / CancelJob`。串行设计保证最多一个 `active` 任务。负责：历史持久化到 `history.json`（先写 `.tmp` 再 rename）、保留期清理 `cleanupExpired`（每小时）、启动恢复 `loadHistory`（未完成任务标 `E_INTERRUPTED`）、`ClearAll` 一键清除。文件头部有完整的锁约定与生命周期说明。 |
+| `split.go` | **核心** | 装配体拆分子系统：`SplitManager` 单并发队列、任务元数据持久化（`splits/<id>/meta.json`）、保留期清理与取消；通过 `--worker`（`Operation=split`）子进程执行拆分；提供 `/api/split` 创建 / 查询 / 取消 / 逐件下载 / 逐件预览（STEP 零件用 `--preview` 子进程按需三角化）。 |
+| `printrisk.go` | **核心** | 打印风险分析子系统：`PrintRiskManager` 单并发队列、结果持久化（`risks/<id>/meta.json` + `riskmesh.bin`）、保留期清理与最近记录；提供 `/api/print-risk` 创建 / 查询 / 列表 / 取消 / 风险网格 / HTML 报告（自包含可打印报告模板）。 |
+| `cnc.go` | **核心** | CNC 制造分析子系统：`CNCManager` 单并发队列、结果持久化（`cnc/<id>/meta.json` + `cncmesh.bin`）、保留期清理与最近记录；提供 `/api/cnc-analysis` 创建 / 查询 / 列表 / 取消 / 问题着色网格 / HTML 报告（含检查汇总、问题位置与修改建议）。 |
 | `archive.go` | **核心** | `ExtractArchive()`：解包 ZIP / RAR / 7Z，逐条目校验（路径穿越、加密、嵌套、数量、总字节防炸弹），解出的模型登记为普通上传文件。**ZIP 用 Go 标准库 `archive/zip`，无需外部组件；RAR / 7Z 需要 7-Zip 的 `7za.exe`**，查找顺序：`CX_7ZA_CMD` → exe 同目录（`7za.exe` / `7zz.exe` / `tools/`）→ 工作目录的 `tools/` 或 `node_modules/7zip-bin/win/x64/` → `PATH`。找不到时报 `E_ARCHIVE_ENGINE` 并明确提示，ZIP 不受影响。 |
 | `security.go` | **核心·合规** | 读取认证登记（`compliance/certificate.json` 优先，否则用内嵌默认值），构建 `Posture`——隐私页展示的全部检查项与控制项都在这里定义。 |
 | `webassets.go` | **核心** | `//go:embed all:webdist`：把前端构建产物嵌进二进制。`buildWebFS()` 优先用磁盘上的 `dist/`（开发模式改前端不用重编译），找不到才用内嵌的。 |
 | `certificate.json` | 合规 | 内嵌的认证登记默认副本（`not_certified`）。**外层 `compliance/certificate.json` 优先**，这样更新证书状态不需要重新编译。 |
 | `webdist/` | **产物·已入库** | 前端构建产物的副本，由 `scripts/build-go.ps1` 从 `dist/` 同步而来。**这是唯一被 git 追踪的构建产物**——因为 `go build` 需要它存在才能编译。改了前端必须 `npm run build:go` 同步并一起提交，否则仓库里的 Go 源码嵌入的是旧页面。 |
 | `api_test.go` | 测试 | HTTP 接口回归（Go 版）：上传限额、STL / IGES / STEP 转换、桥接、单位换算、取消、压缩包、彻底清除。通过 `CX_WORKER_BIN` 指向已编译的 exe 做子进程转换，**所以要先 `build:go`**。 |
+| `split_api_test.go` | 测试 | 装配体拆分接口端到端：上传 STEP 装配体 → 创建 → 轮询完成 → 逐件下载 / 预览；不支持格式返回 `E_SPLIT_UNSUPPORTED`。 |
+| `printrisk_api_test.go` | 测试 | 打印风险分析接口端到端：上传 OBJ → 创建 → 轮询完成 → 风险网格 / 最近记录 / HTML 报告；PLY 返回 `E_PRINT_RISK_UNSUPPORTED`。 |
+| `cnc_api_test.go` | 测试 | CNC 制造分析接口端到端：上传单零件 STEP → 创建 → 轮询完成 → 问题与建议 / 着色网格 / 最近记录 / HTML 报告；OBJ 返回 `E_CNC_UNSUPPORTED`；装配体返回 `E_CNC_ASSEMBLY_UNSUPPORTED`。 |
 | `manager_test.go` | 测试 | Manager 级回归：失败 / 取消时清理临时文件、tmp 目录按保留期过期、暂存文件缺失时返回 410。不依赖子进程。 |
 
 ### 4.4 `internal/config/config.go` —— 配置中心
@@ -382,7 +394,7 @@ OpenShapeBridge/
 | --- | --- | --- | --- |
 | `public/` | 资源 | Vite 原样复制到 `dist/` 根的静态文件。 | — |
 | `public/favicon.svg` | 资源 | 站点图标。 | — |
-| `public/samples/spur_gear.stl` | 资源 | 内置示例：18 齿直齿轮，576 面，封闭流形。工作台「试试：直齿轮 STL」按钮加载它。 | 由 `npm run samples` 生成 |
+| `public/samples/spur_gear.stl` | 资源 | 内置示例：18 齿直齿轮，576 面，封闭流形。模型格式转换「试试：直齿轮 STL」按钮加载它。 | 由 `npm run samples` 生成 |
 | `public/samples/mounting_block.igs` | 资源 | 内置示例：6 面安装块 IGES。「试试：安装块 IGES」按钮加载它。 | 与 `tests/fixtures/` 中是同一文件 |
 | `dist/` | **产物·不入库** | Vite 构建输出：`index.html` + `assets/index-<hash>.js` + `assets/index-<hash>.css` + `assets/PreviewSheet-<hash>.js`（懒加载块）+ `public/` 的副本。 | `npm run build` 生成；`build:go` 会把它同步到 `webdist/` |
 | `go-backend/internal/server/webdist/` | **产物·已入库** | `dist/` 的副本，`go:embed` 的目标。 | **改前端后必须同步并提交**，见 §12.4 |
@@ -431,7 +443,7 @@ OpenShapeBridge/
 | 转换编排 | `go-backend/internal/engine/worker.go` | 决定一条任务走哪条引擎路径 |
 | STL → STEP | `go-backend/internal/engine/stepwriter.go`、`coplanar.go`、`stl.go` | 产品核心能力 |
 | 格式表 | `go-backend/internal/engine/formats.go` | 前端渲染与后端校验的唯一来源 |
-| 工作台页面 | `src/pages/Workbench.tsx` | 绝大部分用户交互 |
+| 模型格式转换页面 | `src/pages/Workbench.tsx` | 绝大部分用户交互 |
 | 全局状态 | `src/state/AppContext.tsx` | SSE 分发与任务列表 |
 | 接口契约 | `src/types.ts`、`src/lib/api.ts`、`go-backend/internal/engine/errors.go` | 前后端正确协作的保证 |
 
@@ -457,16 +469,16 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 - `engine` 不依赖 `server`；`server` 依赖 `engine` 与 `config`。单向，不循环。
 - 前端只通过 `api.ts` 与后端通信，页面组件不直接 `fetch`。
 - `server/`（Node）与 `go-backend/` 之间**没有代码级依赖**，只有契约级对应。
-- 第三方运行时依赖只有两类：OpenCascade DLL（Go 版）/ opencascade.js WASM（Node 版）；以及 `7zip-bin` 的 `7za`（解 RAR / 7Z）。
+- 第三方运行时依赖只有两类：OpenCascade DLL（Go 版）/ opencascade.js WASM（Node 版）；以及 `7zip-bin` 的 `7za`（解 RAR / 7Z）。IfcOpenShell、Boost 与 openNURBS 为编译期静态链接，不产生额外运行库（但 OCCT 的 DE 网格读取器会把 `libTKDEOBJ.dll` / `libTKDEGLTF.dll` 等模块带入 dist)。
 
 ### 10.3 扩展点：新增一种格式要改哪里
 
-以新增输入格式 `OBJ` 为例（需求 §17.1 列出但尚未实现）：
+以新增输入格式 `3MF` 为例（当前仅查看，尚未支持转换）：
 
 1. `go-backend/internal/engine/formats.go`：在 `FORMATS` 加一项（`Key / Label / Exts / Builtin`）。
-2. 实现 `engine/obj.go`（解析）并在 `worker.go` 的 `produceStep` 加一个 `case`。
+2. 实现解析器（如 `engine/three_mf.go`）并在 `worker.go` 的 `produceStep` 加一个 `case`（网格类可复用 `mesh_step.go` 的 `finishFacetedStep`）。
 3. `go-backend/internal/server/app.go` 的 `handleCapabilities`：`engines` 列表加一行（可选）。
-4. `src/types.ts`：`FormatKey` 联合类型加 `'OBJ'`；`src/pages/Workbench.tsx` 的 `FORMAT_SUMMARY_ORDER` 加 `'OBJ'`。
+4. `src/types.ts`：`FormatKey` 联合类型加 `'3MF'`；`src/pages/Workbench.tsx` 的 `FORMAT_SUMMARY_ORDER` 加 `'3MF'`。
 5. `server/formats.mjs`：同步（如果希望 Node 版也能识别并明确报「需桥接」）。
 6. 文档：`docs/format-matrix.md`、`README.md` 格式表、`docs/project-structure.md`（本文）。
 7. 测试：`go-backend/internal/server/api_test.go` 加一条流程测试；`tests/fixtures/` 加样本。

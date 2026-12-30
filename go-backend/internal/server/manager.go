@@ -364,7 +364,7 @@ func (m *Manager) CreateJobs(fileIDs []string, unitKey, outputKey string) ([]map
 		rec := m.files[id]
 		if rec == nil {
 			return nil, engine.NewError("E_FILE_NOT_FOUND", "找不到对应的上传文件，可能已转换完成或已过期。", 410,
-				"请重新把源文件拖入工作台。")
+				"请重新把源文件拖入模型格式转换页。")
 		}
 		// 同一个文件已在队列中时直接返回已有任务，避免重复排队。
 		// 这让「连点两次开始转换」得到的是同一个任务，而不是两份相同的工作。
@@ -899,7 +899,7 @@ func outputKeys() []string {
 	return keys
 }
 
-// GetHistory 按展示顺序（最新在前）返回全部任务的公开视图，供 /api/jobs 与「转换记录」页使用。
+// GetHistory 按展示顺序（最新在前）返回全部任务的公开视图，供 /api/jobs 与「任务工作记录」页使用。
 func (m *Manager) GetHistory() []map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -941,7 +941,7 @@ func (m *Manager) GetOutputPath(id string) (string, *JobError) {
 	defer m.mu.Unlock()
 	job := m.jobs[id]
 	if job == nil {
-		return "", &JobError{Code: "E_JOB_NOT_FOUND", Message: "找不到该转换记录。"}
+		return "", &JobError{Code: "E_JOB_NOT_FOUND", Message: "找不到该任务工作记录。"}
 	}
 	if job.Status != "done" || job.OutputFile == "" {
 		code := "E_OUTPUT_NOT_READY"

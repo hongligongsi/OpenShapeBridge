@@ -22,13 +22,19 @@ go-backend/
 ├── internal/config/             上限常量、环境变量与数据目录（与 server/config.mjs 对齐）
 ├── internal/engine/
 │   ├── stl.go                   ASCII / 二进制 STL 解析与单位换算
+│   ├── ply.go                   内置 PLY 解析（ASCII / binary_little_endian / binary_big_endian）
+│   ├── mesh_step.go             网格类格式（STL / OBJ / PLY / GLB / GLTF）→ STEP 公共写出与校验
+│   ├── split.go                 装配体拆分：STEP 结构树（XCAF）→ 零件 .stp；3MF/OBJ/STL 连通壳体 → 零件 .stl
+│   ├── printrisk.go             打印风险分析：BVH 射线壁厚检测、低/中/高风险分级、薄壁区域聚类、OSBRISK1 风险网格
+│   ├── cnc.go                   CNC 制造分析：STEP B-Rep 特征（孔壁/凹棱尖角）→ 尺寸/孔位/尖角/深腔检查、修改建议、OSBRISK1 问题着色网格
+│   ├── three_mf.go              内置 3MF 几何解析（ZIP + XML、组件/实例变换、单位换算）
 │   ├── stepwriter.go            焊点量化、边拓扑、封闭判定、流式 STEP AP214 写出
 │   ├── stepverify.go            STEP 结构回读校验与 SHA-256
 │   ├── units.go                 毫米 / 厘米 / 米 / 英寸换算
 │   ├── formats.go               格式矩阵（与前端约定一致）
 │   ├── bridge.go                原生 CAD 外部桥接命令（CX_BRIDGE_CMD / CrossManager）
 │   ├── worker.go                子进程任务协议（stdin JSON 作业 → stdout JSON 进度/结果）
-│   ├── occt.go + occt_bridge.cpp  CGO 封装：IGES→STEP、STEP 回读校验
+│   ├── occt.go + occt_bridge.cpp  CGO 封装：IGES/STEP 转换、OBJ/GLB/GLTF 网格读取、STEP 回读校验、CNC B-Rep 特征提取
 │   └── *_test.go                引擎单测（含真实 OCCT 校验）
 ├── internal/server/
 │   ├── app.go                   路由、CSP、Host 白名单、流式上传、下载、定位、SSE

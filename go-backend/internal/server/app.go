@@ -31,7 +31,13 @@ import (
 // 任务状态变化通过 Manager.emit 回调进入 broadcast，再分发给所有 SSE 客户端。
 type App struct {
 	Manager *Manager
-	mux     *http.ServeMux
+	// Split 管理「装配体拆分」任务队列与零件产物（独立于格式转换队列）。
+	Split *SplitManager
+	// PrintRisk 管理「打印风险分析」任务队列、风险网格与报告（独立于格式转换队列）。
+	PrintRisk *PrintRiskManager
+	// CNC 管理「CNC 制造分析」任务队列、问题着色网格与报告（独立于格式转换队列）。
+	CNC *CNCManager
+	mux       *http.ServeMux
 	// webFS 是前端静态资源来源。开发时优先用磁盘上的 dist/（改完前端不用重新编译 Go）；
 	// 找不到时回落到编译期内嵌的 webdist/，这正是发行版单文件的工作方式。
 	webFS   fs.FS
@@ -209,6 +215,21 @@ func NewApp(dataDir string) (*App, error) {
 		return nil, err
 	}
 	app.Manager = manager
+	splitMgr, err := NewSplitManager(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	app.Split = splitMgr
+	riskMgr, err := NewPrintRiskManager(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	app.PrintRisk = riskMgr
+	cncMgr, err := NewCNCManager(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	app.CNC = cncMgr
 	app.webFS = buildWebFS(findDistDir())
 	app.routes()
 	return app, nil
@@ -350,6 +371,26 @@ func (a *App) routes() {
 	m.HandleFunc("GET /api/preview", a.handlePreview)
 	m.HandleFunc("POST /api/archive", a.handleArchive)
 	m.HandleFunc("POST /api/convert", a.handleConvert)
+	// 装配体拆分：创建任务 → 轮询状态 → 逐件下载 / 预览 / 取消。
+	m.HandleFunc("POST /api/split", a.handleSplitCreate)
+	m.HandleFunc("GET /api/split/{id}", a.handleSplitGet)
+	m.HandleFunc("POST /api/split/{id}/cancel", a.handleSplitCancel)
+	m.HandleFunc("GET /api/split/{id}/parts/{partId}/download", a.handleSplitDownload)
+	m.HandleFunc("GET /api/split/{id}/parts/{partId}/preview", a.handleSplitPartPreview)
+	// 打印风险分析：提交 → 轮询结果 → 最近记录 / 取消 / 风险着色网格 / 一键生成报告。
+	m.HandleFunc("POST /api/print-risk", a.handlePrintRiskCreate)
+	m.HandleFunc("GET /api/print-risk", a.handlePrintRiskList)
+	m.HandleFunc("GET /api/print-risk/{id}", a.handlePrintRiskGet)
+	m.HandleFunc("POST /api/print-risk/{id}/cancel", a.handlePrintRiskCancel)
+	m.HandleFunc("GET /api/print-risk/{id}/mesh", a.handlePrintRiskMesh)
+	m.HandleFunc("GET /api/print-risk/{id}/report", a.handlePrintRiskReport)
+	// CNC 制造分析：提交 → 轮询结果 → 最近记录 / 取消 / 问题着色网格 / 一键生成报告。
+	m.HandleFunc("POST /api/cnc-analysis", a.handleCNCCreate)
+	m.HandleFunc("GET /api/cnc-analysis", a.handleCNCList)
+	m.HandleFunc("GET /api/cnc-analysis/{id}", a.handleCNCGet)
+	m.HandleFunc("POST /api/cnc-analysis/{id}/cancel", a.handleCNCCancel)
+	m.HandleFunc("GET /api/cnc-analysis/{id}/mesh", a.handleCNCMesh)
+	m.HandleFunc("GET /api/cnc-analysis/{id}/report", a.handleCNCReport)
 	m.HandleFunc("POST /api/jobs/cancel-all", a.handleCancelAll)
 	m.HandleFunc("POST /api/jobs/{id}/cancel", a.handleCancelJob)
 	m.HandleFunc("GET /api/jobs", a.handleJobs)
@@ -411,6 +452,24 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		"outputFormats": engine.PublicOutputFormats(),
 		"engines":       engines,
 		"bridge":        bridge,
+		"split": map[string]any{
+			"maxFileMB": config.SplitMaxFileMB, "maxFileBytes": config.SplitMaxFileBytes,
+			"formats": []string{"STEP", "3MF", "OBJ", "STL"},
+		},
+		"printRisk": map[string]any{
+			"maxFileMB": config.PrintRiskMaxFileMB, "maxFileBytes": config.PrintRiskMaxFileBytes,
+			"formats":    []string{"STEP", "STL", "3MF", "OBJ"},
+			"thresholds": map[string]float64{"highMM": engine.PrintRiskHighMM, "mediumMM": engine.PrintRiskMediumMM},
+		},
+		"cnc": map[string]any{
+			"maxFileMB": config.CNCMaxFileMB, "maxFileBytes": config.CNCMaxFileBytes,
+			"formats": []string{"STEP"},
+			"note":    "仅支持 STEP / STP 单零件模型，不支持装配体格式",
+			"thresholds": map[string]float64{
+				"envelopeMediumMM": engine.CNCEnvelopeMediumMM, "envelopeHighMM": engine.CNCEnvelopeHighMM,
+				"deepRatioMedium": engine.CNCDeepRatioMedium, "deepRatioHigh": engine.CNCDeepRatioHigh,
+			},
+		},
 	})
 }
 
@@ -519,7 +578,7 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"ok": true, "file": a.Manager.ToPublicFile(rec)})
 }
 
-// handleDeleteFile 移除一个尚未转换的暂存文件（用户从工作台列表点 × 时调用）。
+// handleDeleteFile 移除一个尚未转换的暂存文件（用户从模型格式转换列表点 × 时调用）。
 // 若该文件已有任务在排队或转换中，返回 409 而不是强行删除——否则 worker 会在读文件时突然失败。
 // 想停止一个已入队的任务应当用取消接口，而不是删文件。
 func (a *App) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
@@ -623,7 +682,7 @@ func (a *App) handleJobs(w http.ResponseWriter, r *http.Request) {
 func (a *App) handleJob(w http.ResponseWriter, r *http.Request) {
 	job := a.Manager.GetJob(r.PathValue("id"))
 	if job == nil {
-		writeErrCode(w, 404, "E_JOB_NOT_FOUND", "找不到该转换记录。", "")
+		writeErrCode(w, 404, "E_JOB_NOT_FOUND", "找不到该任务工作记录。", "")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -640,7 +699,7 @@ func (a *App) handleDownload(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	job := a.Manager.GetJob(id)
 	if job == nil {
-		writeErrCode(w, 404, "E_JOB_NOT_FOUND", "找不到该转换记录。", "")
+		writeErrCode(w, 404, "E_JOB_NOT_FOUND", "找不到该任务工作记录。", "")
 		return
 	}
 	path, jerr := a.Manager.GetOutputPath(id)
@@ -772,13 +831,16 @@ func (a *App) handlePosture(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleClear 是隐私页「一键彻底清除」： uploads/ outputs/ tmp/ 全部清空，历史记录归零。
+// handleClear 是隐私页「一键彻底清除」： uploads/ outputs/ tmp/ 全部清空，任务工作记录归零。
 // Manager.ClearAll 会广播 type=reset，所有打开的页面（包括发起请求的那个）都会据此清空本地列表。
 // 这是不可逆操作，前端在调用前会弹确认框。
 func (a *App) handleClear(w http.ResponseWriter, r *http.Request) {
 	a.Manager.ClearAll()
+	a.Split.Clear()
+	a.PrintRisk.Clear()
+	a.CNC.Clear()
 	writeJSON(w, 200, map[string]any{
-		"ok": true, "cleared": true, "message": "本机上传、输出、临时文件与历史记录已全部清除。",
+		"ok": true, "cleared": true, "message": "本机上传、输出、临时文件与任务工作记录已全部清除。",
 	})
 }
 

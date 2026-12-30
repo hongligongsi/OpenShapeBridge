@@ -58,8 +58,10 @@ $env:PATH = "$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
 # IfcFile.h / IfcSchema.h / Argument.h 直接 include <boost/*>，编译 bridge 需要 Boost 头目录。
 # SCHEMA_SEQ 是 boost 预处理器序列（Kernel.h / IfcGeomIterator.h 按它展开 schema 头与注册表），
-# 必须与 build-ifcopenshell.ps1 的 -DSCHEMA_VERSIONS="2x3;4" 严格一致。
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -I$ifcSource -I$boostRoot -DSCHEMA_SEQ=(2x3)(4) -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
+# 必须与 build-ifcopenshell.ps1 的 -DSCHEMA_VERSIONS="2x3;4" 严格一致；
+# HAS_SCHEMA_* 与 CMake 注入的 CXX_DEFINES 对齐，保证条件编译分支一致。
+$ifcSchemaDefines = "-DSCHEMA_SEQ=(2x3)(4) -DHAS_SCHEMA_2x3 -DHAS_SCHEMA_4"
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -I$ifcSource -I$boostRoot $ifcSchemaDefines -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 
 # 排除可视化/测试类模块，只保留数据交换所需的 TK 库（减少链接体积与运行期依赖）
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
@@ -67,21 +69,35 @@ $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |
   ForEach-Object { $_.FullName }) -join " "
 
-# IfcOpenShell（IfcParse / IfcGeom schema-agnostic / 全 schema IfcGeom_ifcX）
-# 与 Boost 静态库一并放进 --start-group：静态库符号按需拉取，组内顺序无关，
+# IfcOpenShell（IfcParse / IfcGeom schema-agnostic / IfcGeom_ifcX）与 Boost 静态库
+# 一并放进 --start-group：静态库符号按需拉取，组内顺序无关，
 # 避免手工排列链接顺序（IfcGeom 依赖 IfcParse 依赖 Boost，互相交叠）。
-$ifcLinkLibs = @("libIfcGeom.a", "libIfcGeom_ifc2x3.a", "libIfcGeom_ifc4.a", "libIfcGeom_ifc4x1.a",
-  "libIfcGeom_ifc4x2.a", "libIfcGeom_ifc4x3.a", "libIfcGeom_ifc4x3_rc1.a", "libIfcGeom_ifc4x3_rc2.a",
-  "libIfcGeom_ifc4x3_rc3.a", "libIfcGeom_ifc4x3_rc4.a", "libIfcGeom_ifc4x3_add1.a", "libIfcGeom_ifc4x3_add2.a",
-  "libIfcParse.a") | ForEach-Object { Join-Path $ifcBuild $_ } | Where-Object { Test-Path -LiteralPath $_ }
-$boostLibs = @("libboost_system-mt-x64.a", "libboost_thread-mt-x64.a", "libboost_program_options-mt-x64.a",
-  "libboost_regex-mt-x64.a", "libboost_date_time-mt-x64.a") |
-  ForEach-Object { Join-Path (Join-Path $boostRoot "stage\lib\simple") $_ } | Where-Object { Test-Path -LiteralPath $_ }
+# 这里用普通 foreach 收集路径，不写「管道 + 嵌套 scriptblock + 反引号引号」：
+# PowerShell 5 解析器在跨行管道、括号嵌套与转义引号叠加时容易报语法错误（原第 79 行问题）。
+$ifcLinkLibs = @()
+foreach ($name in @("libIfcGeom.a", "libIfcGeom_ifc2x3.a", "libIfcGeom_ifc4.a", "libIfcGeom_ifc4x1.a",
+    "libIfcGeom_ifc4x2.a", "libIfcGeom_ifc4x3.a", "libIfcGeom_ifc4x3_rc1.a", "libIfcGeom_ifc4x3_rc2.a",
+    "libIfcGeom_ifc4x3_rc3.a", "libIfcGeom_ifc4x3_rc4.a", "libIfcGeom_ifc4x3_add1.a", "libIfcGeom_ifc4x3_add2.a",
+    "libIfcParse.a")) {
+  $libPath = Join-Path $ifcBuild $name
+  if (Test-Path -LiteralPath $libPath) { $ifcLinkLibs += $libPath }
+}
+$boostSimpleDir = Join-Path $boostRoot "stage\lib\simple"
+$boostLibs = @()
+foreach ($name in @("libboost_system-mt-x64.a", "libboost_thread-mt-x64.a", "libboost_program_options-mt-x64.a",
+    "libboost_regex-mt-x64.a", "libboost_date_time-mt-x64.a")) {
+  $libPath = Join-Path $boostSimpleDir $name
+  if (Test-Path -LiteralPath $libPath) { $boostLibs += $libPath }
+}
 
 # 路径可能含空格，统一加双引号（带空格的路径必须引起来，否则 ld 会拆参数）。
-# 先在字符串外拼好再插值——嵌套 scriptblock + 转义引号会让 PowerShell 解析器出错。
-$ifcQuoted = ($ifcLinkLibs | ForEach-Object { "`"$_`"" }) -join " "
-$boostQuoted = ($boostLibs | ForEach-Object { "`"$_`"" }) -join " "
+# 用普通 foreach + 单引号拼接引号字符，避免在字符串里嵌套 scriptblock 与转义引号。
+$ifcQuotedList = @()
+foreach ($libPath in $ifcLinkLibs) { $ifcQuotedList += ('"' + $libPath + '"') }
+$ifcQuoted = $ifcQuotedList -join " "
+$boostQuotedList = @()
+foreach ($libPath in $boostLibs) { $boostQuotedList += ('"' + $libPath + '"') }
+$boostQuoted = $boostQuotedList -join " "
 
 $env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs $ifcQuoted $boostQuoted -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite -lbcrypt -lwinpthread"
 

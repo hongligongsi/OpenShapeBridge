@@ -96,7 +96,18 @@ if [ -n "${IFCO_ROOT:-}" ] && [ -d "$IFCO_ROOT/src/ifcparse" ]; then
   # 编译 bridge 需要两套头文件：IfcOpenShell（src/ 相对包含）与 Boost（IFC 头里用 shared_ptr/function）。
   [ -d "${BOOST_ROOT:-/nonexistent}/boost" ] || { echo "启用 IfcOpenShell 需要 BOOST_ROOT 指向 Boost 源码根（含 boost/ 头目录）"; exit 1; }
   IFCO_INCS="-I$IFCO_ROOT/src -I$BOOST_ROOT"
+  # 消费方必须带 SCHEMA_SEQ（boost 预处理器序列）与 HAS_SCHEMA_* 宏，与 IfcOpenShell 库的
+  # CMake 构建配置对齐；顺序与 CMakeLists.txt 的 SCHEMA_VERSIONS 展开顺序一致。
   IFCO_DEFINES=""
+  IFCO_SCHEMA_SEQ=""
+  for s in 2x3 4 4x1 4x2 4x3_rc1 4x3_rc2 4x3_rc3 4x3_rc4 4x3 4x3_tc1 4x3_add1 4x3_add2; do
+    if [ -f "$IFCO_BUILD/libIfcGeom_ifc${s}.a" ]; then
+      IFCO_DEFINES="$IFCO_DEFINES -DHAS_SCHEMA_${s}"
+      IFCO_SCHEMA_SEQ="${IFCO_SCHEMA_SEQ}(${s})"
+    fi
+  done
+  [ -n "$IFCO_SCHEMA_SEQ" ] || { echo "IfcOpenShell 构建目录缺少 libIfcGeom_ifc*.a（schema 静态库）"; exit 1; }
+  IFCO_DEFINES="$IFCO_DEFINES -DSCHEMA_SEQ=${IFCO_SCHEMA_SEQ}"
   IFCO_LIBS="$(ls "$IFCO_BUILD"/libIfcParse.a "$IFCO_BUILD"/libIfcGeom*.a)"
   # Boost 静态库：链接时按 IfcOpenShell 依赖放入组内；缺失时仅告警——部分符号可能已由
   # IfcOpenShell 内联化，真正缺符号会在链接期报错，再按报错补库即可。

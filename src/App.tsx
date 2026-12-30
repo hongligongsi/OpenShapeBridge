@@ -9,11 +9,14 @@ import { Workbench } from './pages/Workbench';
 import { Viewer } from './pages/Viewer';
 import { HistoryPage } from './pages/History';
 import { Privacy } from './pages/Privacy';
+import Split from './pages/Split';
+import PrintRisk from './pages/PrintRisk';
+import CNCAnalysis from './pages/CNCAnalysis';
 import { useApp } from './state/AppContext';
 
 /**
  * 路由变化时把页面滚回顶部。
- * 没有它的话，从「转换记录」的长列表底部切到「工作台」，新页面会停在同样的滚动位置，看起来像空白。
+ * 没有它的话，从「任务工作记录」的长列表底部切到「模型格式转换」，新页面会停在同样的滚动位置，看起来像空白。
  */
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -24,10 +27,12 @@ function ScrollToTop() {
 /**
  * 应用外壳：左侧固定导航 + 右侧内容区 + 全局浮层。
  *
- * 四个路由对应四个页面，未知路径重定向到工作台：
- *   /          工作台（主页）：添加文件、转换、下载
+ * 五个路由对应五个页面，未知路径重定向到模型格式转换：
+ *   /          模型格式转换（主页）：添加文件、转换、下载
  *   /viewer    模型查看器：3D 模型 / 2D 图纸本地预览
- *   /history   转换记录：全部任务的列表、筛选、重新下载
+ *   /split     装配体拆分：上传装配体拆出独立零件文件，逐件预览 / 下载
+ *   /print-risk 打印风险分析：薄壁区域着色、壁厚数据与一键生成报告
+ *   /history   任务工作记录：全部任务的列表、筛选、重新下载
  *   /privacy   隐私与安全：运行时姿态、认证状态、一键清除
  *
  * 启动门禁：能力表（caps）到达之前不渲染任何页面，而是显示启动画面或错误页。
@@ -76,6 +81,9 @@ export function App() {
           <Routes>
             <Route path="/" element={<Workbench />} />
             <Route path="/viewer" element={<Viewer />} />
+            <Route path="/split" element={<Split />} />
+            <Route path="/print-risk" element={<PrintRisk />} />
+            <Route path="/cnc-analysis" element={<CNCAnalysis />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="*" element={<Navigate to="/" replace />} />

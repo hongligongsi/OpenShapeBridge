@@ -119,12 +119,12 @@ async function main() {
     page.on('console', (msg) => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
     page.on('pageerror', (error) => consoleErrors.push(`pageerror: ${error.message}`));
 
-    /* 1. 工作台首屏 */
+    /* 1. 模型格式转换首屏 */
     await page.goto(BASE, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.dropzone');
     await page.waitForSelector('.sidebar__trust-meta .live-dot.is-on', { timeout: 8000 });
     const heroTitle = await page.locator('.hero__title').innerText();
-    record('工作台首屏渲染', heroTitle.includes('把三维模型') && heroTitle.includes('格式'), heroTitle.replace(/\s+/g, ' '));
+    record('模型格式转换首屏渲染', heroTitle.includes('把三维模型') && heroTitle.includes('格式'), heroTitle.replace(/\s+/g, ' '));
     const unitOptions = await page.locator('[data-testid=unit-select] option').allTextContents();
     const unitNote = await page.locator('.setup-strip__note').innerText();
     record('单位策略：默认毫米且可选源单位', unitOptions.length === 4 && unitOptions[0].includes('毫米') && /输出统一为 mm/.test(unitNote), unitOptions.join(' / '));
@@ -279,11 +279,11 @@ async function main() {
     const remainingRows = await page.locator('[data-testid=file-row]').count();
     record('继续转换清理当前选择状态', remainingRows === 0 && (await page.locator('.dropzone').isVisible()), `剩余 ${remainingRows} 条`);
 
-    /* 10. 转换记录页 */
-    await page.getByRole('link', { name: '转换记录' }).click();
+    /* 10. 任务工作记录页 */
+    await page.getByRole('link', { name: '任务工作记录' }).click();
     await page.waitForSelector('[data-testid=history-row]', { timeout: 10000 });
     const historyCount = await page.locator('[data-testid=history-row]').count();
-    record('转换记录页', historyCount >= 2, `${historyCount} 条记录`);
+    record('任务工作记录页', historyCount >= 2, `${historyCount} 条记录`);
     await sleep(300);
     await page.screenshot({ path: path.join(SHOTS, '09-history.png'), fullPage: true });
 
@@ -309,7 +309,7 @@ async function main() {
     record('彻底清除本机数据', /0 个/.test(dataAfter) && /0 条/.test(dataAfter), dataAfter.slice(0, 120));
     await page.screenshot({ path: path.join(SHOTS, '12-cleared.png'), fullPage: true });
 
-    await page.getByRole('link', { name: '转换记录' }).click();
+    await page.getByRole('link', { name: '任务工作记录' }).click();
     await page.waitForSelector('.empty-state', { timeout: 10000 });
     record('清除后记录为空', true, '记录页显示空状态');
 

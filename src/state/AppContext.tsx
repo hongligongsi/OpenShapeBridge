@@ -14,7 +14,7 @@ interface AppContextValue {
   connected: boolean;
   posture: Posture | null;
   postureLoading: boolean;
-  /** 每次“彻底清除”后自增，工作台据此清空本地列表。 */
+  /** 每次“彻底清除”后自增，模型格式转换页据此清空本地列表。 */
   resetToken: number;
   refreshJobs: () => Promise<void>;
   refreshPosture: () => Promise<void>;
@@ -120,7 +120,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    *   hello  连接建立时服务端主动推的第一条，带队列快照，让页面立刻有正确的队列状态
    *   queue  队列快照变化（排队数 / 转换中数 / 活跃任务 id）
    *   job    单个任务的状态更新——按 id 合并进本地列表；新任务插到最前面
-   *   reset  服务端执行了「彻底清除」，本地列表与队列状态全部清空，并自增 resetToken 让工作台跟着清
+   *   reset  服务端执行了「彻底清除」，本地列表与队列状态全部清空，并自增 resetToken 让模型格式转换页跟着清
    *
    * jobs 最多保留 200 条，与服务端 MaxHistory 一致：SSE 只推增量，不推全量，所以这里不需要裁剪策略，
    * slice 只是一个防御上限。

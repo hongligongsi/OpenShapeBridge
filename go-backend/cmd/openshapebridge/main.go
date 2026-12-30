@@ -98,6 +98,9 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 		app.Manager.Shutdown()
+		app.Split.Shutdown()
+		app.PrintRisk.Shutdown()
+		app.CNC.Shutdown()
 	}()
 
 	if err := srv.Serve(listener); err != nil && err != http.ErrServerClosed {
@@ -105,4 +108,7 @@ func main() {
 		os.Exit(1)
 	}
 	app.Manager.Shutdown()
+	app.Split.Shutdown()
+	app.PrintRisk.Shutdown()
+	app.CNC.Shutdown()
 }

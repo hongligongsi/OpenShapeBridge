@@ -14,7 +14,7 @@
 | express | 4.21.2 | MIT | npm / expressjs.com | 本机回环 HTTP 服务与路由 | 无 | `licenses/express-LICENSE` |
 | react | 18.3.1 | MIT | npm / reactjs.org | 界面组件框架 | 无 | `licenses/react-LICENSE` |
 | react-dom | 18.3.1 | MIT | npm / reactjs.org | DOM 渲染 | 无 | `licenses/react-dom-LICENSE` |
-| react-router-dom | 6.30.1 | MIT | npm | 工作台 / 记录 / 隐私页路由 | 无 | `licenses/react-router-dom-LICENSE.md` |
+| react-router-dom | 6.30.1 | MIT | npm | 模型格式转换 / 任务工作记录 / 隐私页路由 | 无 | `licenses/react-router-dom-LICENSE.md` |
 | three | 0.170.0 | MIT | npm / threejs.org | STL 三维本地预览 | 无 | `licenses/three-LICENSE` |
 | lucide-react | 0.468.0 | ISC | npm / lucide.dev | 界面图标 | 无 | `licenses/lucide-react-LICENSE` |
 | fflate | 0.8.4 | MIT | npm / github.com/101arrowz/fflate | ZIP 压缩包生成与导入（测试及验收辅助） | 无 | `licenses/fflate-LICENSE` |

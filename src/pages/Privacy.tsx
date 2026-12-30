@@ -46,7 +46,7 @@ export function Privacy() {
 
   /**
    * 执行彻底清除。clearAll（AppContext）会调 POST /api/maintenance/clear，成功后服务端广播 reset 事件，
-   * 工作台与记录页的列表随之清空。失败时保留确认框让用户知道没成功。
+   * 模型格式转换与任务工作记录页的列表随之清空。失败时保留确认框让用户知道没成功。
    */
   const handleClear = async () => {
     setClearing(true);
@@ -243,7 +243,7 @@ export function Privacy() {
           </dl>
           <p className="fine-print">
             <Info size={13} />
-            转换失败的源文件会暂存到保留期结束，便于直接重试；你也可以在记录页或工作台手动移除。
+            转换失败的源文件会暂存到保留期结束，便于直接重试；你也可以在任务工作记录页或模型格式转换页手动移除。
           </p>
         </section>
 
@@ -277,7 +277,7 @@ export function Privacy() {
               <strong>{data.temp.files} 个 · {formatBytes(data.temp.bytes)}</strong>
             </li>
             <li>
-              <span><FileText size={15} /> 历史记录</span>
+              <span><FileText size={15} /> 任务工作记录</span>
               <strong>{data.historyRecords} 条</strong>
             </li>
           </ul>
@@ -308,9 +308,9 @@ export function Privacy() {
               <li>上传暂存文件 {data.uploads.files} 个（{formatBytes(data.uploads.bytes)}）</li>
               <li>转换输出 STP {data.outputs.files} 个（{formatBytes(data.outputs.bytes)}）</li>
               <li>临时文件 {data.temp.files} 个（{formatBytes(data.temp.bytes)}）</li>
-              <li>历史记录 {data.historyRecords} 条</li>
+              <li>任务工作记录 {data.historyRecords} 条</li>
             </ul>
-            <p>正在转换中的任务会被终止，工作台列表也会同步清空。</p>
+            <p>正在转换中的任务会被终止，模型格式转换列表也会同步清空。</p>
           </>
         )}
         onConfirm={() => void handleClear()}

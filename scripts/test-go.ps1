@@ -31,7 +31,9 @@ $env:PATH = "$dist;$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
 # CGO 编译参数必须与 scripts/build-go.ps1 完全一致：openNURBS 的宏决定类内存布局。
 # 精确内核启用时还要带 IfcOpenShell 源码目录与 Boost 头目录（IfcFile.h 直接 include <boost/*>）。
-$ifcCxx = if ($ifcReady) { "-I$ifcSource -I$boostRoot -DSCHEMA_SEQ=(2x3)(4)" } else { "-DOSB_NO_IFCOPENSHELL" }
+# SCHEMA_SEQ / HAS_SCHEMA_* 必须与 build-ifcopenshell.ps1 的 -DSCHEMA_VERSIONS="2x3;4" 对齐。
+$ifcSchemaDefines = "-DSCHEMA_SEQ=(2x3)(4) -DHAS_SCHEMA_2x3 -DHAS_SCHEMA_4"
+$ifcCxx = if ($ifcReady) { "-I$ifcSource -I$boostRoot $ifcSchemaDefines" } else { "-DOSB_NO_IFCOPENSHELL" }
 $env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource $ifcCxx -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |

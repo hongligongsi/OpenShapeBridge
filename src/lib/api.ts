@@ -1,4 +1,4 @@
-import type { Capabilities, FileRecord, Job, Posture, QueueState } from '../types';
+import type { CNCJob, CNCListItem, Capabilities, FileRecord, Job, Posture, PrintRiskJob, PrintRiskListItem, QueueState, SplitJob } from '../types';
 import { authHeaders } from './deploy';
 
 /** 带稳定错误码的接口异常，便于界面区分“桥接未接入”“超过 200 MB”等情况。 */
@@ -191,6 +191,128 @@ export function deleteUploadedFile(fileId: string): Promise<{ ok: true }> {
 /** 一键彻底清除本机全部数据。不可逆，调用前应由 UI 弹确认框。 */
 export function clearAllData(): Promise<{ ok: true; cleared: boolean; message: string }> {
   return request('/api/maintenance/clear', { method: 'POST' });
+}
+
+/* ------------------------------------------------------------------ *
+ *  装配体拆分
+ * ------------------------------------------------------------------ */
+
+/** 提交装配体拆分任务（fileId 来自 /api/files 上传结果）。 */
+export function createSplitJob(fileId: string): Promise<{ split: SplitJob }> {
+  return request<{ split: SplitJob }>('/api/split', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileId }),
+  });
+}
+
+/** 轮询拆分任务状态与零件列表。 */
+export function getSplitJob(id: string): Promise<{ split: SplitJob }> {
+  return request<{ split: SplitJob }>(`/api/split/${encodeURIComponent(id)}`);
+}
+
+/** 取消排队或执行中的拆分任务。 */
+export function cancelSplitJob(id: string): Promise<{ split: SplitJob }> {
+  return request<{ split: SplitJob }>(`/api/split/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** 请求单个零件的预览网格（后端统一返回二进制 STL，供 ViewerStage 渲染）。 */
+export async function fetchSplitPartPreview(jobId: string, partId: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/split/${encodeURIComponent(jobId)}/parts/${encodeURIComponent(partId)}/preview`,
+      { cache: 'no-store', headers: authHeaders() },
+    );
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  return response.arrayBuffer();
+}
+
+/* ------------------------------------------------------------------ *
+ *  打印风险分析
+ * ------------------------------------------------------------------ */
+
+/** 提交打印风险分析任务（fileId 来自 /api/files 上传结果）。 */
+export function createPrintRiskJob(fileId: string): Promise<{ risk: PrintRiskJob }> {
+  return request<{ risk: PrintRiskJob }>('/api/print-risk', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileId }),
+  });
+}
+
+/** 查询打印风险分析任务状态与结果。 */
+export function getPrintRiskJob(id: string): Promise<{ risk: PrintRiskJob }> {
+  return request<{ risk: PrintRiskJob }>(`/api/print-risk/${encodeURIComponent(id)}`);
+}
+
+/** 最近分析记录（文件有效期内可随时重新打开查看）。 */
+export function listPrintRiskJobs(): Promise<{ jobs: PrintRiskListItem[] }> {
+  return request<{ jobs: PrintRiskListItem[] }>('/api/print-risk');
+}
+
+/** 取消排队或执行中的打印风险分析。 */
+export function cancelPrintRiskJob(id: string): Promise<{ risk: PrintRiskJob }> {
+  return request<{ risk: PrintRiskJob }>(`/api/print-risk/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** 获取风险着色网格（OSBRISK1 二进制：面片坐标 + 低/中/高风险等级），供 ViewerStage 着色渲染。 */
+export async function fetchPrintRiskMesh(jobId: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/print-risk/${encodeURIComponent(jobId)}/mesh`, {
+      cache: 'no-store', headers: authHeaders(),
+    });
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  return response.arrayBuffer();
+}
+
+/* ------------------------------------------------------------------ *
+ *  CNC 制造分析
+ * ------------------------------------------------------------------ */
+
+/** 提交 CNC 制造分析任务（fileId 来自 /api/files 上传结果，仅支持 STEP / STP 单零件）。 */
+export function createCNCJob(fileId: string): Promise<{ cnc: CNCJob }> {
+  return request<{ cnc: CNCJob }>('/api/cnc-analysis', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fileId }),
+  });
+}
+
+/** 查询 CNC 制造分析任务状态与结果。 */
+export function getCNCJob(id: string): Promise<{ cnc: CNCJob }> {
+  return request<{ cnc: CNCJob }>(`/api/cnc-analysis/${encodeURIComponent(id)}`);
+}
+
+/** 最近分析记录（文件有效期内可随时重新打开查看）。 */
+export function listCNCJobs(): Promise<{ jobs: CNCListItem[] }> {
+  return request<{ jobs: CNCListItem[] }>('/api/cnc-analysis');
+}
+
+/** 取消排队或执行中的 CNC 制造分析。 */
+export function cancelCNCJob(id: string): Promise<{ cnc: CNCJob }> {
+  return request<{ cnc: CNCJob }>(`/api/cnc-analysis/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** 获取问题着色网格（OSBRISK1 二进制：0 正常 / 1 中风险 / 2 高风险），供 ViewerStage 着色渲染。 */
+export async function fetchCNCMesh(jobId: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/cnc-analysis/${encodeURIComponent(jobId)}/mesh`, {
+      cache: 'no-store', headers: authHeaders(),
+    });
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  return response.arrayBuffer();
 }
 
 /* ------------------------------------------------------------------ *

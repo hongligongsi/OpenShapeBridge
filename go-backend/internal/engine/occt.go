@@ -32,6 +32,26 @@ int occt_verify_solid(const char* path, int* faces, int* shapeType, char* err, i
 int occt_export_from_step(const char* inPath, const char* outPath, const char* format, int* triangles, char* err, int errLen);
 int occt_step_preview_stl(const char* inPath, const char* outPath, int* triangles, char* err, int errLen);
 int on_3dm_to_step(const char* inPath, const char* outPath, int* stats, char* err, int errLen);
+// 网格类格式（OBJ / GLB / GLTF）读取：返回 C 侧分配的三角面数组（每 9 个 double 一个面）。
+int occt_mesh_to_triangles(const char* inPath, const char* format, int maxTriangles,
+                           double** outTriangles, int* outTriangleCount, int* outParts,
+                           char* err, int errLen);
+void occt_free_double_array(double* p);
+// STEP 装配体按结构树拆分（XCAF）：打开会话 → 逐个取名称 / 导出零件 → 释放。
+void* occt_split_step_open(const char* inPath, int maxParts, int* outCount, char* err, int errLen);
+int occt_split_step_part_name(void* session, int index, char* buf, int bufLen);
+int occt_split_step_export_part(void* session, int index, const char* outPath, char* err, int errLen);
+void occt_split_step_close(void* session);
+// CNC 制造分析：提取 STEP 单零件的 B-Rep 解析特征（圆柱孔面、平面凹棱尖角、包围盒）。
+typedef struct { double cx, cy, cz, dx, dy, dz, radius, height; } CncCylinder;
+typedef struct { double x0, y0, z0, x1, y1, z1, angleDeg; } CncSharpEdge;
+int occt_cnc_extract(const char* inPath, char* err, int errLen,
+                     double* outMin, double* outMax,
+                     int* outIsAssembly, int* outSolidCount, int* outFaceCount, int* outEdgeCount,
+                     void** outCylPtr, int* outCylCount,
+                     void** outSharpPtr, int* outSharpCount);
+void occt_cnc_free_cyls(void* p);
+void occt_cnc_free_sharps(void* p);
 */
 import "C"
 
@@ -54,8 +74,8 @@ type OcctVerifyResult struct {
 // ThreeDMResult contains geometry counts collected by the openNURBS reader.
 type ThreeDMResult struct {
 	Breps, Extrusions, Surfaces, BrepFaces, FailedFaces int
-	Meshes, MeshTriangles, SubDFaces, SubDSkipped      int
-	Curves, InstanceRefs, Skipped                      int
+	Meshes, MeshTriangles, SubDFaces, SubDSkipped       int
+	Curves, InstanceRefs, Skipped                       int
 }
 
 // OpenNURBSThreeDMToStep converts Rhino geometry to STEP AP214 through OCCT.
@@ -69,7 +89,7 @@ func OpenNURBSThreeDMToStep(inPath, outPath string) (*ThreeDMResult, error) {
 	if rc != 0 {
 		return nil, threeDMError(C.GoString(&errBuf[0]))
 	}
-	return &ThreeDMResult{Breps:int(stats[0]), Extrusions:int(stats[1]), Surfaces:int(stats[2]), BrepFaces:int(stats[3]), FailedFaces:int(stats[4]), Meshes:int(stats[5]), MeshTriangles:int(stats[6]), SubDFaces:int(stats[7]), SubDSkipped:int(stats[8]), Curves:int(stats[9]), InstanceRefs:int(stats[10]), Skipped:int(stats[11])}, nil
+	return &ThreeDMResult{Breps: int(stats[0]), Extrusions: int(stats[1]), Surfaces: int(stats[2]), BrepFaces: int(stats[3]), FailedFaces: int(stats[4]), Meshes: int(stats[5]), MeshTriangles: int(stats[6]), SubDFaces: int(stats[7]), SubDSkipped: int(stats[8]), Curves: int(stats[9]), InstanceRefs: int(stats[10]), Skipped: int(stats[11])}, nil
 }
 
 // threeDMError 把 openNURBS 桥接层（on_3dm_to_step）的原始错误码翻译成中文可展示错误。
@@ -247,6 +267,165 @@ func OcctVerifySolid(path string) (*OcctVerifyResult, error) {
 	}, nil
 }
 
+// MeshFacetedResult 是 OBJ / GLB / GLTF 经 OCCT 读取并写出 STEP 的结果摘要。
+//   - Written：网格→STEP 写出器的完整统计（面数、封闭性、共面合并等）。
+//   - TriangleCount：从源文件读出的三角面数。
+//   - Parts：含三角化的 OCCT 面数（近似为源文件里的对象/网格分块数）。
+type MeshFacetedResult struct {
+	Written       *StepWriteResult
+	TriangleCount int
+	Parts         int
+}
+
+// occtRawTriangles 用 OCCT 网格读取器读出 OBJ / GLB / GLTF 的三角面。
+// 返回的切片直接指向 C 侧内存，调用方必须在用完后调用 free()（通常 defer）；
+// emptyErr/readErr 的文案由调用方按场景（转换 / 拆分）提供，避免把格式名写死在这里。
+func occtRawTriangles(inputPath, formatKey string, maxTriangles int) (flat []float64, parts int, free func(), err error) {
+	cin := C.CString(inputPath)
+	cformat := C.CString(formatKey)
+	defer C.free(unsafe.Pointer(cin))
+	defer C.free(unsafe.Pointer(cformat))
+	var ptr *C.double
+	var count, partCount C.int
+	var errBuf [512]C.char
+	rc := C.occt_mesh_to_triangles(cin, cformat, C.int(maxTriangles), &ptr, &count, &partCount,
+		&errBuf[0], C.int(len(errBuf)))
+	if rc != 0 {
+		detail := C.GoString(&errBuf[0])
+		switch detail {
+		case "E_MESH_EMPTY":
+			return nil, 0, nil, newError("E_MESH_EMPTY", fmt.Sprintf("%s 文件中没有可转换的三角面几何。", formatKey), 400,
+				"请确认文件包含三角面网格，而不是仅点、线、曲线或空场景。")
+		case "E_MESH_TOO_DENSE":
+			return nil, 0, nil, newError("E_MESH_TOO_DENSE",
+				fmt.Sprintf("模型三角面数超过本机稳定转换上限 %s 面。", formatInt(maxTriangles)), 422,
+				"请先在建模软件中减面或简化网格后重试；上限可通过环境变量 CX_MAX_STL_TRIANGLES 调整。")
+		case "E_MESH_MEMORY":
+			return nil, 0, nil, newError("E_MESH_MEMORY", "模型过大，读取三角面时内存不足。", 500,
+				"请先在建模软件中减面或拆分模型后重试。")
+		case "E_MESH_FORMAT":
+			return nil, 0, nil, newError("E_UNSUPPORTED_FORMAT", "不支持的网格格式："+formatKey, 415, "")
+		default:
+			return nil, 0, nil, newError("E_MESH_READ",
+				fmt.Sprintf("无法读取该 %s 文件，文件可能已损坏或格式不受支持。", formatKey), 400,
+				"请确认文件完整且为有效的 "+formatKey+" 网格文件，或先用其他软件导出为 STL 后重试。")
+		}
+	}
+	freed := false
+	freeFn := func() {
+		if ptr != nil && !freed {
+			freed = true
+			C.occt_free_double_array(ptr)
+		}
+	}
+	if ptr == nil || int(count) == 0 {
+		freeFn()
+		return nil, 0, nil, newError("E_MESH_EMPTY", fmt.Sprintf("%s 文件中没有可转换的三角面几何。", formatKey), 400,
+			"请确认文件包含三角面网格，而不是仅点、线、曲线或空场景。")
+	}
+	return unsafe.Slice((*float64)(unsafe.Pointer(ptr)), int(count)*9), int(partCount), freeFn, nil
+}
+
+// OcctMeshToFacetedStep 用 OCCT 的 DE 网格读取器（RWObj_CafReader / RWGltf_CafReader）读取
+// OBJ / GLB / GLTF 的三角面，再复用与 STL 相同的网格→B-Rep 写出器生成 STEP AP214。
+// 坐标保持源文件数值，unitScale 由调用方按格式语义提供（glTF 规范单位为米 → 1000；OBJ 类无单位格式默认 1）。
+// 读取结果直接以 C 缓冲包装为 Go 切片消费，避免百万面时再拷贝一份数百 MB 的数据。
+func OcctMeshToFacetedStep(inputPath, outputPath, productName, formatKey string, unitScale float64,
+	maxTriangles int, emit ProgressEmitter) (*MeshFacetedResult, error) {
+	flat, parts, free, err := occtRawTriangles(inputPath, formatKey, maxTriangles)
+	if err != nil {
+		return nil, err
+	}
+	defer free()
+	// 三角面数量 = float64 个数 / 9。
+	triangleCount := len(flat) / 9
+	written, err := WriteFacetedStep(flat, outputPath, productName, unitScale, func(p int, _ string) {
+		if emit != nil {
+			emit(intPtr(p), "writing", "正在生成 STEP 实体")
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &MeshFacetedResult{Written: written, TriangleCount: triangleCount, Parts: parts}, nil
+}
+
+// StepSplitSession 是 STEP 装配体的 XCAF 结构树会话（C 侧持有已定位的叶子零件形状）。
+// 必须调用 Close 释放；典型用法是 Open 后 defer Close，再循环 PartName / ExportPart。
+type StepSplitSession struct {
+	ptr   unsafe.Pointer
+	Count int
+}
+
+// OpenStepAssembly 用 XCAF 读取 STEP/STP 并按产品结构树展开出全部叶子零件（实例位置已应用）。
+// maxParts <= 0 表示不限制（调用方应给上限，防止异常文件拆出海量零件）。
+func OpenStepAssembly(inPath string, maxParts int) (*StepSplitSession, error) {
+	cin := C.CString(inPath)
+	defer C.free(unsafe.Pointer(cin))
+	var count C.int
+	var errBuf [512]C.char
+	ptr := C.occt_split_step_open(cin, C.int(maxParts), &count, &errBuf[0], C.int(len(errBuf)))
+	if ptr == nil {
+		detail := C.GoString(&errBuf[0])
+		switch detail {
+		case "E_STEP_READ":
+			return nil, newError("E_STEP_READ", "无法读取该 STEP 文件，文件可能已损坏或不是有效的 STEP。", 400,
+				"请用原建模软件重新导出 STEP（AP203 / AP214），再重试拆分。")
+		case "E_STEP_TRANSFER":
+			return nil, newError("E_STEP_TRANSFER", "STEP 文件无法解析出模型结构。", 400,
+				"请确认文件包含有效的三维实体或装配结构后重试。")
+		case "E_STEP_NO_PARTS":
+			return nil, newError("E_SPLIT_EMPTY", "该 STEP 文件中没有可拆分的零件几何。", 400,
+				"请确认文件包含三维实体或曲面，而不是空白或仅有注释数据。")
+		case "E_STEP_TOO_MANY_PARTS":
+			return nil, newError("E_SPLIT_TOO_MANY_PARTS",
+				fmt.Sprintf("装配体包含的零件数超过上限 %d 个。", maxParts), 400,
+				"请先在 CAD 软件中合并或精简装配结构后再拆分。")
+		default:
+			return nil, newError("E_STEP_SPLIT", fmt.Sprintf("解析 STEP 装配结构失败（%s）。", detail), 500,
+				"请确认 STEP 文件完整后重试。")
+		}
+	}
+	return &StepSplitSession{ptr: ptr, Count: int(count)}, nil
+}
+
+// PartName 返回第 index 个零件在结构树里的名称（为空时调用方生成默认名）。
+func (s *StepSplitSession) PartName(index int) string {
+	if s == nil || s.ptr == nil {
+		return ""
+	}
+	buf := make([]byte, 512)
+	if C.occt_split_step_part_name(s.ptr, C.int(index), (*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf))) != 0 {
+		return ""
+	}
+	return C.GoString((*C.char)(unsafe.Pointer(&buf[0])))
+}
+
+// ExportPart 把第 index 个零件按 STEP AP214 写到 outPath。
+func (s *StepSplitSession) ExportPart(index int, outPath string) error {
+	if s == nil || s.ptr == nil {
+		return newError("E_STEP_SPLIT", "STEP 装配体会话已关闭。", 500, "")
+	}
+	cout := C.CString(outPath)
+	defer C.free(unsafe.Pointer(cout))
+	var errBuf [512]C.char
+	rc := C.occt_split_step_export_part(s.ptr, C.int(index), cout, &errBuf[0], C.int(len(errBuf)))
+	if rc != 0 {
+		detail := C.GoString(&errBuf[0])
+		return newError("E_STEP_SPLIT", fmt.Sprintf("导出第 %d 个零件失败（%s）。", index+1, detail), 500,
+			"请重试；若仍失败，请先在 CAD 软件中检查该零件几何。")
+	}
+	return nil
+}
+
+// Close 释放 XCAF 会话及其持有的形状，可重复调用。
+func (s *StepSplitSession) Close() {
+	if s != nil && s.ptr != nil {
+		C.occt_split_step_close(s.ptr)
+		s.ptr = nil
+	}
+}
+
 // ConvertIGESToStep 使用本机 OpenCascade C++ 库把 IGES/IGS 转为 STEP AP214。
 // IGES 通常以曲面/壳体为主，这里按原样转写，不强行缝合为封闭实体。
 //
@@ -343,4 +522,101 @@ func containsASCII(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// CNCCylinder 是 STEP 实体上的圆柱形孔壁特征（已排除外圆凸台）。
+type CNCCylinder struct {
+	Center [3]float64 // 轴线中点（mm）
+	Dir    [3]float64 // 轴向单位向量
+	Radius float64    // 半径（mm）
+	Height float64    // 圆柱面沿轴向高度（mm）
+}
+
+// CNCSharpEdge 是两相邻平面构成的凹棱（加工内尖角候选）。
+type CNCSharpEdge struct {
+	P0       [3]float64
+	P1       [3]float64
+	AngleDeg float64 // 两平面法向夹角（度），越小越尖
+}
+
+// StepCNCFeatures 是 CNC 制造分析从 STEP B-Rep 中提取的几何特征。
+type StepCNCFeatures struct {
+	Min          [3]float64
+	Max          [3]float64
+	IsAssembly   bool
+	SolidCount   int
+	FaceCount    int
+	EdgeCount    int
+	Cylinders    []CNCCylinder
+	SharpCorners []CNCSharpEdge
+}
+
+// ExtractStepCNCFeatures 调用 OCCT 读取 STEP 单零件的 B-Rep 特征。
+// 若输入是多零件装配体，返回 IsAssembly=true（不视为错误，由上层决定如何提示用户）。
+func ExtractStepCNCFeatures(inPath string) (*StepCNCFeatures, error) {
+	cin := C.CString(inPath)
+	defer C.free(unsafe.Pointer(cin))
+	var errBuf [512]C.char
+	var outMin, outMax [3]C.double
+	var isAssembly, solidCount, faceCount, edgeCount C.int
+	var cylPtr, sharpPtr unsafe.Pointer
+	var cylCount, sharpCount C.int
+	rc := C.occt_cnc_extract(cin, &errBuf[0], C.int(len(errBuf)),
+		&outMin[0], &outMax[0],
+		&isAssembly, &solidCount, &faceCount, &edgeCount,
+		&cylPtr, &cylCount, &sharpPtr, &sharpCount)
+	if rc != 0 {
+		detail := C.GoString(&errBuf[0])
+		switch detail {
+		case "E_CNC_TRANSFER":
+			return nil, newError("E_CNC_READ", "STEP 文件无法解析出实体结构。", 400,
+				"请确认文件包含有效的三维实体后重试。")
+		case "E_CNC_EMPTY":
+			return nil, newError("E_CNC_EMPTY", "该 STEP 文件中没有可分析的三维零件几何。", 400,
+				"请确认导出的是单个三维零件实体，而不是空白或仅注释数据。")
+		default:
+			return nil, newError("E_CNC_READ", "无法读取该 STEP 文件，文件可能已损坏或不是有效的 STEP。", 400,
+				"请用原建模软件重新导出 STEP（AP203 / AP214），再重试。")
+		}
+	}
+	out := &StepCNCFeatures{
+		IsAssembly: isAssembly != 0,
+		SolidCount: int(solidCount),
+		FaceCount:  int(faceCount),
+		EdgeCount:  int(edgeCount),
+	}
+	for i := 0; i < 3; i++ {
+		out.Min[i] = float64(outMin[i])
+		out.Max[i] = float64(outMax[i])
+	}
+	if cylPtr != nil && cylCount > 0 {
+		raw := unsafe.Slice((*C.CncCylinder)(cylPtr), int(cylCount))
+		out.Cylinders = make([]CNCCylinder, 0, len(raw))
+		for _, c := range raw {
+			out.Cylinders = append(out.Cylinders, CNCCylinder{
+				Center: [3]float64{float64(c.cx), float64(c.cy), float64(c.cz)},
+				Dir:    [3]float64{float64(c.dx), float64(c.dy), float64(c.dz)},
+				Radius: float64(c.radius),
+				Height: float64(c.height),
+			})
+		}
+	}
+	if sharpPtr != nil && sharpCount > 0 {
+		raw := unsafe.Slice((*C.CncSharpEdge)(sharpPtr), int(sharpCount))
+		out.SharpCorners = make([]CNCSharpEdge, 0, len(raw))
+		for _, e := range raw {
+			out.SharpCorners = append(out.SharpCorners, CNCSharpEdge{
+				P0:       [3]float64{float64(e.x0), float64(e.y0), float64(e.z0)},
+				P1:       [3]float64{float64(e.x1), float64(e.y1), float64(e.z1)},
+				AngleDeg: float64(e.angleDeg),
+			})
+		}
+	}
+	if cylPtr != nil {
+		C.occt_cnc_free_cyls(cylPtr)
+	}
+	if sharpPtr != nil {
+		C.occt_cnc_free_sharps(sharpPtr)
+	}
+	return out, nil
 }

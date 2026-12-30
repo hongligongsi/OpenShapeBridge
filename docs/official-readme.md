@@ -26,14 +26,17 @@
 | `.stl`（二进制 / ASCII） | 内置流式网格引擎 | 焊点、边拓扑重建、共面三角面合并、封闭流形判定；封闭网格输出实体，开放网格如实输出曲面壳体 |
 | `.igs` / `.iges` | OpenCascade 7.9（本机动态库直连） | 按源文件的曲面 / 壳体结构原样转写，不强行缝合为实体 |
 | `.step` / `.stp` | OpenCascade 7.9 | 读取后按 AP214 规范化重写，几何不变，顺带校验源文件可读性 |
-| `.sldprt` / `.sldasm` / `.prt` / `.x_t` / `.jt` / `.sat` / `.3dm` | 本机授权桥接引擎 | SolidWorks / Creo / NX / Parasolid / JT / ACIS / Rhino 的专有格式；未接入时明确提示 `E_BRIDGE_REQUIRED` 并给出接入指引 |
+| `.sldprt` / `.sldasm` / `.prt` / `.x_t` / `.jt` / `.sat` | 本机授权桥接引擎 | SolidWorks / Creo / NX / Parasolid / JT / ACIS 的专有格式；未接入时明确提示 `E_BRIDGE_REQUIRED` 并给出接入指引 |
+| `.3dm` | 内置 openNURBS + OpenCascade | Rhino NURBS / B-rep / 挤出 / 网格 / SubD 转 STEP AP214，无需桥接引擎 |
+| `.obj` / `.ply` / `.glb` / `.gltf` | 内置网格读取（OCCT DE / 自研 PLY 解析） | 读出三角面后与 STL 共用焊点、共面合并、封闭修复与流式写出；OBJ / PLY 默认毫米，GLB / GLTF 按 glTF 2.0 规范米→毫米；PLY 点云不可转换；glTF 外链 `.bin` 请改用 GLB |
+| `.ifc` | 内置 IfcOpenShell 精确内核（IFC2x3 / IFC4） | 参数化构件逐实体求解为精确 B-Rep，多线程并行；其他 schema 或未编译精确内核时回退轻量面片解析 |
 | `.zip` / `.rar` / `.7z` | 内置解包 | 包内受支持的模型逐个入列；拒绝加密、嵌套、路径穿越与超限 |
 
-### 输出（工作台「选择输出格式」）
+### 输出（模型格式转换「选择输出格式」）
 
 | 输出 | 方式 | 说明 |
 | --- | --- | --- |
-| `.stp` | 内置 | STEP AP214。STL 输出为共面合并后的平面 B-Rep；IGES / STEP 经 OpenCascade 规范化写出 |
+| `.stp` | 内置 | STEP AP214。STL / OBJ / PLY / GLB / GLTF 输出为共面合并后的平面 B-Rep；IGES / STEP 经 OpenCascade 规范化写出 |
 | `.igs` | 内置 | OpenCascade 写出 IGES 5.3，单位 mm |
 | `.stl` | 内置 | OpenCascade 三角化后写出二进制 STL，单位 mm |
 | `.wrl` | 内置 | OpenCascade 写出 VRML 2.0 场景 |
@@ -56,7 +59,7 @@
 | 第一阶段：桌面版 | 验证 STL → STEP 的转换效果与在 CAD 中的兼容性，跑通单文件与批量转换流程 | 已可用 |
 | 格式扩展 | IGES / STEP 输入、共面合并、9 种输出格式、压缩包导入、批量重试 | 已可用 |
 | 第二阶段：网页版 | 在桌面版验证通过后，扩展为浏览器内使用的网页版本 | 规划中 |
-| 更多格式 | OBJ / 3MF / PLY / GLB / IFC 等按「输入 → 输出」逐项实现与验证后开放 | 评估中 |
+| 更多格式 | OBJ / PLY / GLB / GLTF 网格内置转 STEP、IFC2x3 / IFC4 精确内核、3DM（openNURBS）均已开放；3MF 仍为仅查看 | 部分可用 |
 
 ## 开始使用
 
@@ -88,7 +91,7 @@ npm start          # 打开 http://127.0.0.1:5178
 ## 边界与限制
 
 - 单文件上限 **200 MB**，STL 默认最多 **4,000,000 个三角面**（与 200 MB 上限对齐）；达到 20 MB 会先提醒耗时更长。
-- STL 转出的 STEP 是**平面片 B-Rep**：相邻且共面的三角面会合并为多边形面，几何与网格一致，但不还原原始 NURBS 曲面；封闭网格输出实体，开放网格输出曲面壳体并给出质量提示。
+- STL / OBJ / PLY / GLB / GLTF 转出的 STEP 是**平面片 B-Rep**：相邻且共面的三角面会合并为多边形面，几何与网格一致，但不还原原始 NURBS 曲面；封闭网格输出实体，开放网格输出曲面壳体并给出质量提示。
 - 原生 CAD 格式转换后的装配层级与特征是否保留，取决于你所用的桥接引擎。
 - 压缩包支持 ZIP / RAR / 7Z，单包不超过 50 个文件；拒绝加密包、嵌套包与不支持格式。
 - 支持单个任务或整批取消，超时（默认单任务 180 秒、桥接 300 秒）自动终止；已取消的任务可以重试。

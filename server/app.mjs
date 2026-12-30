@@ -308,6 +308,53 @@ export function createApp(options = {}) {
     });
   });
 
+  // 装配体拆分依赖 Go 后端的 OCCT / XCAF / 网格引擎，Node 回退后端明确返回 501。
+  const splitBackendRequired = (req, res) => {
+    res.status(501).json({
+      ok: false,
+      code: 'E_SPLIT_BACKEND_REQUIRED',
+      message: '当前使用 Node 回退后端，不支持装配体拆分；请运行 npm start 切换到默认 Go 后端。',
+      hint: '装配体拆分需要内置 OCCT / IfcOpenShell 等本机引擎。',
+    });
+  };
+  app.post('/api/split', splitBackendRequired);
+  app.get('/api/split/:id', splitBackendRequired);
+  app.post('/api/split/:id/cancel', splitBackendRequired);
+  app.get('/api/split/:id/parts/:partId/download', splitBackendRequired);
+  app.get('/api/split/:id/parts/:partId/preview', splitBackendRequired);
+
+  // 打印风险分析依赖 Go 后端的射线壁厚检测引擎，Node 回退后端明确返回 501。
+  const printRiskBackendRequired = (req, res) => {
+    res.status(501).json({
+      ok: false,
+      code: 'E_PRINT_RISK_BACKEND_REQUIRED',
+      message: '当前使用 Node 回退后端，不支持打印风险分析；请运行 npm start 切换到默认 Go 后端。',
+      hint: '打印风险分析需要内置 Go 语言壁厚检测引擎。',
+    });
+  };
+  app.post('/api/print-risk', printRiskBackendRequired);
+  app.get('/api/print-risk', printRiskBackendRequired);
+  app.get('/api/print-risk/:id', printRiskBackendRequired);
+  app.post('/api/print-risk/:id/cancel', printRiskBackendRequired);
+  app.get('/api/print-risk/:id/mesh', printRiskBackendRequired);
+  app.get('/api/print-risk/:id/report', printRiskBackendRequired);
+
+  // CNC 制造分析依赖 Go + OCCT 的 STEP B-Rep 特征提取，Node 回退后端明确返回 501。
+  const cncBackendRequired = (req, res) => {
+    res.status(501).json({
+      ok: false,
+      code: 'E_CNC_BACKEND_REQUIRED',
+      message: '当前使用 Node 回退后端，不支持 CNC 制造分析；请运行 npm start 切换到默认 Go 后端。',
+      hint: 'CNC 制造分析需要内置 Go + OCCT 的 STEP B-Rep 加工风险检测引擎。',
+    });
+  };
+  app.post('/api/cnc-analysis', cncBackendRequired);
+  app.get('/api/cnc-analysis', cncBackendRequired);
+  app.get('/api/cnc-analysis/:id', cncBackendRequired);
+  app.post('/api/cnc-analysis/:id/cancel', cncBackendRequired);
+  app.get('/api/cnc-analysis/:id/mesh', cncBackendRequired);
+  app.get('/api/cnc-analysis/:id/report', cncBackendRequired);
+
   // 移除一个尚未开始转换的上传文件（用户在队列中点“移除”时调用）。
   app.delete('/api/files/:id', (req, res) => {
     const record = manager.getFileRecord(req.params.id);
@@ -447,14 +494,14 @@ export function createApp(options = {}) {
 
   app.get('/api/jobs/:id', (req, res) => {
     const job = manager.getJob(req.params.id);
-    if (!job) return res.status(404).json({ ok: false, code: 'E_JOB_NOT_FOUND', message: '找不到该转换记录。' });
+    if (!job) return res.status(404).json({ ok: false, code: 'E_JOB_NOT_FOUND', message: '找不到该任务工作记录。' });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, job });
   });
 
   app.get('/api/jobs/:id/download', (req, res) => {
     const job = manager.getJob(req.params.id);
-    if (!job) return res.status(404).json({ ok: false, code: 'E_JOB_NOT_FOUND', message: '找不到该转换记录。' });
+    if (!job) return res.status(404).json({ ok: false, code: 'E_JOB_NOT_FOUND', message: '找不到该任务工作记录。' });
     const filePath = manager.getOutputPath(req.params.id);
     if (!filePath) {
       return res.status(410).json({
@@ -539,7 +586,7 @@ export function createApp(options = {}) {
 
   app.post('/api/maintenance/clear', (req, res) => {
     manager.clearAll();
-    res.json({ ok: true, cleared: true, message: '本机上传、输出、临时文件与历史记录已全部清除。' });
+    res.json({ ok: true, cleared: true, message: '本机上传、输出、临时文件与任务工作记录已全部清除。' });
   });
 
   app.get('/api/stats', (req, res) => {

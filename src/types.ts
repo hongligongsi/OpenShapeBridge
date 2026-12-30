@@ -61,7 +61,7 @@ export interface FormatInfo {
 
 /**
  * 一种可选的输出格式（对应后端 engine.OutputFormat）。
- * 工作台的「选择输出格式」卡片组按 outputFormats 数组顺序渲染。
+ * 模型格式转换页的「选择输出格式」卡片组按 outputFormats 数组顺序渲染。
  */
 export interface OutputFormatInfo {
   key: OutputFormatKey;
@@ -175,6 +175,255 @@ export interface Capabilities {
   engines: EngineInfo[];
   /** 桥接引擎接入状态。 */
   bridge: BridgeInfo;
+  /** 装配体拆分能力（Node 回退后端可能不提供）。 */
+  split?: {
+    maxFileMB: number;
+    maxFileBytes: number;
+    formats: string[];
+  };
+  /** 打印风险分析能力（Node 回退后端可能不提供）。 */
+  printRisk?: {
+    maxFileMB: number;
+    maxFileBytes: number;
+    formats: string[];
+    thresholds: { highMM: number; mediumMM: number };
+  };
+  /** CNC 制造分析能力（仅 STEP / STP 单零件，不支持装配体）。 */
+  cnc?: {
+    maxFileMB: number;
+    maxFileBytes: number;
+    formats: string[];
+    note?: string;
+    thresholds?: Record<string, number>;
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ *  装配体拆分（POST /api/split 等）
+ * ------------------------------------------------------------------ */
+
+/** 拆分结果中的一个零件文件（后端 engine.SplitPartInfo）。 */
+export interface SplitPart {
+  id: string;
+  index: number;
+  name: string;
+  /** 下载时的展示文件名（含扩展名）。 */
+  fileName: string;
+  ext: string;
+  size: number;
+  /** STEP 零件的 B-Rep 面数（仅 stp）。 */
+  faces?: number;
+  /** STL 零件的三角面数（仅 stl）。 */
+  triangles?: number;
+}
+
+/** 一次装配体拆分任务的完整状态（后端 server.SplitJob）。 */
+export interface SplitJob {
+  id: string;
+  fileId: string;
+  sourceName: string;
+  formatKey: FormatKey;
+  formatLabel: string;
+  size: number;
+  status: 'queued' | 'splitting' | 'done' | 'error' | 'cancelled';
+  progress: number | null;
+  phase: string;
+  stage: string;
+  parts: SplitPart[];
+  warnings?: string[];
+  /** structure = STEP 按结构树；components = 网格按可拆解连通分量。 */
+  splitMode?: 'structure' | 'components' | string;
+  outputLabel?: string;
+  totalTriangles?: number;
+  error?: JobError;
+  createdAt: number;
+  finishedAt?: number;
+}
+
+/* ------------------------------------------------------------------ *
+ *  打印风险分析（POST /api/print-risk 等）
+ * ------------------------------------------------------------------ */
+
+export interface PrintRiskThresholds {
+  highMM: number;
+  mediumMM: number;
+}
+
+export interface PrintRiskBin {
+  label: string;
+  count: number;
+}
+
+export interface PrintRiskRegion {
+  id: number;
+  risk: 'high' | 'medium' | string;
+  faces: number;
+  minMM: number;
+  avgMM: number;
+  maxMM: number;
+  areaMM2: number;
+  center: [number, number, number];
+}
+
+export interface PrintRiskSummary {
+  faces: number;
+  vertices: number;
+  droppedFaces: number;
+  watertight: boolean;
+  openEdges: number;
+  nonManifoldEdges: number;
+  measuredFaces: number;
+  unmeasuredFaces: number;
+  highFaces: number;
+  mediumFaces: number;
+  lowFaces: number;
+  thinWallCount: number;
+  minThicknessMM: number;
+  avgThicknessMM: number;
+  medianThicknessMM: number;
+  maxThicknessMM: number;
+  thinMinThicknessMM: number;
+  thinAvgThicknessMM: number;
+  sizeMM: [number, number, number];
+  volumeMM3: number;
+}
+
+export interface PrintRiskResult {
+  sourceFormat: string;
+  thresholds: PrintRiskThresholds;
+  summary: PrintRiskSummary;
+  bins: PrintRiskBin[];
+  regions: PrintRiskRegion[];
+  warnings?: string[];
+}
+
+export interface PrintRiskJob {
+  id: string;
+  fileId: string;
+  sourceName: string;
+  formatKey: FormatKey;
+  formatLabel: string;
+  size: number;
+  status: 'queued' | 'analyzing' | 'done' | 'error' | 'cancelled';
+  progress: number | null;
+  phase: string;
+  stage: string;
+  result?: PrintRiskResult;
+  error?: JobError;
+  createdAt: number;
+  finishedAt?: number;
+}
+
+export interface PrintRiskListItem {
+  id: string;
+  sourceName: string;
+  formatLabel: string;
+  size: number;
+  status: string;
+  thinWallCount: number;
+  highFaces: number;
+  mediumFaces: number;
+  lowFaces: number;
+  minThicknessMM: number;
+  createdAt: number;
+  finishedAt?: number;
+}
+
+/* ------------------------------------------------------------------ *
+ *  CNC 制造分析（POST /api/cnc-analysis 等）
+ * ------------------------------------------------------------------ */
+
+export interface CNCThresholds {
+  envelopeMediumMM: number;
+  envelopeHighMM: number;
+  minDimMediumMM: number;
+  minDimHighMM: number;
+  smallHoleMediumMM: number;
+  smallHoleHighMM: number;
+  deepRatioMedium: number;
+  deepRatioHigh: number;
+  edgeMarginMediumMM: number;
+  edgeMarginHighMM: number;
+  sharpMediumDeg: number;
+  sharpHighDeg: number;
+}
+
+/** 一条加工风险问题：类别、级别、位置与修改建议。 */
+export interface CNCIssue {
+  id: number;
+  category: 'size' | 'hole' | 'sharp_corner' | 'deep_cavity' | string;
+  categoryLabel: string;
+  severity: 'high' | 'medium' | string;
+  title: string;
+  detail: string;
+  location: [number, number, number];
+  suggestion: string;
+}
+
+export interface CNCCheckStat {
+  key: string;
+  label: string;
+  issues: number;
+  high: number;
+  medium: number;
+}
+
+export interface CNCSummary {
+  brepFaces: number;
+  brepEdges: number;
+  solids: number;
+  faces: number;
+  vertices: number;
+  dimensions: [number, number, number];
+  bboxMin: [number, number, number];
+  bboxMax: [number, number, number];
+  volumeMM3: number;
+  holeCount: number;
+  sharpCornerCount: number;
+  highRiskCount: number;
+  mediumRiskCount: number;
+  overallRisk: 'low' | 'medium' | 'high' | string;
+  score: number;
+  checks: CNCCheckStat[];
+}
+
+export interface CNCResult {
+  sourceFormat: string;
+  thresholds: CNCThresholds;
+  summary: CNCSummary;
+  issues: CNCIssue[];
+  warnings?: string[];
+}
+
+export interface CNCJob {
+  id: string;
+  fileId: string;
+  sourceName: string;
+  formatKey: FormatKey;
+  formatLabel: string;
+  size: number;
+  status: 'queued' | 'analyzing' | 'done' | 'error' | 'cancelled';
+  progress: number | null;
+  phase: string;
+  stage: string;
+  result?: CNCResult;
+  error?: JobError;
+  createdAt: number;
+  finishedAt?: number;
+}
+
+export interface CNCListItem {
+  id: string;
+  sourceName: string;
+  formatLabel: string;
+  size: number;
+  status: string;
+  highRiskCount: number;
+  mediumRiskCount: number;
+  overallRisk: string;
+  score: number;
+  createdAt: number;
+  finishedAt?: number;
 }
 
 /* ------------------------------------------------------------------ *
@@ -499,7 +748,7 @@ export interface ToastMessage {
 }
 
 /**
- * 工作台列表里的一行（包含尚未上传成功的本地文件）。
+ * 模型格式转换列表里的一行（包含尚未上传成功的本地文件）。
  *
  * 这是前端独有的结构，后端不认识它。一行有两种状态来源（见 Workbench 的 resolveView）：
  *   1. 本地状态：uploading / 上传失败的 error —— 还没有 jobId，用本对象自己的字段。

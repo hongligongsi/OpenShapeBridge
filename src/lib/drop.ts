@@ -3,7 +3,7 @@
  *
  * 浏览器把拖入的目录暴露为 FileSystemEntry（DOM 类型里没有 webkitGetAsEntry），
  * 这里只声明实际用到的字段；readEntries 每次只返回一批，需要循环读到空批。
- * 供转换工作台与查看器共用，避免两处拖拽行为不一致。
+ * 供模型格式转换与查看器共用，避免两处拖拽行为不一致。
  */
 export interface FsEntry {
   isFile: boolean;

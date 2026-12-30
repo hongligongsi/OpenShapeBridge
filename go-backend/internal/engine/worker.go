@@ -7,8 +7,6 @@ import (
 	"io"
 	"os"
 	"strings"
-
-	"openshapebridge/internal/config"
 )
 
 // WorkerJob 是父进程通过 stdin 传递给独立 worker 子进程的作业描述。
@@ -24,6 +22,13 @@ type WorkerJob struct {
 	MaxTriangles   int     `json:"maxTriangles,omitempty"`
 	OutputFormat   string  `json:"outputFormat,omitempty"`
 	OutputExt      string  `json:"outputExt,omitempty"`
+	// Operation 为空表示常规格式转换；"split" = 装配体拆分；"print-risk" = 打印风险分析；
+	// "cnc-analysis" = CNC 制造分析（见 cnc.go）。
+	Operation string `json:"operation,omitempty"`
+	// OutputDir 是业务任务写出结果文件的目录（拆分零件 / 风险网格 / 问题着色网格）。
+	OutputDir string `json:"outputDir,omitempty"`
+	// MaxParts 是拆分零件数上限（0 表示使用默认上限）。
+	MaxParts int `json:"maxParts,omitempty"`
 }
 
 // WorkerMessage 是 worker 子进程向父进程上报的进度/结果 JSON 行。
@@ -36,7 +41,7 @@ type WorkerMessage struct {
 	Data     map[string]any   `json:"data,omitempty"`
 	Error    *ConversionError `json:"error,omitempty"`
 }
-   
+
 // ProgressEmitter 由父进程实现，用于把 worker 进度转发到 SSE。
 type ProgressEmitter func(progress *int, phase, stage string)
 
@@ -75,7 +80,17 @@ func RunWorkerCLI() int {
 		b, _ := json.Marshal(WorkerMessage{Type: "progress", Progress: p, Phase: phase, Stage: stage})
 		fmt.Fprintln(os.Stdout, string(b))
 	}
-	data, err := RunJob(job, emit)
+	var data map[string]any
+	switch job.Operation {
+	case "split":
+		data, err = RunSplitJob(job, emit)
+	case "print-risk":
+		data, err = RunPrintRiskJob(job, emit)
+	case "cnc-analysis":
+		data, err = RunCNCAnalysisJob(job, emit)
+	default:
+		data, err = RunJob(job, emit)
+	}
 	var msg WorkerMessage
 	if err != nil {
 		msg = WorkerMessage{Type: "result", OK: false, Error: ToPublicError(err)}
@@ -140,99 +155,10 @@ func RunJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error) {
 func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string]any, error) {
 	switch job.FormatKey {
 	case "STL":
-		emit(intPtr(6), "reading", "正在读取 STL 网格")
-		data, err := os.ReadFile(job.InputPath)
-		if err != nil {
-			return nil, newError("E_STL_FORMAT", "读取 STL 文件失败。", 400, "")
-		}
-		maxTriangles := job.MaxTriangles
-		if maxTriangles <= 0 {
-			maxTriangles = config.MaxSTLTriangles
-		}
-		parsed, err := ParseSTL(data, maxTriangles)
-		if err != nil {
-			return nil, err
-		}
-		emit(intPtr(24), "reading", "已读取 "+formatInt(parsed.TriangleCount)+" 个三角面")
-		written, err := WriteFacetedStep(parsed.Triangles, job.TempOutputPath, job.Name, job.UnitScale,
-			func(p int, _ string) { emit(intPtr(p), "writing", "正在生成 STEP 实体") })
-		if err != nil {
-			return nil, err
-		}
-		emit(intPtr(96), "verifying", "正在校验 STEP 完整性")
-		verified, err := VerifyStepFile(job.TempOutputPath, "")
-		if err != nil {
-			return nil, err
-		}
-		warnings := []string{}
-		if written.Mesh.Dropped > 0 {
-			warnings = append(warnings, fmt.Sprintf("已忽略 %d 个退化三角面（顶点重合或面积近似为零）。", written.Mesh.Dropped))
-		}
-		if written.Mesh.RepairedFaces > 0 {
-			warnings = append(warnings, fmt.Sprintf("已修复 %d 个绕序不一致的三角面，重建为一致朝外的封闭拓扑。", written.Mesh.RepairedFaces))
-		}
-		if written.Mesh.InvertedCorrected {
-			warnings = append(warnings, "源网格整体法向朝内，已自动翻转为朝外，避免出现负体积实体。")
-		}
-		if !verified.Closed {
-			warnings = append(warnings, fmt.Sprintf(
-				"STL 存在 %d 条开放边 / %d 条非流形边，无法构成封闭实体；已如实输出为曲面壳体 STEP。",
-				written.Mesh.OpenEdges, written.Mesh.NonManifoldEdges))
-		}
-		if written.Mesh.Dropped > 0 && parsed.TriangleCount > 0 &&
-			float64(written.Mesh.Dropped)/float64(parsed.TriangleCount) > 0.02 {
-			warnings = append(warnings, "退化面比例超过 2%，建议检查源模型质量。")
-		}
-		// 内核级回读复核：正则校验只能确认 STEP 结构完整，OCCT 才能真正确认 B-Rep 可被 CAD 内核缝合。
-		// 仅在中等规模输出（≤ 10000 面）上启用，避免超大文件回读耗时过长；发现偏差时如实提示，不隐瞒。
-		kernelCheck := map[string]any{"performed": false}
-		if verified.Faces <= 10000 {
-			if occt, err := OcctVerifySolid(job.TempOutputPath); err == nil {
-				kernelCheck = map[string]any{"performed": true, "faces": occt.Faces, "isSolid": occt.IsSolid}
-				if occt.Faces != verified.Faces {
-					warnings = append(warnings, fmt.Sprintf(
-						"OpenCascade 回读得到 %d 个面，与写出统计 %d 个面不一致，请在目标 CAD 中复核。",
-						occt.Faces, verified.Faces))
-				}
-				if written.Closed && !occt.IsSolid {
-					warnings = append(warnings, "OpenCascade 未将输出识别为封闭实体，请在目标 CAD 中复核后再用于下游建模。")
-				}
-			} else if written.Closed {
-				warnings = append(warnings, "OpenCascade 未能回读该输出，请在目标 CAD 软件中复核。")
-			}
-		}
-		sourceUnit := job.SourceUnit
-		if sourceUnit == "" {
-			sourceUnit = DefaultUnit
-		}
-		return map[string]any{
-			"engine":         "OpenShapeBridge Mesh→B-Rep",
-			"engineDetail":   "内置流式 STEP AP214 写出器（已验证可被 OpenCascade 回读为实体）",
-			"sourceFormat":   "STL",
-			"sourceUnit":     sourceUnit,
-			"outputUnit":     OutputUnit,
-			"unitScale":      written.UnitScale,
-			"representation": verified.Representation,
-			"closed":         verified.Closed,
-			"faces":          verified.Faces,
-			"sourceStats": map[string]any{
-				"kind": parsed.Kind, "triangles": parsed.TriangleCount,
-				"vertices": written.Mesh.Vertices, "edges": written.Mesh.Edges,
-				"degenerateDropped": written.Mesh.Dropped,
-				"openEdges":         written.Mesh.OpenEdges,
-				"nonManifoldEdges":  written.Mesh.NonManifoldEdges,
-				"repairedFaces":     written.Mesh.RepairedFaces,
-				"invertedCorrected": written.Mesh.InvertedCorrected,
-			},
-			"kernelCheck": kernelCheck,
-			"coplanar": written.Coplanar,
-			"outputStats": map[string]any{
-				"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation,
-			},
-			"bytes":    verified.Bytes,
-			"sha256":   written.SHA256,
-			"warnings": warnings,
-		}, nil
+		return produceSTLStep(job, emit)
+
+	case "OBJ", "PLY", "GLB", "GLTF":
+		return produceMeshStep(job, format, emit)
 
 	case "IGES":
 		res, err := ConvertIGESToStep(job.InputPath, job.TempOutputPath, emit)
@@ -255,21 +181,31 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 	case "3DM":
 		emit(intPtr(10), "reading", "正在读取 Rhino 3DM 几何")
 		res, err := OpenNURBSThreeDMToStep(job.InputPath, job.TempOutputPath)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		verified, err := VerifyStepFile(job.TempOutputPath, "E_3DM_ENGINE")
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		sha, err := SHA256File(job.TempOutputPath)
-		if err != nil { return nil, err }
+		if err != nil {
+			return nil, err
+		}
 		warnings := []string{}
-		if res.FailedFaces > 0 || res.SubDSkipped > 0 { warnings = append(warnings, "部分 3DM 曲面未能重建，已跳过；请检查输出与源模型。") }
-		if res.Skipped > 0 { warnings = append(warnings, fmt.Sprintf("已跳过 %d 个点、标注、灯光或不支持对象。", res.Skipped)) }
+		if res.FailedFaces > 0 || res.SubDSkipped > 0 {
+			warnings = append(warnings, "部分 3DM 曲面未能重建，已跳过；请检查输出与源模型。")
+		}
+		if res.Skipped > 0 {
+			warnings = append(warnings, fmt.Sprintf("已跳过 %d 个点、标注、灯光或不支持对象。", res.Skipped))
+		}
 		return map[string]any{
 			"engine": "openNURBS + OpenCascade (CGO)", "engineDetail": "内置 Rhino 3DM 解码器；NURBS / B-rep / 挤出 / 网格 / 块实例 / SubD 转 STEP AP214",
 			"sourceFormat": "3DM", "sourceUnit": "Rhino 文件单位（输出已换算为 mm）", "outputUnit": "mm",
 			"representation": verified.Representation, "closed": verified.Closed, "faces": verified.Faces,
-			"sourceStats": map[string]any{"kind":"3dm", "breps":res.Breps, "extrusions":res.Extrusions, "surfaces":res.Surfaces, "brepFaces":res.BrepFaces, "failedFaces":res.FailedFaces, "meshes":res.Meshes, "meshTriangles":res.MeshTriangles, "subdFaces":res.SubDFaces, "subdSkipped":res.SubDSkipped, "curves":res.Curves, "instanceRefs":res.InstanceRefs, "skipped":res.Skipped},
-			"outputStats": map[string]any{"faces":verified.Faces, "closed":verified.Closed, "representation":verified.Representation},
-			"bytes":verified.Bytes, "sha256":sha, "warnings":warnings,
+			"sourceStats": map[string]any{"kind": "3dm", "breps": res.Breps, "extrusions": res.Extrusions, "surfaces": res.Surfaces, "brepFaces": res.BrepFaces, "failedFaces": res.FailedFaces, "meshes": res.Meshes, "meshTriangles": res.MeshTriangles, "subdFaces": res.SubDFaces, "subdSkipped": res.SubDSkipped, "curves": res.Curves, "instanceRefs": res.InstanceRefs, "skipped": res.Skipped},
+			"outputStats": map[string]any{"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation},
+			"bytes":       verified.Bytes, "sha256": sha, "warnings": warnings,
 		}, nil
 
 	case "IFC":

@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { LayoutGrid, Eye, History, ShieldCheck, Lock, LogOut } from 'lucide-react';
+import { LayoutGrid, Eye, History, ShieldCheck, Lock, LogOut, Scissors, ShieldAlert, Factory } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { useApp } from '../state/AppContext';
 import { clearToken, getToken, privacyCopy } from '../lib/deploy';
@@ -26,16 +26,28 @@ export function Sidebar() {
         <div className="sidebar__label">工作区</div>
         <NavLink to="/" end className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
           <LayoutGrid size={18} strokeWidth={1.9} />
-          <span>转换工作台</span>
+          <span>模型格式转换</span>
           {busy ? <span className="nav-item__badge" aria-label="有任务正在处理">{queue.converting + queue.queued}</span> : null}
         </NavLink>
         <NavLink to="/viewer" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
           <Eye size={18} strokeWidth={1.9} />
           <span>模型查看器</span>
         </NavLink>
+        <NavLink to="/split" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
+          <Scissors size={18} strokeWidth={1.9} />
+          <span>装配体拆分</span>
+        </NavLink>
+        <NavLink to="/print-risk" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
+          <ShieldAlert size={18} strokeWidth={1.9} />
+          <span>打印风险分析</span>
+        </NavLink>
+        <NavLink to="/cnc-analysis" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
+          <Factory size={18} strokeWidth={1.9} />
+          <span>CNC制造分析</span>
+        </NavLink>
         <NavLink to="/history" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
           <History size={18} strokeWidth={1.9} />
-          <span>转换记录</span>
+          <span>任务工作记录</span>
         </NavLink>
         <NavLink to="/privacy" className={({ isActive }) => `nav-item ${isActive ? 'is-active' : ''}`}>
           <ShieldCheck size={18} strokeWidth={1.9} />

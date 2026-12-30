@@ -31,6 +31,7 @@
 #include <cstring>
 #include <exception>
 #include <string>
+#include <thread>
 
 static void ifs_set_err(char* err, int errLen, const char* msg) {
   if (!err || errLen <= 0 || !msg) return;
@@ -113,7 +114,15 @@ static int ifs_build_compound_mm(const char* inPath, TopoDS_Shape& out, int* ele
     // 转换链路用不到顶点法线，省去计算。
     settings.set(IfcGeom::IteratorSettings::NO_NORMALS, true);
 
-    IfcGeom::Iterator iterator(settings, &file, 1);
+    // IfcOpenShell 的 Iterator 按线程建独立 Kernel 并行求解各构件几何；
+    // 注意：0 不是「自动」（内部按 conc_threads=0 会死循环），必须传正数。
+    // 按硬件线程数取上限 4：既能在多核机上加速，又避免每个 Kernel 一份 OCCT 缓冲导致内存叠加。
+    int ifcThreads = 1;
+    unsigned hw = std::thread::hardware_concurrency();
+    if (hw > 1) {
+      ifcThreads = static_cast<int>(hw < 4 ? hw : 4);
+    }
+    IfcGeom::Iterator iterator(settings, &file, ifcThreads);
     // initialize() 找可处理的表达上下文；没有可用表达（或 schema 未注册）返回 false。
     if (!iterator.initialize()) {
       ifs_set_err(err, errLen, "E_IFC_NO_GEOMETRY");

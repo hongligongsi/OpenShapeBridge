@@ -1,13 +1,16 @@
 # OpenShapeBridge · 本地 3D 模型 / 2D 图纸查看与格式转换工具
 
-一个**本地优先、无上传**的三维模型与二维图纸查看器，同时保留 STEP（AP214）等格式的转换工作台。解析、三角化、渲染、拓扑重建与写出全部在运行它的电脑上完成，模型文件不会离开本机。
+一个**本地优先、无上传**的三维模型与二维图纸查看器，同时保留 STEP（AP214）等格式的模型格式转换。解析、三角化、渲染、拓扑重建与写出全部在运行它的电脑上完成，模型文件不会离开本机。
 
 - **查看器（`/viewer`）**：点击或拖拽上传，支持 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 与 ZIP / RAR / 7Z 压缩包；单文件 ≤ 200 MB、包内 ≤ 50 个文件。
-- **转换工作台（`/`）**：把受支持的输入转换为 STEP 等目标格式，保持原有串行队列、子进程隔离与历史记录。
+- **模型格式转换（`/`）**：把受支持的输入转换为 STEP 等目标格式，保持原有串行队列、子进程隔离与任务工作记录。
+- **装配体拆分（`/split`）**：上传 STEP / STP（按产品结构树拆分）、3MF / OBJ / STL（按可拆解连通壳体拆分）装配体模型，一键拆出独立零件文件（≤ 150 MB，免费不限次数）；拆分过程画布显示整体装配体预览，完成后生成零件列表逐件预览 / 下载（STEP 输出 `.stp` 零件，网格输出 `.stl` 零件）。
+- **打印风险分析（`/print-risk`）**：上传 STEP / STP / STL / 3MF / OBJ（≤ 100 MB），Go 引擎对每个三角面做 BVH 射线壁厚检测，按低/中/高三档风险着色面片（绿/橙/红），给出薄壁区域数量、每处壁厚数据与分布直方图；支持查看文件有效期内的最近分析记录，并一键生成自包含 HTML 报告（可打印为 PDF）。
+- **CNC 制造分析（`/cnc-analysis`）**：上传 STEP / STP 单零件模型（≤ 150 MB，不支持装配体格式），Go + OCCT 引擎自动检查尺寸、孔位、尖角、深腔 / 深孔等常见加工问题，在模型上着色标出问题位置（灰蓝正常 / 橙中风险 / 红高风险），逐条给出修改建议；检测完成即弹出通知并触发浏览器通知（若已授权），结果与自包含 HTML 报告在文件有效期内随时可查看（免费不限次数）。
 
 界面遵循 Apple Design 原则：暖白底色、克制的蓝色点缀、清晰的层级与即时反馈，兼顾桌面与窄屏操作。
 
-[![工作台](screenshots/01-workbench.png)](screenshots/01-workbench.png)
+[![模型格式转换](screenshots/01-workbench.png)](screenshots/01-workbench.png)
 
 <p align="center">
   <a href="docs/README.md"><strong>📚 全部文档</strong></a>
@@ -34,6 +37,8 @@
 | JT | `.jt` | 本机桥接引擎 | `.stp` | JT 轻量化模型 |
 | SAT | `.sat` | 本机桥接引擎 | `.stp` | ACIS 实体模型 |
 | 3DM | `.3dm` | 内置 openNURBS + OpenCascade | `.stp` | Rhino 3DM 模型：读取 NURBS / B-rep / 挤出 / 网格 / SubD 并转为 STEP AP214 |
+| OBJ / PLY / GLB / GLTF | `.obj`, `.ply`, `.glb`, `.gltf` | 内置网格读取（OCCT DE 读取器 + 自研 PLY 解析） | `.stp` (STEP AP214) | 读出三角面后与 STL 共用焊点、共面合并、封闭修复与流式写出；OBJ / PLY 默认按毫米处理，GLB / GLTF 按 glTF 2.0 规范的米 ×1000 换算为毫米；PLY 点云（无面片）不可转换；glTF 外链 `.bin` 请改用自包含 GLB |
+| IFC | `.ifc` | 内置 IfcOpenShell 精确内核（IFC2x3 / IFC4；其余 schema 回退轻量面片解析） | `.stp` (STEP AP214) | 参数化构件（`IfcExtrudedAreaSolid` 等）逐实体求解为精确 B-Rep，多线程并行；未编译精确内核时回退轻量 IFC-SPF 解析器 |
 
 > **关于原生 CAD 格式**：本软件不捆绑、不破解任何商业 CAD 内核。SLDPRT / SLDASM / PRT / X_T / JT / SAT 需用户自备合法授权的本机桥接引擎；未接入时明确报 `E_BRIDGE_REQUIRED` 并提供接入指引，绝不伪造转换结果。接入方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。
 
@@ -44,13 +49,13 @@
 | 浏览器本地直读 | STL / OBJ / 3MF / PLY / GLB / GLTF | Three.js 加载器在本地解析并渲染三维网格 |
 | 浏览器 Canvas 2D | DXF | 自研 DXF 解析器绘制 LINE / LWPOLYLINE / CIRCLE / ARC / ELLIPSE / TEXT 等图元 |
 | 本机 OpenCascade 三角化 | STEP / STP / IGES / IGS / 3DM | 独立 `--preview` 子进程三角化为二进制 STL 后渲染（3DM 由内置 openNURBS 读取） |
-| 本机轻量 IFC-SPF 解析 | IFC | 提取 IFC 文件中的三角化 / 面片几何并渲染 |
+| 本机 IfcOpenShell / 轻量 IFC-SPF 解析 | IFC | 优先 IfcOpenShell 精确求解参数化几何后三角化；未编译精确内核或其他 schema 时回退轻量解析器提取三角化 / 面片几何 |
 | 本机授权桥接 → STEP | X_T / SAT / JT / PRT / SLDPRT / SLDASM | 需已配置桥接引擎；未配置时如实提示，不伪造预览 |
 | 本机外部 DWG 转换 | DWG | 需配置 `CX_DWG_CONVERTER_CMD` 转为 DXF 后查看 |
 
-查看器与转换工作台共用同一份格式表与限额；无法解码的格式会明确显示原因与处理建议。
+查看器与模型格式转换共用同一份格式表与限额；无法解码的格式会明确显示原因与处理建议。
 
-### 可选输出格式（工作台「选择输出格式」）
+### 可选输出格式（模型格式转换「选择输出格式」）
 
 | 输出格式 | 扩展名 | 方式 | 说明 |
 | --- | --- | --- | --- |
@@ -71,7 +76,7 @@
 | --- | --- | --- |
 | 单文件上限 | **200 MB** | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
 | 大文件提醒 | **≥ 20 MB** | 转换前弹出确认框，明确提示「文件越大、三角面越多，解析、焊点、重建边拓扑与写出 STEP 的耗时越长」 |
-| STL 三角面上限 | 4,000,000 面 | 与 200 MB 体积上限对齐（200 MB 二进制 STL 约 4,194,304 面）；可用 `CX_MAX_STL_TRIANGLES` 调整 |
+| 三角面上限（STL / OBJ / PLY / GLB / GLTF） | 4,000,000 面 | 与 200 MB 体积上限对齐（200 MB 二进制 STL 约 4,194,304 面）；可用 `CX_MAX_STL_TRIANGLES` 调整 |
 | 单批文件数 | 24 个 | 避免浏览器与任务队列过载 |
 | 压缩包导入 | ZIP / RAR / 7Z，单包 ≤ 200 MB、包内 ≤ 50 文件、解压总量 ≤ 600 MB | 拒绝加密、嵌套压缩包、路径穿越与不支持格式，逐项反馈 |
 | STL 坐标单位 | 默认毫米，可选 cm / m / in | 界面明示默认单位，输出 STEP 统一为毫米并按系数换算坐标 |
@@ -153,8 +158,9 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 ─────────────                      ───────────────────────                 ────────────────────────────
 Workbench ──► api.ts ──► HTTP ──► │ 安全中间件（Host 白名单 + CSP）│
                   │               │ Manager：串行队列 / 历史 / 清理 │ ──exec──► engine/worker.go
-AppContext ◄──SSE── /api/events ◄─│ SSE 广播                      │           ├─ STL ──► 自研 B-Rep 写出器 + 共面合并
-                                  └──────────────────────────────┘           ├─ IGES/STEP ──► CGO ──► OpenCascade DLL
+AppContext ◄──SSE── /api/events ◄─│ SSE 广播                      │           ├─ STL/OBJ/PLY/GLB/GLTF ──► 网格读取 ──► 自研 B-Rep 写出器 + 共面合并
+                                  └──────────────────────────────┘           ├─ IFC ──► IfcOpenShell 精确内核 / 轻量回退
+                                                                             ├─ IGES/STEP ──► CGO ──► OpenCascade DLL
                                                                              ├─ 原生 CAD ──► 本机桥接命令
                                                                              └─ 非 STP 输出 ──► 中间 STEP ──► OCCT 转写
 ```
@@ -174,7 +180,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 ```text
 ├── go-backend/             Go 后端（默认）：纯 Go 单二进制 + CGO OpenCascade + openNURBS
 │   ├── cmd/openshapebridge/      主入口：默认启动 HTTP 服务，--worker / --preview 进入子进程模式
-│   ├── internal/engine/    STL 解析、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES/3DM（CGO）、IFC 与预览三角化、桥接
+│   ├── internal/engine/    STL/OBJ/PLY/GLB/GLTF 网格读取与网格→STEP、焊点与边拓扑、共面三角面合并、流式 STEP 写出、STEP 校验、单位换算、IGES/STEP/3DM/IFC（CGO / IfcOpenShell）、预览三角化、桥接
 │   ├── internal/server/    路由、Host 白名单与 CSP、流式上传、串行队列、SSE、历史与清理、压缩包、预览接口
 │   ├── third_party/opennurbs/     openNURBS MinGW 兼容头（源码与静态库由构建脚本在本机生成）
 │   └── dist/               产物：OpenShapeBridge.exe + OpenCascade 运行库 DLL
@@ -215,6 +221,23 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | `GET /api/stats` | 任务统计（总数 / 已完成 / 失败）、实时队列状态与本地数据概览 |
 | `GET /api/security/posture` | 运行时安全姿态、证书状态与本地数据概览 |
 | `POST /api/maintenance/clear` | 一键彻底清除本机输入、输出、临时文件与历史 |
+| `POST /api/split` | 提交装配体拆分任务（`{fileId}`，≤ 150 MB，STEP / 3MF / OBJ / STL） |
+| `GET /api/split/:id` | 查询拆分进度、阶段说明与零件文件列表 |
+| `POST /api/split/:id/cancel` | 取消排队中或执行中的拆分任务 |
+| `GET /api/split/:id/parts/:partId/download` | 下载单个零件文件（`.stp` / `.stl`） |
+| `GET /api/split/:id/parts/:partId/preview` | 逐件预览：统一返回二进制 STL（STEP 零件按需三角化） |
+| `POST /api/print-risk` | 提交打印风险分析任务（`{fileId}`，≤ 100 MB，STEP / STL / 3MF / OBJ） |
+| `GET /api/print-risk` | 最近分析记录列表（文件有效期内可随时重新查看结果与报告） |
+| `GET /api/print-risk/:id` | 查询分析进度、壁厚摘要、风险分布与薄壁区域明细 |
+| `POST /api/print-risk/:id/cancel` | 取消排队或执行中的分析任务 |
+| `GET /api/print-risk/:id/mesh` | 获取风险着色网格（`OSBRISK1` 二进制：面片坐标 + 低/中/高风险等级） |
+| `GET /api/print-risk/:id/report` | 一键生成自包含 HTML 分析报告（可下载 / 打印为 PDF） |
+| `POST /api/cnc-analysis` | 提交 CNC 制造分析任务（`{fileId}`，≤ 150 MB，仅 STEP / STP 单零件，装配体返回 `E_CNC_ASSEMBLY_UNSUPPORTED`） |
+| `GET /api/cnc-analysis` | 最近分析记录列表（文件有效期内可随时查看） |
+| `GET /api/cnc-analysis/:id` | 查询分析进度、检查摘要、问题清单与修改建议 |
+| `POST /api/cnc-analysis/:id/cancel` | 取消排队或执行中的分析任务 |
+| `GET /api/cnc-analysis/:id/mesh` | 获取问题位置着色网格（`OSBRISK1` 二进制：0 正常 / 1 中风险 / 2 高风险） |
+| `GET /api/cnc-analysis/:id/report` | 一键生成自包含 HTML CNC 制造分析报告（可下载 / 打印为 PDF） |
 
 ---
 
@@ -234,7 +257,7 @@ npm run e2e       # 浏览器端到端测试（默认拉起 Go 版；E2E_SERVER=
 npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json）
 ```
 
-端到端测试覆盖：首屏渲染、单位策略与网格型 STEP 告知、适用模型说明、STL 转换与三维预览、STEP 下载、IGES 转换、ZIP 打包与导入、>200 MB 拦截、大文件确认弹窗、桥接引擎提示、继续转换、转换记录、认证状态诚实展示、彻底清除、查看器 3D 直读与 2D 图纸渲染及限额拦截、窄屏布局与控制台报错。
+端到端测试覆盖：首屏渲染、单位策略与网格型 STEP 告知、适用模型说明、STL 转换与三维预览、STEP 下载、IGES 转换、ZIP 打包与导入、>200 MB 拦截、大文件确认弹窗、桥接引擎提示、继续转换、任务工作记录、认证状态诚实展示、彻底清除、查看器 3D 直读与 2D 图纸渲染及限额拦截、窄屏布局与控制台报错。
 
 > `test:go` 需要 `go-backend/dist/OpenShapeBridge.exe` 已编译（接口测试用它做子进程）；没有 exe 时会静默跳过 `internal/server` 的测试，所以先 `npm run build:go`。
 
@@ -258,7 +281,7 @@ npm run acceptance # 代表性样本验收（生成 docs/acceptance-results.json
 这是预期行为。STL 只保存三角网格，不含原始 CAD 的曲面、约束与特征历史。本软件做的是把网格封装为 B-Rep 实体（相邻共面三角形会合并成一个面），不是从网格重建参数化模型。需要可编辑特征请回到原始 CAD 文件。
 
 **STL 导入后尺寸不对？**
-STL 不携带单位。请在工作台顶部选择「STL 源坐标单位」（默认毫米）；输出统一为毫米并按比例换算。若源文件是英寸，选英寸后坐标会放大 25.4 倍。
+STL 不携带单位。请在模型格式转换顶部选择「STL 源坐标单位」（默认毫米）；输出统一为毫米并按比例换算。若源文件是英寸，选英寸后坐标会放大 25.4 倍。
 
 **为什么 SLDPRT / X_T 转不了？**
 这些是商业 CAD 的专有格式，开源内核无法解码。需要你在本机接入拥有合法授权的转换引擎（如 DATKIT CrossManager Advanced），方法见 [`docs/bridge-engine.md`](docs/bridge-engine.md)。本软件不捆绑也不破解任何商业内核，未接入时会明确报错而不是生成假文件。
@@ -276,7 +299,7 @@ STL 不携带单位。请在工作台顶部选择「STL 源坐标单位」（默
 单任务默认 180 秒超时（桥接 300 秒），到时子进程会被强制终止并标为失败，队列继续处理下一个。大模型可在环境变量 `CX_CONVERT_TIMEOUT_MS` 中放宽。
 
 **怎么彻底删除留在本机的文件？**
-「隐私与安全」页 → 「一键彻底清除」，立即删除全部输入副本、输出、临时文件与历史记录。不操作的话，成功任务的输入在完成时即删除，其余文件 24 小时后自动清理。
+「隐私与安全」页 → 「一键彻底清除」，立即删除全部输入副本、输出、临时文件与任务工作记录。不操作的话，成功任务的输入在完成时即删除，其余文件 24 小时后自动清理。
 
 **能部署到服务器给团队用吗？**
 当前版本刻意只监听 `127.0.0.1`，是单机桌面工具。网页版是路线图的第二阶段，需要另行评估服务器资源、多用户隔离与并发限制。

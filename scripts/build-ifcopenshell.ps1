@@ -77,57 +77,53 @@ if (-not ($boostNeed | Where-Object { Test-Path -LiteralPath (Join-Path $boostAl
   }
 }
 
-# ---------- 2. MinGW strtod_l 补丁 ----------
-# 上游 0.7.1 的 MinGW 分支用 stringstream 自实现 strtod_l，完全消费数字串时 eofbit
-# 置位使 tellg() 返回 -1，*end 落到字符串前的野字节，ParseFloat 对任何 REAL 恒失败，
-# 所有小数被归为 KEYWORD（报 Entity with name '0.00001' not found、属性错位、几何全灭）。
-# 这里幂等地把该实现替换为「fail() 区分解析失败 / tellg()<0 视为读到末尾」的修复版。
+# ---------- 2. MinGW strtod_l 补丁（正确性 + 性能） ----------
+# 上游 0.7.1 的 MinGW 分支用 stringstream 自实现 strtod_l，有两个问题：
+#   1) 完全消费数字串时 eofbit 置位使 tellg() 返回 -1，*end 落到字符串前的野字节，
+#      ParseFloat 对任何 REAL 恒失败，所有小数被归为 KEYWORD（报 Entity with name
+#      '0.00001' not found、属性错位、几何全灭）；
+#   2) 每个 REAL 都构造一次 stringstream + locale，大 IFC 文件解析很慢。
+# 这里幂等地把该实现替换为 C++17 std::from_chars 版本：失败时 *end 指回起始，
+# 成功时 *end 指向解析末尾，并兼容 strtod 接受、from_chars 不接受的前导 '+'。
 $ifcParseCpp = Join-Path $ifcRoot "src\ifcparse\IfcParse.cpp"
-$brokenShim = @'
+$newShim = @'
 double strtod_l(const char* start, char** end, locale_t loc) {
-	double d;
-	std::stringstream ss;
-	ss.imbue(std::locale::classic());
-	ss << start;
-	ss >> d;
-	size_t nread = ss.tellg();
-	*end = const_cast<char*>(start) + nread;
-	return d;
-}
-'@
-$fixedShim = @'
-double strtod_l(const char* start, char** end, locale_t loc) {
-	double d = 0;
-	std::stringstream ss;
-	ss.imbue(std::locale::classic());
-	ss << start;
-	ss >> d;
-	// 提取失败（如 IFCWALL 等关键字）：end 指回起始处，让调用方判定 *pEnd != 0 而拒绝。
-	// 注意失败与成功但完全消费都可能让 tellg() 返回 -1，必须先用 fail() 区分。
-	if (ss.fail()) {
-		*end = const_cast<char*>(start);
+	(void)loc;
+	if (!start) {
+		if (end) *end = nullptr;
 		return 0;
 	}
-	// 数字串被完全消费时 eofbit 置位，tellg() 返回 -1；此处等价于读到末尾。
-	std::streamoff pos = ss.tellg();
-	*end = const_cast<char*>(start) + (pos < 0 ? static_cast<std::streamoff>(std::strlen(start)) : pos);
+	const char* first = start;
+	if (*first == '+') ++first; // strtod 接受前导 +，from_chars 不接受
+	const char* last = first + std::strlen(first);
+	double d = 0;
+	auto res = std::from_chars(first, last, d);
+	if (res.ec != std::errc()) {
+		// 解析失败（如 IFCWALL 等关键字或非法数字）：end 指回起始处，调用方按 *pEnd != 0 拒绝。
+		if (end) *end = const_cast<char*>(start);
+		return 0;
+	}
+	if (end) *end = const_cast<char*>(res.ptr);
 	return d;
 }
 '@
-$patchMarker = "必须先用 fail() 区分"
+$patchMarker = "std::from_chars(first, last, d)"
 $cppText = Get-Content -LiteralPath $ifcParseCpp -Raw -Encoding UTF8
 if ($cppText.Contains($patchMarker)) {
-  Write-Output "PATCH IfcParse.cpp strtod_l 已应用，跳过"
-} elseif ($cppText.Contains($brokenShim)) {
-  if (-not $cppText.Contains("#include <cstring>")) {
-    $cppText = $cppText -replace "(#if defined\(__MINGW64__\) \|\| defined\(__MINGW32__\)\r?\n#include <locale>\r?\n#include <sstream>)", "`$1`n#include <cstring>"
+  Write-Output "PATCH IfcParse.cpp strtod_l 已是 from_chars 版本，跳过"
+} else {
+  $shimPattern = '(?s)double strtod_l\(const char\* start, char\*\* end, locale_t loc\) \{.*?\r?\n\}'
+  $found = [regex]::Matches($cppText, $shimPattern)
+  if ($found.Count -ne 1) {
+    throw "IfcParse.cpp 的 MinGW strtod_l 实现与预期不符（匹配 $($found.Count) 处），补丁未应用（上游可能已改版）。"
   }
-  $cppText = $cppText.Replace($brokenShim, $fixedShim)
+  $cppText = [regex]::Replace($cppText, $shimPattern, { param($m) $newShim.TrimEnd() })
+  if (-not $cppText.Contains("#include <charconv>")) {
+    $cppText = $cppText -replace "(#if defined\(__MINGW64__\) \|\| defined\(__MINGW32__\)\r?\n)", "`$1#include <charconv>`n"
+  }
   # UTF8 无 BOM 写回，避免 PS5 的 Set-Content 加 BOM 干扰 g++
   [System.IO.File]::WriteAllText($ifcParseCpp, $cppText, (New-Object System.Text.UTF8Encoding($false)))
-  Write-Output "PATCH IfcParse.cpp strtod_l 已修复"
-} else {
-  throw "IfcParse.cpp 的 MinGW strtod_l 实现与预期不符，补丁未应用（上游可能已改版）。"
+  Write-Output "PATCH IfcParse.cpp strtod_l 已替换为 from_chars 版本"
 }
 
 # ---------- 3. CMake 配置 + 编译 ----------

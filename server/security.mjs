@@ -66,7 +66,7 @@ export function buildControlMapping() {
     {
       id: 'A.8 / 资产管理',
       title: '模型内容不进入日志与遥测',
-      detail: '转换记录只保存文件名、大小、哈希与状态等元数据；不记录几何内容，也不上报任何使用数据。',
+      detail: '任务工作记录只保存文件名、大小、哈希与状态等元数据；不记录几何内容，也不上报任何使用数据。',
       implemented: true,
     },
     {
@@ -90,7 +90,7 @@ export function buildControlMapping() {
     {
       id: 'A.5 / 隐私权利响应',
       title: '一键彻底清除本机数据',
-      detail: '“隐私与安全”页提供立即清除入口，删除全部输入、输出、临时文件与历史记录，无需等待保留期。',
+      detail: '“隐私与安全”页提供立即清除入口，删除全部输入、输出、临时文件与任务工作记录，无需等待保留期。',
       implemented: true,
     },
     {
@@ -142,7 +142,7 @@ export function buildPosture({ manager, port }) {
     {
       id: 'wipe',
       title: '一键清除本机数据',
-      detail: '无需等待保留期，可立即删除全部上传、输出、临时文件与历史记录。',
+      detail: '无需等待保留期，可立即删除全部上传、输出、临时文件与任务工作记录。',
       ok: true,
     },
   ];

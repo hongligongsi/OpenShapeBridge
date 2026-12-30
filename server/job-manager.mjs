@@ -136,7 +136,7 @@ export class JobManager {
       if (!file) {
         throw new ConversionError('E_FILE_NOT_FOUND', '找不到对应的上传文件，可能已转换完成或已过期。', {
           status: 410,
-          hint: '请重新把源文件拖入工作台。',
+          hint: '请重新把源文件拖入模型格式转换页。',
         });
       }
       // 同一个文件已在队列中或正在转换时，直接返回已有任务，避免重复排队。

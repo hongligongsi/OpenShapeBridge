@@ -29,11 +29,23 @@ const (
 	// AppVersion 是版本号，同时出现在 package.json 与启动横幅里。发新版时两处一起改。
 	AppVersion = "1.0.0"
 
-	// 需求硬约束：任意输入文件不超过 200 MB（含查看器上传与转换工作台上传）。
+	// 需求硬约束：任意输入文件不超过 200 MB（含查看器上传与模型格式转换上传）。
 	// 两道防线：streamUpload 先看声明的 Content-Length，再边读边计数——客户端可能谎报长度。
 	// 前端在浏览器里也按同一上限预检（limits.maxFileBytes），被拦的文件一个字节都不发。
 	MaxFileMB    = 200
 	MaxFileBytes = MaxFileMB * 1024 * 1024
+
+	// 装配体拆分对单文件更严格：≤ 150 MB（文件越大拆分耗时越长）。
+	SplitMaxFileMB    = 150
+	SplitMaxFileBytes = SplitMaxFileMB * 1024 * 1024
+
+	// 打印风险分析单文件上限：≤ 100 MB（文件越大射线壁厚检测耗时越长）。
+	PrintRiskMaxFileMB    = 100
+	PrintRiskMaxFileBytes = PrintRiskMaxFileMB * 1024 * 1024
+
+	// CNC 制造分析单文件上限：≤ 150 MB，仅支持 STEP / STP 单零件模型（不支持装配体）。
+	CNCMaxFileMB    = 150
+	CNCMaxFileBytes = CNCMaxFileMB * 1024 * 1024
 
 	// 超过该体积即提示「文件较大，处理耗时更长」。只是提醒，不是拒绝——用户确认后照常处理。
 	// 前端把整批候选文件里 ≥ 此值的挑出来走确认弹窗（Workbench 的 pendingLarge）。

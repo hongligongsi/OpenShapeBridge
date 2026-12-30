@@ -7,9 +7,9 @@
 
 > **把三维模型与二维图纸留在本机，直接查看或转成你需要的格式。**
 >
-> OpenShapeBridge 是一款**本地优先、零上传**的 3D 模型 / 2D 图纸查看与格式转换工具：内置查看器（`/viewer`）可打开 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 及 ZIP / RAR / 7Z 压缩包；转换工作台把 STL 网格转为 STEP（AP214），同时支持 IGES / STEP / 3DM 规范化重写，并可输出 IGES、STL、VRML、DXF 等格式。解析、三角化、渲染、拓扑重建与写出全部在你的电脑上完成，模型文件不会离开本机。
+> OpenShapeBridge 是一款**本地优先、零上传**的 3D 模型 / 2D 图纸查看与格式转换工具：内置查看器（`/viewer`）可打开 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 及 ZIP / RAR / 7Z 压缩包；模型格式转换把 STL / OBJ / PLY / GLB / GLTF 网格转为 STEP（AP214），支持 IFC（IfcOpenShell 精确内核）与 IGES / STEP / 3DM 重写，并可输出 IGES、STL、VRML、DXF 等格式。解析、三角化、渲染、拓扑重建与写出全部在你的电脑上完成，模型文件不会离开本机。
 
-![OpenShapeBridge 工作台](screenshots/01-workbench.png)
+![OpenShapeBridge 模型格式转换](screenshots/01-workbench.png)
 
 ## 目录
 
@@ -43,8 +43,9 @@ OpenShapeBridge 面向「手里只有 STL / IGES，却要在 CAD 或仿真软件
 ──────────────                    ────────────────────                ────────────────────────────
 Workbench ──► api.ts ──► HTTP ──► │ 安全中间件（Host 白名单 + CSP） │
                 │                 │ Manager：串行队列 / 历史 / 清理 │ ──exec──► engine/worker.go
-AppContext ◄──SSE── /api/events ◄─│ SSE 广播                      │           ├─ STL ──► 自研 B-Rep 写出器 + 共面合并
-                                  └──────────────────────────────┘           ├─ IGES / STEP ──► CGO ──► OpenCascade DLL
+AppContext ◄──SSE── /api/events ◄─│ SSE 广播                      │           ├─ STL/OBJ/PLY/GLB/GLTF ──► 网格读取 ──► 自研 B-Rep 写出器 + 共面合并
+                                  └──────────────────────────────┘           ├─ IFC ──► IfcOpenShell 精确内核 / 轻量回退
+                                                                              ├─ IGES / STEP ──► CGO ──► OpenCascade DLL
                                                                               ├─ 原生 CAD ──► 本机桥接命令
                                                                               └─ 非 STP 输出 ──► 中间 STEP ──► OCCT 转写
 ```
@@ -57,7 +58,8 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 2. 功能特性
 
-- **内置 STL → STEP**：支持二进制与 ASCII STL；自动焊点、重建边拓扑、合并相邻共面三角面、判定封闭流形。封闭网格输出实体（`MANIFOLD_SOLID_BREP`），开放网格如实输出曲面壳体并给出质量提示。
+- **内置网格转 STEP**：STL / OBJ / PLY / GLB / GLTF 读出三角面后共用同一套焊点、边拓扑重建、共面合并与封闭流形判定。封闭网格输出实体（`MANIFOLD_SOLID_BREP`），开放网格如实输出曲面壳体并给出质量提示。OBJ / PLY 默认按毫米处理，GLB / GLTF 按 glTF 2.0 规范的米 ×1000 换算为毫米。
+- **内置 IFC 精确转换**：链接 IfcOpenShell 0.7.1（本机构建编译 IFC2x3 / IFC4 两个精确几何实现），参数化构件逐实体求解为 B-Rep 并多线程并行；其他 schema 或未编译精确内核时回退轻量 IFC-SPF 解析器（仅面片几何，无面片时明确报错）。
 - **9 种输出格式**：STP、IGES、STL、WRL、DXF 由内置引擎直接写出；X_T、SAT、3DM、C4D 通过本机授权桥接引擎写出。
 - **IGES / STEP 规范化**：OpenCascade 读取后按 AP214 重新写出，几何不变，顺带校验源文件可读性。
 - **内置 3DM 解码**：内置 openNURBS 读取 Rhino 3DM 的 NURBS / B-rep / 挤出 / 网格 / SubD 并转 STEP AP214，无需桥接引擎。
@@ -65,7 +67,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 - **批量与压缩包导入**：一次最多 24 个文件，支持整个文件夹拖入；ZIP / RAR / 7Z 压缩包自动解包入列（包内不超过 50 个文件）。
 - **实时进度与三维预览**：SSE 推送每个任务的阶段与进度；STL 结果可在浏览器内三维预览（three.js）。
 - **单位换算**：STL 源坐标单位可选 mm / cm / m / in，输出统一为毫米。
-- **任务管理**：单个或整批取消、失败项重试（暂存副本已清理的会自动重新上传）、输出目录定位、打包下载 ZIP、转换记录。
+- **任务管理**：单个或整批取消、失败项重试（暂存副本已清理的会自动重新上传）、输出目录定位、打包下载 ZIP、任务工作记录。
 - **隐私与数据留存**：24 小时自动清理，随时可「一键彻底清除」。
 - **稳定不中断**：严格串行队列、每任务独立子进程、180 秒（桥接 300 秒）超时强制终止、损坏文件隔离后继续。
 
@@ -77,6 +79,8 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | IGES / IGS | `.igs` `.iges` | OpenCascade 7.9（CGO 直连） | 按源文件的曲面 / 壳体原样转写 |
 | STEP / STP | `.step` `.stp` | OpenCascade 7.9（CGO 直连） | 按 AP214 规范化重写 |
 | 3DM | `.3dm` | 内置 openNURBS | Rhino NURBS / B-rep / 挤出 / 网格 / SubD |
+| OBJ / PLY / GLB / GLTF | `.obj` `.ply` `.glb` `.gltf` | 内置网格读取（OCCT DE / 自研 PLY 解析） | 与 STL 共用网格→STEP 链路；OBJ/PLY 默认毫米，GLB/GLTF 按规范米→毫米；PLY 点云不可转换 |
+| IFC | `.ifc` | 内置 IfcOpenShell 精确内核（IFC2x3 / IFC4） | 精确 B-Rep 求解并多线程并行；其他 schema 回退轻量面片解析 |
 | 原生 CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` | 本机桥接引擎 | SolidWorks / Creo / NX / Parasolid / JT / ACIS；需已授权的桥接引擎 |
 | 压缩包 | `.zip` `.rar` `.7z` | 内置解包 | 包内受支持的模型逐个入列；拒绝加密、嵌套、路径穿越 |
 
@@ -99,7 +103,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 | --- | --- | --- |
 | 单文件上限 | 200 MB | 前端预检 + 服务端流式字节计数双重拦截，超限返回 `413 E_FILE_TOO_LARGE` |
 | 大文件提醒 | ≥ 20 MB | 转换前弹出确认框 |
-| STL 三角面上限 | 4,000,000 面 | 可用 `CX_MAX_STL_TRIANGLES` 调整 |
+| 三角面上限（STL / OBJ / PLY / GLB / GLTF） | 4,000,000 面 | 可用 `CX_MAX_STL_TRIANGLES` 调整 |
 | 单批文件数 | 24 个 | 一次可拖入多个文件或整个文件夹 |
 | 压缩包 | 单包 ≤ 200 MB、包内 ≤ 50 个文件、解压总量 ≤ 600 MB | 拒绝加密、嵌套、路径穿越与不支持的格式 |
 | 单任务超时 | 180 秒（桥接 300 秒） | 到时强制终止独立子进程，不波及其他任务 |
@@ -110,7 +114,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 三步完成第一次转换：
 
 1. **启动**：运行 `go-backend/dist/OpenShapeBridge.exe`（或仓库根目录的 `start-openshapebridge.bat`），浏览器打开 <http://127.0.0.1:5178>。端口被占用时会自动顺延，以控制台打印的地址为准。
-2. **添加模型**：在「工作台」点击「点击此处」选择文件，或直接拖入 `.stl` / `.igs` / `.step` 等文件；没有现成文件可点内置示例「直齿轮 STL」。
+2. **添加模型**：在「模型格式转换」点击「点击此处」选择文件，或直接拖入 `.stl` / `.igs` / `.step` 等文件；没有现成文件可点内置示例「直齿轮 STL」。
 3. **下载结果**：转换自动开始，完成后点击该行的「下载」按钮即可得到 STEP；也可用「输出目录」在文件管理器中定位，或「打包下载 ZIP」。
 
 还没有可执行文件？见下一节「安装步骤」。
@@ -172,7 +176,7 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 
 > 界面文案目前为简体中文，下文在按钮与栏目名称后的括号内给出英文释义。
 
-### 5.1 工作台
+### 5.1 模型格式转换
 
 1. **选择设置**：在顶部选择「STL 源坐标单位」（source unit，默认毫米）与「输出格式」（output format，默认 STP）。
 2. **添加文件**：点击「点击此处」选择文件，或把文件 / 整个文件夹拖入上传区；也可拖入 ZIP / RAR / 7Z 压缩包。单次最多 24 个文件，单文件不超过 200 MB。
@@ -202,10 +206,10 @@ docker compose up -d --build   # 首次构建 20–40 分钟（源码编译 OCCT
 | 继续转换 | 清掉已结束的条目、清空「未加入队列」提示并回到文件选择状态，准备转换下一批 |
 | 清空列表 | 同样清掉已结束的条目，但保留「未加入队列」提示，只是整理列表 |
 
-### 5.4 转换记录与隐私页
+### 5.4 任务工作记录与隐私页
 
-- **转换记录**（`/history`）：全部任务的状态、时间、面数与耗时，可筛选并重新下载。
-- **隐私与安全**（`/privacy`）：运行时安全姿态、本地数据占用、认证状态，以及「彻底清除本机数据」——立即删除全部输入副本、输出、临时文件与历史记录。
+- **任务工作记录**（`/history`）：全部任务的状态、时间、面数与耗时，可筛选并重新下载。
+- **隐私与安全**（`/privacy`）：运行时安全姿态、本地数据占用、认证状态，以及「彻底清除本机数据」——立即删除全部输入副本、输出、临时文件与任务工作记录。
 
 ## 6. 配置选项
 
@@ -457,8 +461,9 @@ Browser (src/)                      Local service (go-backend/)             Work
 ──────────────                      ──────────────────────────             ────────────────────────────────────
 Workbench ──► api.ts ──► HTTP ──►   │ Security middleware (Host + CSP) │
                 │                   │ Manager: serial queue / history │ ──exec──► engine/worker.go
-AppContext ◄──SSE── /api/events ◄── │ SSE broadcast                   │           ├─ STL ─────────► built-in B-Rep writer + coplanar merge
-                                    └────────────────────────────────┘           ├─ IGES / STEP ──► CGO ──► OpenCascade DLL
+AppContext ◄──SSE── /api/events ◄── │ SSE broadcast                   │           ├─ STL/OBJ/PLY/GLB/GLTF ──► mesh reader ──► built-in B-Rep writer + coplanar merge
+                                    └────────────────────────────────┘           ├─ IFC ──► IfcOpenShell exact kernel / lightweight fallback
+                                                                                 ├─ IGES / STEP ──► CGO ──► OpenCascade DLL
                                                                                  ├─ Native CAD ───► local bridge command
                                                                                  └─ Non-STP out ──► intermediate STEP ──► OCCT
 ```
@@ -471,7 +476,8 @@ Three key design decisions:
 
 ## 2. Features
 
-- **Built-in STL → STEP**: binary and ASCII STL; automatic vertex welding, edge-topology rebuilding, merging of adjacent coplanar triangles and watertight-manifold detection. A closed mesh yields a solid (`MANIFOLD_SOLID_BREP`); an open mesh honestly yields a surface shell plus a quality hint.
+- **Built-in mesh → STEP**: STL / OBJ / PLY / GLB / GLTF read triangles and share the same vertex welding, edge-topology rebuilding, coplanar merging and watertight-manifold detection. A closed mesh yields a solid (`MANIFOLD_SOLID_BREP`); an open mesh honestly yields a surface shell plus a quality hint. OBJ / PLY are treated as millimetres by default; GLB / GLTF follow the glTF 2.0 metre convention and are scaled ×1000 to millimetres.
+- **Built-in exact IFC conversion**: links IfcOpenShell 0.7.1 (this build compiles the IFC2x3 / IFC4 exact geometry implementations); parametric elements are solved to B-Rep per entity in parallel across threads. Other schemas or builds without the exact kernel fall back to the lightweight IFC-SPF parser (faceted geometry only; parametric files without facets fail explicitly).
 - **9 output formats**: STP, IGES, STL, WRL and DXF are written by the built-in engine; X_T, SAT, 3DM and C4D are written through a locally licensed bridge engine.
 - **IGES / STEP normalization**: OpenCascade reads the file and rewrites it as AP214 with unchanged geometry, verifying along the way that the source file is readable.
 - **Built-in 3DM decoding**: openNURBS reads Rhino NURBS / B-rep / extrusions / meshes / SubD from `.3dm` and writes STEP AP214 without any bridge engine.
@@ -491,6 +497,8 @@ Three key design decisions:
 | IGES / IGS | `.igs` `.iges` | OpenCascade 7.9 (direct CGO binding) | Surfaces / shells are rewritten as they appear in the source |
 | STEP / STP | `.step` `.stp` | OpenCascade 7.9 (direct CGO binding) | Normalized rewrite as AP214 |
 | 3DM | `.3dm` | Built-in openNURBS | Rhino NURBS / B-rep / extrusions / meshes / SubD |
+| OBJ / PLY / GLB / GLTF | `.obj` `.ply` `.glb` `.gltf` | Built-in mesh readers (OCCT DE / own PLY parser) | Share the mesh → STEP pipeline with STL; OBJ / PLY default to millimetres, GLB / GLTF use the glTF metre convention; PLY point clouds cannot be converted |
+| IFC | `.ifc` | Built-in IfcOpenShell exact kernel (IFC2x3 / IFC4) | Exact B-Rep solving with multi-threaded iterator; other schemas fall back to the lightweight faceted parser |
 | Native CAD | `.sldprt` `.sldasm` `.prt` `.x_t` `.jt` `.sat` | Local bridge engine | SolidWorks / Creo / NX / Parasolid / JT / ACIS; requires a licensed bridge engine |
 | Archives | `.zip` `.rar` `.7z` | Built-in unpacking | Supported models inside are queued one by one; encrypted, nested and path-traversal entries are rejected |
 
@@ -513,7 +521,7 @@ Every non-STP output is produced by first generating an intermediate STEP and th
 | --- | --- | --- |
 | Max file size | 200 MB | Enforced twice — a front-end pre-check and a streaming byte count on the server; oversized files get `413 E_FILE_TOO_LARGE` |
 | Large-file prompt | ≥ 20 MB | A confirmation dialog is shown before converting |
-| Max STL triangles | 4,000,000 | Adjustable with `CX_MAX_STL_TRIANGLES` |
+| Max triangle count (STL / OBJ / PLY / GLB / GLTF) | 4,000,000 | Adjustable with `CX_MAX_STL_TRIANGLES` |
 | Files per batch | 24 | Several files or a whole folder can be dropped at once |
 | Archives | ≤ 200 MB per archive, ≤ 50 files inside, ≤ 600 MB extracted | Encrypted, nested, path-traversal and unsupported entries are rejected |
 | Per-task timeout | 180 s (300 s for bridged tasks) | The isolated subprocess is force-terminated; other tasks are unaffected |

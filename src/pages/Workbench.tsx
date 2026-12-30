@@ -309,7 +309,7 @@ function FileRow({ item, onPreview, onDownload, onRemove, onRetry, onCancel, onR
   );
 }
 
-/** 转换工作台：拖拽 → 本机校验 → 上传暂存 → 串行转换 → 预览与下载。 */
+/** 模型格式转换：拖拽 → 本机校验 → 上传暂存 → 串行转换 → 预览与下载。 */
 export function Workbench() {
   const { caps, jobs, connected, resetToken, notify } = useApp();
 
@@ -620,7 +620,7 @@ export function Workbench() {
     void startUploads(candidates);
   }, [ingestArchive, notify, startUploads]);
 
-  // “彻底清除”后同步清空工作台列表（服务端已删除全部文件与记录）。
+  // “彻底清除”后同步清空模型格式转换列表（服务端已删除全部文件与记录）。
   const lastReset = useRef(resetToken);
   useEffect(() => {
     if (lastReset.current === resetToken) return;
@@ -1119,7 +1119,7 @@ export function Workbench() {
               {stats.done > 0 ? (
                 <footer className="panel__foot">
                   <Link to="/history" className="rail-card__link">
-                    查看转换记录 <ArrowRight size={14} />
+                    查看任务工作记录 <ArrowRight size={14} />
                   </Link>
                   <span>输出文件名自动加唯一后缀，不会静默覆盖已有文件；下载链接在 {limits.retentionHours} 小时后失效。</span>
                 </footer>
@@ -1303,7 +1303,7 @@ export function Workbench() {
               ))}
             </ul>
             <p className="large-note">
-              转换会在本机逐个串行执行，期间其他文件排队等待。你可以离开当前页面，完成后回到「转换记录」下载。
+              转换会在本机逐个串行执行，期间其他文件排队等待。你可以离开当前页面，完成后回到「任务工作记录」下载。
             </p>
           </div>
         ) : null}

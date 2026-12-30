@@ -37,7 +37,7 @@ function matchesFilter(job: Job, filter: FilterKey): boolean {
   return job.status === 'queued' || job.status === 'converting';
 }
 
-/** 转换记录：所有任务都从本机 history.json 读取，可按状态筛选、按名称搜索、重新下载输出。 */
+/** 任务工作记录：所有任务都从本机 history.json 读取，可按状态筛选、按名称搜索、重新下载输出。 */
 export function HistoryPage() {
   const { jobs, refreshJobs, caps, notify } = useApp();
   const [query, setQuery] = useState('');
@@ -89,7 +89,7 @@ export function HistoryPage() {
     <div className="page history">
       <header className="page-head">
         <div>
-          <div className="eyebrow">转换记录</div>
+          <div className="eyebrow">任务工作记录</div>
           <h1 className="page-title">每一次转换，都留有可追溯的记录。</h1>
           <p className="page-lede">
             记录只保存在这台电脑上。输出文件保留 {retentionHours} 小时，到期自动清理；你也可以随时在「隐私与安全」中一键彻底清除。
@@ -165,9 +165,9 @@ export function HistoryPage() {
         {jobs.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state__icon"><Archive size={26} strokeWidth={1.7} /></span>
-            <h3>还没有转换记录</h3>
-            <p>回到工作台添加模型，转换完成后记录会自动出现在这里。</p>
-            <Link to="/" className="button button--primary"><FolderOpen size={16} /> 前往转换工作台</Link>
+            <h3>还没有任务工作记录</h3>
+            <p>回到模型格式转换添加模型，转换完成后记录会自动出现在这里。</p>
+            <Link to="/" className="button button--primary"><FolderOpen size={16} /> 前往模型格式转换</Link>
           </div>
         ) : visible.length === 0 ? (
           <div className="empty-state empty-state--compact">

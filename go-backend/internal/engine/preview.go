@@ -175,7 +175,7 @@ func buildBridgePreview(job PreviewJob, format Format) (*PreviewResult, error) {
 	return &PreviewResult{Kind: "stl", Triangles: triangles, Engine: bridge.Label}, nil
 }
 
-// RunDwgConverter 调用外部 DWG 解码器将 .dwg 转换为 .dxf（预览专用，工作台转换仍走授权桥接）。
+// RunDwgConverter 调用外部 DWG 解码器将 .dwg 转换为 .dxf（预览专用，模型格式转换仍走授权桥接）。
 // 两级来源：
 //  1. 显式配置 CX_DWG_CONVERTER_CMD（{input} 与 {output} 占位符），适配 ODA File Converter 等
 //     需要特殊调用的商业转换器；
