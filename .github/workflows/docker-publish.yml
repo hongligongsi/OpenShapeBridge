@@ -31,7 +31,8 @@ permissions:
   packages: write
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
+  # GHCR 要求仓库名全小写；github.repository 会保留仓库原名中的大写（OpenShapeBridge）。
+  IMAGE: ghcr.io/hongligongsi/openshapebridge
 
 jobs:
   # 阶段 1：amd64 / arm64 各自在原生架构 runner 上构建单架构镜像并推送临时标签。
