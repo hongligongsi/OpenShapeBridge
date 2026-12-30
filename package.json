@@ -1,6 +1,6 @@
 {
   "name": "openshapebridge",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "OpenShapeBridge — 本地优先的 STL / CAD 模型转 STEP 工具",
   "type": "module",

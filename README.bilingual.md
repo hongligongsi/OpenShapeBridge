@@ -112,7 +112,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 3. 快速开始
 
-不想编译？下载 [v1.1.0 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.0/OpenShapeBridge-v1.1.0-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
+不想编译？下载 [v1.1.1 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.1/OpenShapeBridge-v1.1.1-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
 
 三步完成第一次转换：
 
@@ -542,7 +542,7 @@ Every non-STP output is produced by first generating an intermediate STEP and th
 
 ## 3. Quick Start
 
-Prefer not to build? Download the [v1.1.0 Windows release package](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.0/OpenShapeBridge-v1.1.0-win64.zip) (executable plus all runtime DLLs), unzip and double-click `start-openshapebridge.bat`; [all releases](https://github.com/hongligongsi/OpenShapeBridge/releases).
+Prefer not to build? Download the [v1.1.1 Windows release package](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.1/OpenShapeBridge-v1.1.1-win64.zip) (executable plus all runtime DLLs), unzip and double-click `start-openshapebridge.bat`; [all releases](https://github.com/hongligongsi/OpenShapeBridge/releases).
 
 Three steps to your first conversion:
 
