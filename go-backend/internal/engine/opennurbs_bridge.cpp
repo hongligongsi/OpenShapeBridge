@@ -139,16 +139,56 @@ void EnsureOpenNurbsInitialized() {
   std::call_once(once, []() { ON::Begin(); });
 }
 
-// 把 UTF-8 路径转成 UTF-16。openNURBS 在 Windows 上有专门的宽字符 Read 重载，能正确打开含中文的路径；
-// 窄字符版本要经过当前代码页转换，非 ASCII 路径容易失败。
+// 把 UTF-8 路径转成 openNURBS 期望的宽字符形式。
+// 宽字符在 Windows 上是 UTF-16（MultiByteToWideChar），在 Linux/macOS 上 sizeof(wchar_t)==4，
+// openNURBS 按 UTF-32 解释（见 upstream opennurbs_string.cpp 的 ON_StringLengthWideChar）。
+// 不能直接使用窄字符 Read 重载：窄字符会受当前代码页 / C locale 影响，含中文的路径容易失败。
 std::wstring Utf8ToWide(const char* text) {
   if (!text || !*text) return std::wstring();
+#if defined(_WIN32)
   const int length = static_cast<int>(std::strlen(text));
   const int needed = MultiByteToWideChar(CP_UTF8, 0, text, length, nullptr, 0);
   if (needed <= 0) return std::wstring();
   std::wstring wide(static_cast<size_t>(needed), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, text, length, &wide[0], needed);
   return wide;
+#else
+  // 手写 UTF-8 解码而非 std::wstring_convert：后者在 C++17 起已弃用，且在部分
+  // libstdc++ 版本里对 UTF-16 转换支持不一致。非法字节统一替换为 U+FFFD，保证解码不中断。
+  std::wstring wide;
+  wide.reserve(std::strlen(text));
+  const auto* p = reinterpret_cast<const unsigned char*>(text);
+  while (*p != 0) {
+    unsigned int cp = 0;
+    int extra = 0;
+    if (*p < 0x80) {
+      cp = *p++;
+    } else if ((*p & 0xE0) == 0xC0) {
+      cp = *p++ & 0x1Fu; extra = 1;
+    } else if ((*p & 0xF0) == 0xE0) {
+      cp = *p++ & 0x0Fu; extra = 2;
+    } else if ((*p & 0xF8) == 0xF0) {
+      cp = *p++ & 0x07u; extra = 3;
+    } else {
+      ++p; cp = 0xFFFDu;
+    }
+    for (int i = 0; i < extra; ++i) {
+      if ((*p & 0xC0) != 0x80) { cp = 0xFFFDu; break; }
+      cp = (cp << 6) | (*p++ & 0x3Fu);
+    }
+    if (sizeof(wchar_t) >= 4) {
+      wide.push_back(static_cast<wchar_t>(cp));  // Linux/macOS：UTF-32 码点
+    } else if (cp <= 0xFFFFu) {
+      wide.push_back(static_cast<wchar_t>(cp));
+    } else {
+      // 仅在 wchar_t 为 2 字节的平台上需要 UTF-16 代理对。
+      cp -= 0x10000u;
+      wide.push_back(static_cast<wchar_t>(0xD800u + (cp >> 10)));
+      wide.push_back(static_cast<wchar_t>(0xDC00u + (cp & 0x3FFu)));
+    }
+  }
+  return wide;
+#endif
 }
 
 void SetError(char* err, int errLen, const char* message) {
