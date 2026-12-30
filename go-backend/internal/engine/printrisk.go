@@ -14,6 +14,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -82,12 +83,348 @@ type PrintRiskSummary struct {
 
 // PrintRiskResult 是打印风险分析任务的完整结果（worker → 服务端 → 前端 / 报告）。
 type PrintRiskResult struct {
-	SourceFormat string              `json:"sourceFormat"`
-	Thresholds   PrintRiskThresholds `json:"thresholds"`
-	Summary      PrintRiskSummary    `json:"summary"`
-	Bins         []PrintRiskBin      `json:"bins"`
-	Regions      []PrintRiskRegion   `json:"regions"`
-	Warnings     []string            `json:"warnings,omitempty"`
+	SourceFormat string                   `json:"sourceFormat"`
+	Thresholds   PrintRiskThresholds      `json:"thresholds"`
+	Summary      PrintRiskSummary         `json:"summary"`
+	Bins         []PrintRiskBin           `json:"bins"`
+	Regions      []PrintRiskRegion        `json:"regions"`
+	ThinWall     *PrintRiskThinWallResult `json:"thinWall,omitempty"`
+	Warnings     []string                 `json:"warnings,omitempty"`
+}
+
+/* ------------------------------ 薄壁检测结果（可配置区间） ------------------------------ */
+//
+// 「薄壁检测结果」与上方 0.8 / 1.6 mm 的风险着色并存，拥有独立的可配置区间：
+//   - 高风险面片 = 薄壁；默认区间 0~0.5 mm（#ff1200）、0.5~1.2 mm（#ff9529）、1.2 mm 以上（#a5a5a5）；
+//   - 统计单位是 pcs（连通薄壁区域数），而非三角面片数；
+//   - 面积阈值（默认 > 1 mm²）用于滤掉零碎网格噪点，只有面积大于该值的区域才计入对应区间。
+
+const (
+	PrintRiskDefaultAreaThresholdMM2 = 1.0
+	PrintRiskThinBandHighMM          = 0.5
+	PrintRiskThinBandMediumMM        = 1.2
+	PrintRiskColorHigh               = "#ff1200"
+	PrintRiskColorMedium             = "#ff9529"
+	PrintRiskColorLow                = "#a5a5a5"
+	thinWallDataMagic                = "OSBTHK01"
+)
+
+// PrintRiskThinBand 是「薄壁区间设置」中的一档壁厚区间与显示色值。
+type PrintRiskThinBand struct {
+	Key   string  `json:"key"`   // high | medium | low
+	Label string  `json:"label"` // 展示用区间，如 "(0, 0.5)"、"(1.2, 以上)"
+	MinMM float64 `json:"minMM"` // 下界（含）
+	MaxMM float64 `json:"maxMM"` // 上界（不含）；0 表示无上限（仅 low 档）
+	Color string  `json:"color"` // 十六进制色值
+}
+
+// PrintRiskThinWallSettings 是用户可保存的薄壁区间设置。
+type PrintRiskThinWallSettings struct {
+	AreaThresholdMM2 float64             `json:"areaThresholdMM2"`
+	Bands            []PrintRiskThinBand `json:"bands"`
+}
+
+// PrintRiskThinWallResult 是「薄壁检测结果」汇总，数量单位均为 pcs（连通区域数）。
+type PrintRiskThinWallResult struct {
+	HasRisk        bool                      `json:"hasRisk"`
+	Settings       PrintRiskThinWallSettings `json:"settings"`
+	BandCounts     map[string]int            `json:"bandCounts"`    // high | medium | low 的区域数 pcs
+	ThinWallCount  int                       `json:"thinWallCount"` // 高风险档薄壁区域数量 pcs
+	MaxThicknessMM float64                   `json:"maxThicknessMM"`
+	MinThicknessMM float64                   `json:"minThicknessMM"`
+}
+
+// DefaultPrintRiskThinWallSettings 返回默认的薄壁区间设置（与设置面板初值一致）。
+func DefaultPrintRiskThinWallSettings() PrintRiskThinWallSettings {
+	return PrintRiskThinWallSettings{
+		AreaThresholdMM2: PrintRiskDefaultAreaThresholdMM2,
+		Bands: []PrintRiskThinBand{
+			{Key: "high", MinMM: 0, MaxMM: PrintRiskThinBandHighMM, Color: PrintRiskColorHigh},
+			{Key: "medium", MinMM: PrintRiskThinBandHighMM, MaxMM: PrintRiskThinBandMediumMM, Color: PrintRiskColorMedium},
+			{Key: "low", MinMM: PrintRiskThinBandMediumMM, MaxMM: 0, Color: PrintRiskColorLow},
+		},
+	}.withLabels()
+}
+
+// withLabels 根据上下界生成人类可读的区间文案。
+func (s PrintRiskThinWallSettings) withLabels() PrintRiskThinWallSettings {
+	for i := range s.Bands {
+		if s.Bands[i].MaxMM <= 0 {
+			s.Bands[i].Label = fmt.Sprintf("(%s, 以上)", formatThinMM(s.Bands[i].MinMM))
+		} else {
+			s.Bands[i].Label = fmt.Sprintf("(%s, %s)", formatThinMM(s.Bands[i].MinMM), formatThinMM(s.Bands[i].MaxMM))
+		}
+	}
+	return s
+}
+
+func formatThinMM(v float64) string {
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.3f", v), "0"), ".")
+}
+
+// ValidatePrintRiskThinWallSettings 校验并规范化用户提交的薄壁区间设置。
+// 三档必须首尾相接、边界严格递增；这样任意壁厚都有唯一归属，不会出现空档或重复计数。
+func ValidatePrintRiskThinWallSettings(s PrintRiskThinWallSettings) (PrintRiskThinWallSettings, error) {
+	if math.IsNaN(s.AreaThresholdMM2) || math.IsInf(s.AreaThresholdMM2, 0) || s.AreaThresholdMM2 < 0 || s.AreaThresholdMM2 > 1e6 {
+		return s, newError("E_BAD_REQUEST", "薄壁区域面积阈值无效。", 400, "请输入 0 到 1000000 之间的数值（mm²）。")
+	}
+	if len(s.Bands) != 3 {
+		return s, newError("E_BAD_REQUEST", "薄壁区间必须包含高/中/低三档。", 400, "")
+	}
+	keys := [3]string{"high", "medium", "low"}
+	var prev float64
+	for i, b := range s.Bands {
+		if b.Key != keys[i] {
+			return s, newError("E_BAD_REQUEST", "薄壁区间档位顺序无效。", 400, "")
+		}
+		if math.IsNaN(b.MinMM) || math.IsNaN(b.MaxMM) || math.IsInf(b.MinMM, 0) || math.IsInf(b.MaxMM, 0) || b.MinMM < 0 || b.MaxMM < 0 {
+			return s, newError("E_BAD_REQUEST", "薄壁区间边界无效。", 400, "请输入非负数值（mm）。")
+		}
+		if math.Abs(b.MinMM-prev) > 1e-9 {
+			return s, newError("E_BAD_REQUEST", "薄壁区间必须连续衔接，不能留空档或重叠。", 400, "")
+		}
+		if i < 2 {
+			if b.MaxMM <= b.MinMM {
+				return s, newError("E_BAD_REQUEST", "薄壁区间上界必须大于下界。", 400, "")
+			}
+			if b.MaxMM > 1000 {
+				return s, newError("E_BAD_REQUEST", "薄壁区间上界不能超过 1000 mm。", 400, "")
+			}
+			prev = b.MaxMM
+		} else if b.MaxMM != 0 {
+			return s, newError("E_BAD_REQUEST", "低风险档必须无上限。", 400, "")
+		}
+		if !thinColorPattern.MatchString(b.Color) {
+			return s, newError("E_BAD_REQUEST", "薄壁区间颜色格式无效。", 400, "请使用 #RRGGBB 格式。")
+		}
+	}
+	return s.withLabels(), nil
+}
+
+var thinColorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// ThinWallSnapshot 保存重算薄壁检测结果所需的紧凑快照：每面壁厚/面积/命中面 + 相邻面片对。
+// 设置保存后直接基于该快照重算，无需重新读取源模型或做射线检测。
+type ThinWallSnapshot struct {
+	Thickness []float64
+	Area      []float64
+	HitFace   []int32
+	Pairs     [][2]int32
+	MinMM     float64
+	MaxMM     float64
+}
+
+// BuildThinWallSnapshot 从拓扑、壁厚与对侧命中关系构造快照。
+func BuildThinWallSnapshot(topo *Topology, thickness []float64, hitFace []int32, minMM, maxMM float64) *ThinWallSnapshot {
+	faceCount := len(thickness)
+	adj := &ThinWallSnapshot{
+		Thickness: append([]float64(nil), thickness...),
+		Area:      make([]float64, faceCount),
+		HitFace:   append([]int32(nil), hitFace...),
+		MinMM:     minMM,
+		MaxMM:     maxMM,
+	}
+	for fi := 0; fi < faceCount; fi++ {
+		_, area := triNormalArea(
+			topo.Verts[topo.Faces[fi*3]],
+			topo.Verts[topo.Faces[fi*3+1]],
+			topo.Verts[topo.Faces[fi*3+2]],
+		)
+		adj.Area[fi] = area
+	}
+	for _, e := range topo.Edges {
+		uses := e.Uses
+		for i := 0; i < len(uses); i++ {
+			for j := i + 1; j < len(uses); j++ {
+				a, b := uses[i].Fi, uses[j].Fi
+				if a >= 0 && a < faceCount && b >= 0 && b < faceCount && a != b {
+					adj.Pairs = append(adj.Pairs, [2]int32{int32(a), int32(b)})
+				}
+			}
+		}
+	}
+	for fi := 0; fi < faceCount; fi++ {
+		h := int(hitFace[fi])
+		if h >= 0 && h < faceCount && h != fi {
+			adj.Pairs = append(adj.Pairs, [2]int32{int32(fi), int32(h)})
+		}
+	}
+	return adj
+}
+
+// WriteThinWallSnapshot 将薄壁重算快照写入 <OutputDir>/thinwall.bin。
+// 二进制布局：魔数 8B + uint32 面数 + uint32 邻接对数 + float64 最小/最大壁厚
+// + 每面 (float64 壁厚, float64 面积, int32 命中面) + 每对 (int32 a, int32 b)。
+func WriteThinWallSnapshot(path string, adj *ThinWallSnapshot) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	bw := bufio.NewWriterSize(file, 256*1024)
+	head := make([]byte, 32)
+	copy(head[:8], thinWallDataMagic)
+	binary.LittleEndian.PutUint32(head[8:12], uint32(len(adj.Thickness)))
+	binary.LittleEndian.PutUint32(head[12:16], uint32(len(adj.Pairs)))
+	binary.LittleEndian.PutUint64(head[16:24], math.Float64bits(adj.MinMM))
+	binary.LittleEndian.PutUint64(head[24:32], math.Float64bits(adj.MaxMM))
+	if _, err := bw.Write(head); err != nil {
+		file.Close()
+		return err
+	}
+	var rec [20]byte
+	for fi, t := range adj.Thickness {
+		binary.LittleEndian.PutUint64(rec[0:8], math.Float64bits(t))
+		binary.LittleEndian.PutUint64(rec[8:16], math.Float64bits(adj.Area[fi]))
+		binary.LittleEndian.PutUint32(rec[16:20], uint32(adj.HitFace[fi]))
+		if _, err := bw.Write(rec[:]); err != nil {
+			file.Close()
+			return err
+		}
+	}
+	var pair [8]byte
+	for _, p := range adj.Pairs {
+		binary.LittleEndian.PutUint32(pair[0:4], uint32(p[0]))
+		binary.LittleEndian.PutUint32(pair[4:8], uint32(p[1]))
+		if _, err := bw.Write(pair[:]); err != nil {
+			file.Close()
+			return err
+		}
+	}
+	if err := bw.Flush(); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
+}
+
+// ReadThinWallSnapshot 读取薄壁重算快照（供设置保存后重算使用）。
+func ReadThinWallSnapshot(path string) (*ThinWallSnapshot, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < 32 || string(raw[:8]) != thinWallDataMagic {
+		return nil, fmt.Errorf("invalid thin wall snapshot magic")
+	}
+	faceCount := int(binary.LittleEndian.Uint32(raw[8:12]))
+	pairCount := int(binary.LittleEndian.Uint32(raw[12:16]))
+	want := 32 + faceCount*20 + pairCount*8
+	if faceCount <= 0 || len(raw) != want {
+		return nil, fmt.Errorf("invalid thin wall snapshot size: %d vs %d", len(raw), want)
+	}
+	adj := &ThinWallSnapshot{
+		Thickness: make([]float64, faceCount),
+		Area:      make([]float64, faceCount),
+		HitFace:   make([]int32, faceCount),
+		Pairs:     make([][2]int32, pairCount),
+		MinMM:     math.Float64frombits(binary.LittleEndian.Uint64(raw[16:24])),
+		MaxMM:     math.Float64frombits(binary.LittleEndian.Uint64(raw[24:32])),
+	}
+	off := 32
+	for fi := 0; fi < faceCount; fi++ {
+		adj.Thickness[fi] = math.Float64frombits(binary.LittleEndian.Uint64(raw[off : off+8]))
+		adj.Area[fi] = math.Float64frombits(binary.LittleEndian.Uint64(raw[off+8 : off+16]))
+		adj.HitFace[fi] = int32(binary.LittleEndian.Uint32(raw[off+16 : off+20]))
+		off += 20
+	}
+	for pi := 0; pi < pairCount; pi++ {
+		adj.Pairs[pi] = [2]int32{
+			int32(binary.LittleEndian.Uint32(raw[off : off+4])),
+			int32(binary.LittleEndian.Uint32(raw[off+4 : off+8])),
+		}
+		off += 8
+	}
+	return adj, nil
+}
+
+// ComputeThinWallResult 按用户设置的壁厚区间与面积阈值统计「薄壁检测结果」。
+// 高风险面片 = 薄壁：仅高风险档中面积 > 阈值的连通区域计入「薄壁区域数量」(pcs)；
+// 三档数量分别统计各区间内面积 > 阈值的连通区域数。
+func ComputeThinWallResult(adj *ThinWallSnapshot, settings PrintRiskThinWallSettings) *PrintRiskThinWallResult {
+	// 射线测厚会在法向内侧偏移 eps（约对角线 ×1e-6），边界值可能略大于设定分界；
+	// 给上界留 0.0001 mm 容差，让 0.500 mm 薄板稳定归入「0~0.5 mm」高风险档。
+	const bandToleranceMM = 1e-4
+	faceCount := len(adj.Thickness)
+	bandOf := make([]int, faceCount)
+	for i := range bandOf {
+		bandOf[i] = -1
+	}
+	for fi, t := range adj.Thickness {
+		if math.IsNaN(t) || math.IsInf(t, 0) || t <= 0 {
+			continue
+		}
+		bi := len(settings.Bands) - 1 // 默认落入最后一档（低风险，无上限）
+		for i, b := range settings.Bands {
+			if b.MaxMM > 0 && t <= b.MaxMM+bandToleranceMM {
+				bi = i
+				break
+			}
+		}
+		bandOf[fi] = bi
+	}
+
+	parent := make([]int, faceCount)
+	for i := range parent {
+		parent[i] = i
+	}
+	var find func(int) int
+	find = func(x int) int {
+		for parent[x] != x {
+			parent[x] = parent[parent[x]]
+			x = parent[x]
+		}
+		return x
+	}
+	// 只合并同档面片：不同风险档之间不跨界聚合，保证三档 pcs 统计口径清晰。
+	for _, p := range adj.Pairs {
+		a, b := int(p[0]), int(p[1])
+		if a < 0 || a >= faceCount || b < 0 || b >= faceCount || bandOf[a] < 0 || bandOf[a] != bandOf[b] {
+			continue
+		}
+		ra, rb := find(a), find(b)
+		if ra != rb {
+			parent[rb] = ra
+		}
+	}
+
+	type cluster struct {
+		band   int
+		area   float64
+		minT   float64
+		faces  int
+	}
+	groups := make(map[int]*cluster)
+	for fi := 0; fi < faceCount; fi++ {
+		if bandOf[fi] < 0 || adj.Area[fi] <= 0 {
+			continue
+		}
+		root := find(fi)
+		c := groups[root]
+		if c == nil {
+			c = &cluster{band: bandOf[fi], minT: math.Inf(1)}
+			groups[root] = c
+		}
+		c.area += adj.Area[fi]
+		c.faces++
+		if adj.Thickness[fi] < c.minT {
+			c.minT = adj.Thickness[fi]
+		}
+	}
+	counts := map[string]int{"high": 0, "medium": 0, "low": 0}
+	for _, c := range groups {
+		if c.area <= settings.AreaThresholdMM2 {
+			continue // 面积未超过「薄壁区域定义」阈值，视为噪点忽略
+		}
+		counts[settings.Bands[c.band].Key]++
+	}
+	return &PrintRiskThinWallResult{
+		HasRisk:        counts["high"] > 0,
+		Settings:       settings,
+		BandCounts:     counts,
+		ThinWallCount:  counts["high"],
+		MaxThicknessMM: round3(adj.MaxMM),
+		MinThicknessMM: round3(adj.MinMM),
+	}
 }
 
 // RunPrintRiskJob 执行一次打印风险分析（--worker 子进程，Operation = "print-risk"）。
@@ -192,6 +529,10 @@ func RunPrintRiskJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error
 	if err := writeRiskMesh(meshPath, topo, analysis.levels); err != nil {
 		return nil, newError("E_PRINT_RISK_OUTPUT", "写入风险着色网格失败，请检查磁盘空间与权限。", 500, "")
 	}
+	// 保存薄壁重算快照：用户在「薄壁区间设置」中保存新区间时，服务端无需重跑射线检测即可重算 pcs。
+	if err := WriteThinWallSnapshot(filepath.Join(job.OutputDir, "thinwall.bin"), analysis.thinAdj); err != nil {
+		return nil, newError("E_PRINT_RISK_OUTPUT", "写入薄壁检测快照失败，请检查磁盘空间与权限。", 500, "")
+	}
 
 	result := analysis.result
 	result.SourceFormat = job.FormatKey
@@ -201,13 +542,15 @@ func RunPrintRiskJob(job WorkerJob, emit ProgressEmitter) (map[string]any, error
 		"summary":      result.Summary,
 		"bins":         result.Bins,
 		"regions":      result.Regions,
+		"thinWall":     result.ThinWall,
 		"warnings":     result.Warnings,
 	}, nil
 }
 
 type printRiskAnalysis struct {
-	levels []uint8 // 每个面 0=低 1=中 2=高
-	result PrintRiskResult
+	levels  []uint8 // 每个面 0=低 1=中 2=高
+	thinAdj *ThinWallSnapshot
+	result  PrintRiskResult
 }
 
 // analyzePrintRisk 对拓扑做 BVH 射线壁厚测量、风险分级与薄壁区域聚类。
@@ -352,10 +695,10 @@ func analyzePrintRisk(topo *Topology, emit ProgressEmitter) (*printRiskAnalysis,
 		}
 	}
 
+	minT := math.Inf(1)
+	maxT := 0.0
 	if len(measured) > 0 {
 		sum := 0.0
-		minT := math.Inf(1)
-		maxT := 0.0
 		for _, t := range measured {
 			sum += t
 			if t < minT {
@@ -404,14 +747,19 @@ func analyzePrintRisk(topo *Topology, emit ProgressEmitter) (*printRiskAnalysis,
 		warnings = append(warnings, fmt.Sprintf("共检测到 %d 处薄壁区域，明细仅列出风险最高的前 %d 处。", len(regionsAll), maxRegionDetails))
 	}
 
+	// 构造「薄壁检测结果」及其重算快照（默认区间 0~0.5 / 0.5~1.2 / 1.2 以上 mm）。
+	thinAdj := BuildThinWallSnapshot(topo, thickness, hitFace, summary.MinThicknessMM, summary.MaxThicknessMM)
+	thinWall := ComputeThinWallResult(thinAdj, DefaultPrintRiskThinWallSettings())
+
 	result := PrintRiskResult{
 		Thresholds: PrintRiskThresholds{HighMM: PrintRiskHighMM, MediumMM: PrintRiskMediumMM},
 		Summary:    summary,
 		Bins:       thicknessBins(measured),
 		Regions:    regions,
+		ThinWall:   thinWall,
 		Warnings:   warnings,
 	}
-	return &printRiskAnalysis{levels: levels, result: result}, nil
+	return &printRiskAnalysis{levels: levels, thinAdj: thinAdj, result: result}, nil
 }
 
 // clusterThinRegions 用并查集把薄壁面片合并成区域，返回按风险/厚度排序后的区域列表。

@@ -288,12 +288,38 @@ export interface PrintRiskSummary {
   volumeMM3: number;
 }
 
+/** 薄壁区间设置中的单档壁厚区间与显示色值（key 为 high | medium | low）。 */
+export interface PrintRiskThinBand {
+  key: 'high' | 'medium' | 'low';
+  label: string;
+  minMM: number;
+  maxMM: number; // 0 表示无上限（仅 low 档）
+  color: string;
+}
+
+/** 用户可保存的薄壁区间设置。 */
+export interface PrintRiskThinWallSettings {
+  areaThresholdMM2: number;
+  bands: PrintRiskThinBand[];
+}
+
+/** 薄壁检测结果汇总，数量单位均为 pcs（连通薄壁区域数）。 */
+export interface PrintRiskThinWallResult {
+  hasRisk: boolean;
+  settings: PrintRiskThinWallSettings;
+  bandCounts: Record<string, number>;
+  thinWallCount: number;
+  maxThicknessMM: number;
+  minThicknessMM: number;
+}
+
 export interface PrintRiskResult {
   sourceFormat: string;
   thresholds: PrintRiskThresholds;
   summary: PrintRiskSummary;
   bins: PrintRiskBin[];
   regions: PrintRiskRegion[];
+  thinWall?: PrintRiskThinWallResult;
   warnings?: string[];
 }
 

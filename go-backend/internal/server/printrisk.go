@@ -596,6 +596,32 @@ func (m *PrintRiskManager) ResolveMesh(id string) (*PrintRiskJob, string, error)
 	return job, path, nil
 }
 
+// UpdateThinWall 按用户保存的「薄壁区间设置」重算薄壁检测结果并写回任务结果。
+// 依托分析时保存的 thinwall.bin 紧凑快照，无需重新读取源文件或重跑射线检测。
+func (m *PrintRiskManager) UpdateThinWall(id string, settings engine.PrintRiskThinWallSettings) (*engine.PrintRiskThinWallResult, error) {
+	settings, err := engine.ValidatePrintRiskThinWallSettings(settings)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job := m.jobs[id]
+	if job == nil {
+		return nil, engine.NewError("E_PRINT_RISK_NOT_FOUND", "找不到该分析记录，可能已被清理。", 404, "")
+	}
+	if job.Status != "done" || job.Result == nil {
+		return nil, engine.NewError("E_PRINT_RISK_NOT_READY", "分析尚未完成，暂时无法更新薄壁区间设置。", 409, "")
+	}
+	adj, err := engine.ReadThinWallSnapshot(filepath.Join(m.risksDir, id, "thinwall.bin"))
+	if err != nil {
+		return nil, engine.NewError("E_PRINT_RISK_EXPIRED", "该分析的薄壁重算数据已不可用，请重新上传文件分析。", 410, "")
+	}
+	res := engine.ComputeThinWallResult(adj, settings)
+	job.Result.ThinWall = res
+	m.persistLocked(job)
+	return res, nil
+}
+
 /* ------------------------------ HTTP 处理 ------------------------------ */
 
 func (a *App) handlePrintRiskCreate(w http.ResponseWriter, r *http.Request) {
@@ -663,6 +689,22 @@ func (a *App) handlePrintRiskMesh(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
+// handlePrintRiskThinWallSettings 保存「薄壁区间设置」，基于分析快照重算并返回薄壁检测结果。
+func (a *App) handlePrintRiskThinWallSettings(w http.ResponseWriter, r *http.Request) {
+	var req engine.PrintRiskThinWallSettings
+	dec := json.NewDecoder(io.LimitReader(r.Body, 32*1024))
+	if err := dec.Decode(&req); err != nil {
+		writeErrCode(w, 400, "E_BAD_REQUEST", "薄壁区间设置格式无效。", "")
+		return
+	}
+	res, err := a.PrintRisk.UpdateThinWall(r.PathValue("id"), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "thinWall": res})
+}
+
 func (a *App) handlePrintRiskReport(w http.ResponseWriter, r *http.Request) {
 	job := a.PrintRisk.GetJob(r.PathValue("id"))
 	if job == nil {
@@ -702,6 +744,7 @@ type printRiskReportView struct {
 	AnalyzedAt     string
 	Thresholds     engine.PrintRiskThresholds
 	Summary        engine.PrintRiskSummary
+	ThinWall       *engine.PrintRiskThinWallResult
 	Bins           []printRiskReportBin
 	Regions        []engine.PrintRiskRegion
 	Warnings       []string
@@ -743,7 +786,8 @@ func renderPrintRiskReport(job *PrintRiskJob) (string, error) {
 	view := printRiskReportView{
 		SourceName: job.SourceName, FormatLabel: job.FormatLabel, SizeText: formatBytesHuman(job.Size),
 		AnalyzedAt: time.UnixMilli(job.CreatedAt).Format("2006-01-02 15:04:05"),
-		Thresholds: res.Thresholds, Summary: sum, Bins: bins, Regions: res.Regions, Warnings: res.Warnings,
+		Thresholds: res.Thresholds, Summary: sum, ThinWall: res.ThinWall,
+		Bins: bins, Regions: res.Regions, Warnings: res.Warnings,
 		HighPct:   round1(float64(sum.HighFaces) * 100 / float64(total)),
 		MediumPct: round1(float64(sum.MediumFaces) * 100 / float64(total)),
 		LowPct:    round1(float64(sum.LowFaces) * 100 / float64(total)),
@@ -819,9 +863,18 @@ const printRiskReportHTML = `<!DOCTYPE html>
   .muted { color: #6b7890; font-size: 12px; }
   .warn-box { background: #fff8e8; border: 1px solid #f6dfae; color: #7a5514; border-radius: 10px; padding: 10px 14px; font-size: 12.5px; margin-top: 10px; }
   .empty { background: #f2fbf6; border: 1px solid #ccebd9; color: #176b46; border-radius: 10px; padding: 12px 14px; font-size: 13px; }
+  .thin-flags { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 8px 0 4px; }
+  .thin-flag { display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .thin-flag.risk { background: #fde8e8; color: #b42318; }
+  .thin-flag.safe { background: #e7f8f0; color: #176b46; }
+  .thin-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 12px 0 14px; }
+  .thin-metric { border: 1px solid #e3e8f2; border-radius: 10px; padding: 10px 12px; background: #fafbff; }
+  .thin-metric .label { font-size: 11.5px; color: #6b7890; }
+  .thin-metric .value { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .band-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
   .foot { margin-top: 30px; padding-top: 14px; border-top: 1px dashed #dbe2ee; font-size: 11.5px; color: #8390a6; }
   @media print { body { background: #fff; padding: 0; } .sheet { border: 0; box-shadow: none; padding: 10mm; max-width: none; } }
-  @media (max-width: 720px) { .sheet { padding: 22px 16px; } .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) { .sheet { padding: 22px 16px; } .cards, .thin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>
 </head>
 <body>
@@ -837,6 +890,32 @@ const printRiskReportHTML = `<!DOCTYPE html>
     <div class="card"><div class="label">网格水密性</div><div class="value" style="font-size:16px">{{.WatertightText}}</div><div class="hint">三角面 {{.Summary.Faces}} · 顶点 {{.Summary.Vertices}}</div></div>
     <div class="card"><div class="label">模型尺寸</div><div class="value" style="font-size:16px">{{printf "%.1f" (index .Summary.SizeMM 0)}} × {{printf "%.1f" (index .Summary.SizeMM 1)}} × {{printf "%.1f" (index .Summary.SizeMM 2)}} mm</div><div class="hint">体积 {{printf "%.1f" .Summary.VolumeMM3}} mm³</div></div>
   </div>
+
+  {{if .ThinWall}}
+  <h2>薄壁检测结果</h2>
+  <div class="thin-flags">
+    <span class="thin-flag {{if .ThinWall.HasRisk}}risk{{else}}safe{{end}}">有无风险：{{if .ThinWall.HasRisk}}有风险{{else}}无风险{{end}}</span>
+    <span class="muted">Tips：高风险面片 = 薄壁；数量按连通薄壁区域数（pcs）统计</span>
+  </div>
+  <div class="thin-metrics">
+    <div class="thin-metric"><div class="label">最大壁厚</div><div class="value">{{printf "%.2f" .ThinWall.MaxThicknessMM}} mm</div></div>
+    <div class="thin-metric"><div class="label">最小壁厚</div><div class="value">{{printf "%.2f" .ThinWall.MinThicknessMM}} mm</div></div>
+    <div class="thin-metric"><div class="label">薄壁区域定义</div><div class="value">面积 &gt; {{printf "%.2f" .ThinWall.Settings.AreaThresholdMM2}} mm²</div></div>
+    <div class="thin-metric"><div class="label">薄壁区域数量</div><div class="value">{{.ThinWall.ThinWallCount}} pcs</div></div>
+  </div>
+  <table>
+    <thead><tr><th>薄壁区间 (mm)</th><th>风险等级</th><th class="num">数量 (pcs)</th></tr></thead>
+    <tbody>
+      {{range .ThinWall.Settings.Bands}}
+      <tr>
+        <td><i class="band-swatch" style="background: {{.Color}}"></i>{{.Label}}</td>
+        <td>{{if eq .Key "high"}}高风险{{else if eq .Key "medium"}}中风险{{else}}低风险{{end}}</td>
+        <td class="num">{{index $.ThinWall.BandCounts .Key}} pcs</td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+  {{end}}
 
   <h2>风险色谱与面片占比</h2>
   <div class="legend">

@@ -11,7 +11,9 @@ import {
   RotateCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
@@ -23,17 +25,40 @@ import {
   fetchRawFile,
   getPrintRiskJob,
   listPrintRiskJobs,
+  savePrintRiskThinWall,
   uploadFileWithProgress,
 } from '../lib/api';
 import { authUrl } from '../lib/deploy';
 import { formatBytes } from '../lib/format';
-import type { FileRecord, PrintRiskJob, PrintRiskListItem } from '../types';
+import type { FileRecord, PrintRiskJob, PrintRiskListItem, PrintRiskThinWallSettings } from '../types';
 import type { ViewerSource, ViewerStats } from '../components/ViewerStage';
 
 const ViewerStage = lazy(() => import('../components/ViewerStage').then((m) => ({ default: m.ViewerStage })));
 
 const RISK_EXTS = ['stp', 'step', 'stl', '3mf', 'obj'];
 const DEFAULT_MAX_MB = 100;
+
+/** 「薄壁区间设置」弹窗的可编辑草稿（边界用字符串以便输入过程不丢小数点）。 */
+interface ThinSettingsDraft {
+  highMM: string;
+  mediumMM: string;
+  areaMM2: string;
+  highColor: string;
+  mediumColor: string;
+  lowColor: string;
+}
+
+function thinDraftFrom(settings?: PrintRiskThinWallSettings): ThinSettingsDraft {
+  const bands = settings?.bands;
+  return {
+    highMM: String(bands?.[0]?.maxMM ?? 0.5),
+    mediumMM: String(bands?.[1]?.maxMM ?? 1.2),
+    areaMM2: String(settings?.areaThresholdMM2 ?? 1),
+    highColor: bands?.[0]?.color ?? '#ff1200',
+    mediumColor: bands?.[1]?.color ?? '#ff9529',
+    lowColor: bands?.[2]?.color ?? '#a5a5a5',
+  };
+}
 
 function toPublicError(error: unknown, fallback: string): { message: string; hint: string } {
   if (error instanceof ApiError) return { message: error.message || fallback, hint: error.hint || '' };
@@ -79,6 +104,11 @@ export default function PrintRisk() {
   const [autoRotate, setAutoRotate] = useState(true);
   const [fitSignal, setFitSignal] = useState(0);
   const [stats, setStats] = useState<ViewerStats | null>(null);
+
+  // 「薄壁区间设置」弹窗：保存后由服务端基于分析快照重算 pcs，并同步到结果卡片与 HTML 报告。
+  const [thinSettingsOpen, setThinSettingsOpen] = useState(false);
+  const [thinDraft, setThinDraft] = useState<ThinSettingsDraft>(() => thinDraftFrom());
+  const [savingThinSettings, setSavingThinSettings] = useState(false);
 
   const runSeq = useRef(0);
   const meshLoadedJob = useRef('');
@@ -306,6 +336,47 @@ export default function PrintRisk() {
   const isBusy = uploadPct !== null || (job !== null && (job.status === 'queued' || job.status === 'analyzing'));
   const result = job?.status === 'done' ? job.result : undefined;
   const sum = result?.summary;
+  const thin = result?.thinWall;
+
+  /** 打开「薄壁区间设置」弹窗，用当前结果中的设置作为初值。 */
+  const openThinSettings = () => {
+    setThinDraft(thinDraftFrom(thin?.settings));
+    setThinSettingsOpen(true);
+  };
+
+  /** 保存薄壁区间设置：服务端基于 thinwall.bin 快照重算三档 pcs 与薄壁区域数量。 */
+  const saveThinSettings = async () => {
+    if (!job || !result) return;
+    const high = Number(thinDraft.highMM);
+    const medium = Number(thinDraft.mediumMM);
+    const area = Number(thinDraft.areaMM2);
+    if (!Number.isFinite(high) || !Number.isFinite(medium) || !Number.isFinite(area) ||
+        high <= 0 || medium <= high || medium > 1000 || area < 0 || area > 1e6) {
+      notify('error', '薄壁区间设置无效', '请填写连续递增的区间边界（0 < 高风险上限 < 中风险上限 ≤ 1000 mm），面积阈值不为负。');
+      return;
+    }
+    const settings: PrintRiskThinWallSettings = {
+      areaThresholdMM2: area,
+      bands: [
+        { key: 'high', label: `(0, ${high})`, minMM: 0, maxMM: high, color: thinDraft.highColor },
+        { key: 'medium', label: `(${high}, ${medium})`, minMM: high, maxMM: medium, color: thinDraft.mediumColor },
+        { key: 'low', label: `(${medium}, 以上)`, minMM: medium, maxMM: 0, color: thinDraft.lowColor },
+      ],
+    };
+    setSavingThinSettings(true);
+    try {
+      const res = await savePrintRiskThinWall(job.id, settings);
+      setJob((prev) => (prev && prev.id === job.id && prev.result
+        ? { ...prev, result: { ...prev.result, thinWall: res.thinWall } }
+        : prev));
+      setThinSettingsOpen(false);
+      notify('success', '薄壁区间设置已保存', '已按新区间重新统计薄壁检测结果与报告。');
+    } catch (saveErr) {
+      notify('error', '保存失败', toPublicError(saveErr, '保存薄壁区间设置失败').message);
+    } finally {
+      setSavingThinSettings(false);
+    }
+  };
   const progressPct = uploadPct !== null ? uploadPct : (job?.progress ?? (job?.status === 'done' ? 100 : 0));
   const totalFaces = Math.max(1, sum?.faces || 1);
   const highPct = sum ? Math.round((sum.highFaces / totalFaces) * 1000) / 10 : 0;
@@ -512,6 +583,45 @@ export default function PrintRisk() {
 
             {result && sum ? (
               <>
+                {thin ? (
+                  <div className="split-parts-card pr-thin-card">
+                    <div className="split-parts-head">
+                      <strong>薄壁检测结果</strong>
+                      <button type="button" className="button button--ghost button--sm" onClick={openThinSettings}>
+                        <SlidersHorizontal size={13} /> 薄壁区间设置
+                      </button>
+                    </div>
+                    <div className="pr-thin-risk">
+                      <span>有无风险</span>
+                      <strong className={thin.hasRisk ? 'is-danger' : 'is-ok'}>{thin.hasRisk ? '有风险' : '无风险'}</strong>
+                    </div>
+                    <div className="pr-thin-bands">
+                      <div className="pr-thin-bands-head"><span>薄壁区间 (mm)</span><span>数量显示</span></div>
+                      {thin.settings.bands.map((band) => (
+                        <div className="pr-thin-band-row" key={band.key}>
+                          <span className="pr-thin-band-label">
+                            <i className="pr-thin-swatch" style={{ background: band.color }} />
+                            {band.label}
+                          </span>
+                          <strong>{thin.bandCounts[band.key] ?? 0} pcs</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="pr-thin-metrics">
+                      <div><span>最大壁厚</span><strong>{thin.maxThicknessMM.toFixed(2)} mm</strong></div>
+                      <div><span>最小壁厚</span><strong>{thin.minThicknessMM.toFixed(2)} mm</strong></div>
+                      <div>
+                        <span>薄壁区域</span>
+                        <em>薄壁区域定义 &gt; {formatThinArea(thin.settings.areaThresholdMM2)} mm²</em>
+                      </div>
+                      <div>
+                        <span>薄壁区域数量</span>
+                        <strong className={thin.hasRisk ? 'is-danger' : ''}>{thin.thinWallCount} pcs</strong>
+                      </div>
+                    </div>
+                    <p className="pr-thin-tip">Tips：高风险面片 = 薄壁；按连通薄壁区域数（pcs）统计</p>
+                  </div>
+                ) : null}
                 <div className="pr-summary-grid">
                   <div className="pr-card">
                     <span>薄壁区域</span>
@@ -647,8 +757,68 @@ export default function PrintRisk() {
           </aside>
         </section>
       ) : null}
+
+      {thinSettingsOpen ? (
+        <div className="pr-modal-backdrop" onClick={() => { if (!savingThinSettings) setThinSettingsOpen(false); }}>
+          <div className="pr-modal" role="dialog" aria-modal="true" aria-label="薄壁区间设置" onClick={(e) => e.stopPropagation()}>
+            <div className="pr-modal-head">
+              <strong>薄壁区间设置</strong>
+              <button type="button" className="pr-modal-close" aria-label="关闭" onClick={() => setThinSettingsOpen(false)} disabled={savingThinSettings}>
+                <X size={16} />
+              </button>
+            </div>
+            <p className="pr-modal-tip">Tips：高风险面片 = 薄壁</p>
+            <div className="pr-modal-rows">
+              <div className="pr-modal-row">
+                <input type="color" className="pr-modal-color" aria-label="高风险颜色" value={thinDraft.highColor}
+                  onChange={(e) => setThinDraft((d) => ({ ...d, highColor: e.target.value }))} />
+                <span className="pr-modal-name">高风险</span>
+                <span className="pr-modal-range">0 ~</span>
+                <input type="number" className="pr-modal-input" aria-label="高风险上限 mm" step="0.1" min="0" max="1000"
+                  value={thinDraft.highMM} onChange={(e) => setThinDraft((d) => ({ ...d, highMM: e.target.value }))} />
+                <span className="pr-modal-unit">mm</span>
+              </div>
+              <div className="pr-modal-row">
+                <input type="color" className="pr-modal-color" aria-label="中风险颜色" value={thinDraft.mediumColor}
+                  onChange={(e) => setThinDraft((d) => ({ ...d, mediumColor: e.target.value }))} />
+                <span className="pr-modal-name">中风险</span>
+                <span className="pr-modal-range">{thinDraft.highMM} ~</span>
+                <input type="number" className="pr-modal-input" aria-label="中风险上限 mm" step="0.1" min="0" max="1000"
+                  value={thinDraft.mediumMM} onChange={(e) => setThinDraft((d) => ({ ...d, mediumMM: e.target.value }))} />
+                <span className="pr-modal-unit">mm</span>
+              </div>
+              <div className="pr-modal-row">
+                <input type="color" className="pr-modal-color" aria-label="低风险颜色" value={thinDraft.lowColor}
+                  onChange={(e) => setThinDraft((d) => ({ ...d, lowColor: e.target.value }))} />
+                <span className="pr-modal-name">低风险</span>
+                <span className="pr-modal-range">{thinDraft.mediumMM} mm 以上</span>
+              </div>
+              <div className="pr-modal-row pr-modal-row--area">
+                <span className="pr-modal-name">薄壁区域定义</span>
+                <span className="pr-modal-range">面积 &gt;</span>
+                <input type="number" className="pr-modal-input" aria-label="薄壁区域面积阈值 mm²" step="0.5" min="0" max="1000000"
+                  value={thinDraft.areaMM2} onChange={(e) => setThinDraft((d) => ({ ...d, areaMM2: e.target.value }))} />
+                <span className="pr-modal-unit">mm²</span>
+              </div>
+            </div>
+            <p className="pr-modal-note">三档区间首尾相接；保存后按连通区域数重新统计薄壁检测结果，并同步更新 HTML 报告。</p>
+            <div className="pr-modal-actions">
+              <button type="button" className="button button--ghost button--sm" onClick={() => setThinSettingsOpen(false)} disabled={savingThinSettings}>
+                取消
+              </button>
+              <button type="button" className="button button--primary button--sm" onClick={() => void saveThinSettings()} disabled={savingThinSettings}>
+                {savingThinSettings ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
+}
+
+function formatThinArea(v: number): string {
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
 }
 
 function rankDone(job: PrintRiskJob | null): boolean {

@@ -126,6 +126,56 @@ func TestPrintRiskAPI(t *testing.T) {
 	if cd := repRes.Header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") {
 		t.Errorf("报告应作为附件下载，实际 Content-Disposition=%s", cd)
 	}
+	if !strings.Contains(html, "薄壁检测结果") || !strings.Contains(html, "薄壁区域数量") {
+		t.Errorf("报告应包含薄壁检测结果区块")
+	}
+
+	// 「薄壁区间设置」：保存自定义区间后应基于快照重算并持久化。
+	custom := map[string]any{
+		"areaThresholdMM2": 1.0,
+		"bands": []map[string]any{
+			{"key": "high", "minMM": 0.0, "maxMM": 0.3, "color": "#ff1200"},
+			{"key": "medium", "minMM": 0.3, "maxMM": 0.8, "color": "#ff9529"},
+			{"key": "low", "minMM": 0.8, "maxMM": 0.0, "color": "#a5a5a5"},
+		},
+	}
+	setRes, setBody := doJSON(t, "POST", "/api/print-risk/"+jobID+"/thin-wall", custom)
+	if setRes.StatusCode != 200 {
+		t.Fatalf("保存薄壁区间设置应返回 200，实际 %d %v", setRes.StatusCode, setBody)
+	}
+	tw, _ := setBody["thinWall"].(map[string]any)
+	settings, _ := tw["settings"].(map[string]any)
+	if settings["areaThresholdMM2"].(float64) != 1.0 {
+		t.Errorf("薄壁区间设置未生效: %v", settings)
+	}
+	bands, _ := settings["bands"].([]any)
+	if len(bands) != 3 || bands[0].(map[string]any)["label"] != "(0, 0.3)" {
+		t.Errorf("薄壁区间标签未更新: %v", bands)
+	}
+
+	// 再次查询任务与报告，确认设置已持久化。
+	_, refreshed := doJSON(t, "GET", "/api/print-risk/"+jobID, nil)
+	refreshedRisk, _ := refreshed["risk"].(map[string]any)
+	refreshedResult, _ := refreshedRisk["result"].(map[string]any)
+	refreshedTW, _ := refreshedResult["thinWall"].(map[string]any)
+	refreshedSettings, _ := refreshedTW["settings"].(map[string]any)
+	if refreshedSettings["areaThresholdMM2"].(float64) != 1.0 {
+		t.Errorf("薄壁区间设置未持久化到任务结果: %v", refreshedTW)
+	}
+
+	// 非法区间应返回 400。
+	bad := map[string]any{
+		"areaThresholdMM2": 1.0,
+		"bands": []map[string]any{
+			{"key": "high", "minMM": 0.0, "maxMM": 0.5, "color": "#ff1200"},
+			{"key": "medium", "minMM": 0.6, "maxMM": 1.2, "color": "#ff9529"},
+			{"key": "low", "minMM": 1.2, "maxMM": 0.0, "color": "#a5a5a5"},
+		},
+	}
+	badRes, badBody := doJSON(t, "POST", "/api/print-risk/"+jobID+"/thin-wall", bad)
+	if badRes.StatusCode != 400 {
+		t.Errorf("不连续的薄壁区间应返回 400，实际 %d %v", badRes.StatusCode, badBody)
+	}
 }
 
 func TestPrintRiskRejectsUnsupportedFormat(t *testing.T) {

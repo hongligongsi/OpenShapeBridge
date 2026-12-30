@@ -1,4 +1,4 @@
-import type { CNCJob, CNCListItem, Capabilities, FileRecord, Job, Posture, PrintRiskJob, PrintRiskListItem, QueueState, SplitJob } from '../types';
+import type { CNCJob, CNCListItem, Capabilities, FileRecord, Job, Posture, PrintRiskJob, PrintRiskListItem, PrintRiskThinWallResult, PrintRiskThinWallSettings, QueueState, SplitJob } from '../types';
 import { authHeaders } from './deploy';
 
 /** 带稳定错误码的接口异常，便于界面区分“桥接未接入”“超过 200 MB”等情况。 */
@@ -257,6 +257,14 @@ export function listPrintRiskJobs(): Promise<{ jobs: PrintRiskListItem[] }> {
 /** 取消排队或执行中的打印风险分析。 */
 export function cancelPrintRiskJob(id: string): Promise<{ risk: PrintRiskJob }> {
   return request<{ risk: PrintRiskJob }>(`/api/print-risk/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+}
+
+/** 保存「薄壁区间设置」，服务端基于分析快照重算并返回薄壁检测结果。 */
+export function savePrintRiskThinWall(id: string, settings: PrintRiskThinWallSettings): Promise<{ ok: boolean; thinWall: PrintRiskThinWallResult }> {
+  return request<{ ok: boolean; thinWall: PrintRiskThinWallResult }>(
+    `/api/print-risk/${encodeURIComponent(id)}/thin-wall`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) },
+  );
 }
 
 /** 获取风险着色网格（OSBRISK1 二进制：面片坐标 + 低/中/高风险等级），供 ViewerStage 着色渲染。 */

@@ -383,6 +383,7 @@ func (a *App) routes() {
 	m.HandleFunc("GET /api/print-risk/{id}", a.handlePrintRiskGet)
 	m.HandleFunc("POST /api/print-risk/{id}/cancel", a.handlePrintRiskCancel)
 	m.HandleFunc("GET /api/print-risk/{id}/mesh", a.handlePrintRiskMesh)
+	m.HandleFunc("POST /api/print-risk/{id}/thin-wall", a.handlePrintRiskThinWallSettings)
 	m.HandleFunc("GET /api/print-risk/{id}/report", a.handlePrintRiskReport)
 	// CNC 制造分析：提交 → 轮询结果 → 最近记录 / 取消 / 问题着色网格 / 一键生成报告。
 	m.HandleFunc("POST /api/cnc-analysis", a.handleCNCCreate)

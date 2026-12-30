@@ -1676,6 +1676,75 @@ svg { flex: none; }
 .pr-info-card .split-status-actions { justify-content: flex-start; }
 .print-risk-page .split-side { min-width: 0; }
 
+/* 薄壁检测结果：汇总卡片 +「薄壁区间设置」弹窗（三档颜色/边界可保存重算）。 */
+.pr-thin-card { display: flex; flex-direction: column; gap: 10px; }
+.pr-thin-card .split-parts-head { align-items: center; }
+.pr-thin-risk {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 9px 12px; border-radius: var(--r-sm); background: var(--bg-soft); border: 1px solid var(--line);
+}
+.pr-thin-risk > span { font-size: 12px; color: var(--muted); }
+.pr-thin-risk > strong { font-size: 16px; font-weight: 600; }
+.pr-thin-risk > strong.is-danger { color: var(--danger-ink); }
+.pr-thin-risk > strong.is-ok { color: var(--ok-ink); }
+.pr-thin-bands { display: flex; flex-direction: column; gap: 4px; }
+.pr-thin-bands-head { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 0 2px 2px; }
+.pr-thin-band-row {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 10px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line);
+}
+.pr-thin-band-label { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.pr-thin-swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.pr-thin-band-row > strong { font-family: var(--font-mono); font-size: 13px; color: var(--ink); font-weight: 600; }
+.pr-thin-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.pr-thin-metrics > div {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 11px;
+  border-radius: var(--r-sm); background: var(--bg-soft); border: 1px solid var(--line); min-width: 0;
+}
+.pr-thin-metrics span { font-size: 11px; color: var(--muted); }
+.pr-thin-metrics strong { font-size: 14px; color: var(--ink); font-family: var(--font-mono); font-weight: 600; }
+.pr-thin-metrics strong.is-danger { color: var(--danger-ink); }
+.pr-thin-metrics em { font-style: normal; font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
+.pr-thin-tip { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+.pr-modal-backdrop {
+  position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: rgba(15, 23, 42, 0.36);
+}
+.pr-modal {
+  width: min(430px, 100%); padding: 20px; border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg);
+}
+.pr-modal-head { display: flex; align-items: center; justify-content: space-between; }
+.pr-modal-head strong { font-size: 16px; color: var(--ink); font-weight: 600; }
+.pr-modal-close {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.pr-modal-close:hover { background: var(--bg-soft); color: var(--ink); }
+.pr-modal-tip { margin: 8px 0 14px; font-size: 12px; color: var(--muted); }
+.pr-modal-rows { display: flex; flex-direction: column; gap: 8px; }
+.pr-modal-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--bg-soft);
+  font-size: 12.5px; color: var(--ink-2);
+}
+.pr-modal-name { font-weight: 600; color: var(--ink); min-width: 64px; }
+.pr-modal-range { flex: 1; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.pr-modal-input {
+  width: 68px; padding: 4px 6px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: 12.5px; text-align: right;
+}
+.pr-modal-input:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.pr-modal-color {
+  width: 26px; height: 26px; padding: 0; border: 1px solid var(--line);
+  border-radius: 7px; background: transparent; cursor: pointer; flex: none;
+}
+.pr-modal-unit { font-size: 11.5px; color: var(--muted); min-width: 22px; }
+.pr-modal-row--area { margin-top: 4px; }
+.pr-modal-note { margin: 12px 0 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+.pr-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
 /* CNC 制造分析：问题着色网格使用灰蓝（正常）/ 橙（中风险）/ 红（高风险）。 */
 .cnc-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; }
 .cnc-dot--normal { background: #8ca1b8; }
