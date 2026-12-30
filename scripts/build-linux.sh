@@ -10,6 +10,10 @@
 #   OCCT_ROOT        OpenCascade 安装前缀（含 include/opencascade 与 lib/libTK*.so）。默认 /opt/occt
 #   OPENNURBS_SRC    openNURBS 源码目录。默认 <repo>/.toolchain/opennurbs/src；不存在时按固定 tag 克隆
 #   OPENNURBS_BUILD  openNURBS 构建目录。默认 <repo>/.toolchain/opennurbs/build-linux
+#   IFCO_ROOT        IfcOpenShell 0.7.1 根目录（含 src/ 与 build-mingw/build-linux 编译产物）。
+#                    可选：提供时静态链接 IfcOpenShell 精确 IFC 内核（LGPL-3.0，需另行构建，
+#                    见 scripts/build-ifcopenshell.ps1 的同等配方）；缺省时编译 OSB_NO_IFCOPENSHELL
+#                    stub，IFC 转换自动回退轻量面片解析器（见 ifcopenshell_bridge.cpp 顶部说明）。
 #   OUT_FILE         二进制输出路径。默认 go-backend/dist/OpenShapeBridge
 #   GO_EXE           go 可执行文件。默认 PATH 中的 go
 #
@@ -79,12 +83,44 @@ if [ -f "$ROOT/dist/index.html" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3) Go CGO 构建
+# 3) IfcOpenShell 精确 IFC 内核（可选：IFCO_ROOT 提供已编译静态库时启用）
+# ---------------------------------------------------------------------------
+IFCO_DEFINES=""
+IFCO_INCS=""
+IFCO_LIBS=""
+if [ -n "${IFCO_ROOT:-}" ] && [ -d "$IFCO_ROOT/src/ifcparse" ]; then
+  IFCO_BUILD="${IFCO_BUILD:-$IFCO_ROOT/build-linux}"
+  if [ "$(ls "$IFCO_BUILD"/libIfcGeom*.a "$IFCO_BUILD"/libIfcParse.a 2>/dev/null | wc -l)" -lt 2 ]; then
+    echo "IFCO_ROOT 指定的目录里缺少 IfcOpenShell 静态库产物：$IFCO_BUILD"; exit 1
+  fi
+  # 编译 bridge 需要两套头文件：IfcOpenShell（src/ 相对包含）与 Boost（IFC 头里用 shared_ptr/function）。
+  [ -d "${BOOST_ROOT:-/nonexistent}/boost" ] || { echo "启用 IfcOpenShell 需要 BOOST_ROOT 指向 Boost 源码根（含 boost/ 头目录）"; exit 1; }
+  IFCO_INCS="-I$IFCO_ROOT/src -I$BOOST_ROOT"
+  IFCO_DEFINES=""
+  IFCO_LIBS="$(ls "$IFCO_BUILD"/libIfcParse.a "$IFCO_BUILD"/libIfcGeom*.a)"
+  # Boost 静态库：链接时按 IfcOpenShell 依赖放入组内；缺失时仅告警——部分符号可能已由
+  # IfcOpenShell 内联化，真正缺符号会在链接期报错，再按报错补库即可。
+  IFCO_BOOST=""
+  for b in system thread program_options regex date_time; do
+    f="$IFCO_BUILD/libboost_$b.a"
+    [ -f "$f" ] && IFCO_BOOST="$IFCO_BOOST $f"
+  done
+  echo "==> IfcOpenShell 精确 IFC 内核：已启用"
+else
+  IFCO_INCS=""
+  IFCO_DEFINES="-DOSB_NO_IFCOPENSHELL"
+  IFCO_LIBS=""
+  IFCO_BOOST=""
+  echo "==> IfcOpenShell 精确 IFC 内核：未提供（IFC 走轻量面片回退）"
+fi
+
+# ---------------------------------------------------------------------------
+# 4) Go CGO 构建
 # ---------------------------------------------------------------------------
 export CGO_ENABLED=1
 # 消费方编译标志与 openNURBS 静态库保持一致（同为 Linux/GCC 默认平台检测，不带 Windows 专有宏）。
 # -fno-strict-aliasing 同样必需：桥接代码与 openNURBS 头里的内联函数共享同一套类型双关假设。
-export CGO_CXXFLAGS="-I$OCCT_ROOT/include/opencascade -I$OPENNURBS_SRC -std=gnu++17 -fno-strict-aliasing"
+export CGO_CXXFLAGS="-I$OCCT_ROOT/include/opencascade -I$OPENNURBS_SRC $IFCO_INCS $IFCO_DEFINES -std=gnu++17 -fno-strict-aliasing"
 export CGO_CFLAGS="-fno-strict-aliasing"
 
 # 排除可视化/测试类 TK 模块，只保留数据交换所需（与 build-go.ps1 的排除规则一致）。
@@ -98,7 +134,8 @@ done
 [ -n "$OCCT_LIBS" ] || { echo "在 $OCCT_ROOT/lib 下找不到 libTK*.so"; exit 1; }
 
 # -ldl：openNURBS 在 Linux 用 dladdr 定位字体目录；-lpthread / -lm 为 freetype 与 Go 运行时所需。
-export CGO_LDFLAGS="-Wl,--start-group ${ON_LIBS[*]} $OCCT_LIBS -Wl,--end-group -ldl -lpthread -lm"
+# IfcOpenShell 与 Boost 静态库一并放进 --start-group（符号按需拉取，顺序无关）。
+export CGO_LDFLAGS="-Wl,--start-group ${ON_LIBS[*]} $OCCT_LIBS $IFCO_LIBS $IFCO_BOOST -Wl,--end-group -ldl -lpthread -lm"
 
 echo "==> go build → $OUT_FILE"
 mkdir -p "$(dirname "$OUT_FILE")"

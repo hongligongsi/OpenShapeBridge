@@ -11,6 +11,11 @@ $occt = if ($env:OCCT_ROOT) { $env:OCCT_ROOT } else { Join-Path $env:USERPROFILE
 $mingw = if ($env:MINGW_BIN) { $env:MINGW_BIN } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\mingw64\mingw64\bin" }
 $openNurbs = if ($env:OPENNURBS_LIB) { $env:OPENNURBS_LIB } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\build-mingw-ucrt\libopennurbs.a" }
 $openNurbsSource = if ($env:OPENNURBS_SOURCE) { $env:OPENNURBS_SOURCE } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\src" }
+# IfcOpenShell：库已就绪则测精确链路；否则以 stub 编译（IFC 精确测试自动 skip），不在这里自动构建。
+$ifcRoot = if ($env:IFCO_ROOT) { $env:IFCO_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\ifcopenshell" }
+$ifcSource = Join-Path $ifcRoot "src"
+$ifcBuild = Join-Path $ifcRoot "build-mingw"
+$boostRoot = if ($env:BOOST_ROOT) { $env:BOOST_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\boost_1_83_0" }
 $dist = Join-Path $goDir "dist"
 
 if (-not (Test-Path -LiteralPath (Join-Path $dist "OpenShapeBridge.exe"))) {
@@ -18,15 +23,34 @@ if (-not (Test-Path -LiteralPath (Join-Path $dist "OpenShapeBridge.exe"))) {
   exit 1
 }
 
+# IfcOpenShell 链接开关：核心四库齐全才启用精确内核，缺一个就走 stub。
+$ifcCore = @("libIfcParse.a", "libIfcGeom.a", "libIfcGeom_ifc2x3.a", "libIfcGeom_ifc4.a")
+$ifcReady = -not ($ifcCore | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ifcBuild $_)) })
+
 $env:PATH = "$dist;$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
 # CGO 编译参数必须与 scripts/build-go.ps1 完全一致：openNURBS 的宏决定类内存布局。
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
+# 精确内核启用时还要带 IfcOpenShell 源码目录与 Boost 头目录（IfcFile.h 直接 include <boost/*>）。
+$ifcCxx = if ($ifcReady) { "-I$ifcSource -I$boostRoot -DSCHEMA_SEQ=(2x3)(4)" } else { "-DOSB_NO_IFCOPENSHELL" }
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource $ifcCxx -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |
   ForEach-Object { $_.FullName }) -join " "
-$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite"
+
+$ifcLink = ""
+if ($ifcReady) {
+  $ifcLink = (Get-ChildItem $ifcBuild -Filter "libIfc*.a" | ForEach-Object { "`"$($_.FullName)`"" }) -join " "
+  $boostSimple = Join-Path $boostRoot "stage\lib\simple"
+  $boostLink = (Get-ChildItem $boostSimple -Filter "libboost_*-mt-x64.a" |
+    Where-Object { $_.Name -match "system|thread|program_options|regex|date_time" } |
+    ForEach-Object { "`"$($_.FullName)`"" }) -join " "
+  if ($boostLink) { $ifcLink = "$ifcLink $boostLink" }
+  Write-Output "IFC 精确内核：已链接 IfcOpenShell 静态库"
+} else {
+  Write-Output "IFC 精确内核：stub 模式（未编译 IfcOpenShell，精确链路测试将跳过）"
+}
+$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs $ifcLink -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite$(if ($ifcReady) { ' -lbcrypt -lwinpthread' })"
 
 Push-Location $goDir
 try {

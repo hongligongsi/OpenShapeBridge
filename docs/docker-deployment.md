@@ -122,6 +122,7 @@ server {
 - **压缩包格式**：ZIP / 7Z / RAR4 可直接导入（镜像内 p7zip）；**RAR5 需另行安装 `p7zip-rar`** 或改用 ZIP / 7Z。
 - **原生 CAD 桥接**（SLDPRT / PRT / X_T / JT / SAT 等）：需要你拥有合法授权的转换引擎，镜像内不含。可在 compose 里挂载后设 `CX_BRIDGE_CMD`（见 `docs/bridge-engine.md`），否则这些格式按设计报「需授权桥接」。
 - **DWG**：容器镜像内置 GNU LibreDWG 的 `dwg2dxf`（GPL-3.0，独立进程，源码在镜像构建阶段从 GNU 官方下载），DWG 预览开箱即用；R2021 及更高版本的 DWG 不支持（LibreDWG 上游限制）。Windows 本机运行时请执行 `scripts/build-libredwg.ps1` 构建并把 `programs` 目录加入 PATH，或用 `CX_DWG_CONVERTER_CMD` 指向 ODA File Converter。
+- **IFC**：容器镜像不含 IfcOpenShell 精确几何内核（构建时长与体积权衡；LGPL-3.0 静态链接需另行履行合规义务）。镜像构建以 `OSB_NO_IFCOPENSHELL` stub 编译，IFC 转换与预览自动回退内置轻量 IFC-SPF 解析器——只认三角化 / 面片几何（`IfcTriangulatedFaceSet` / `IfcPolygonalFaceSet` / `IfcFacetedBrep`），纯参数化 IFC 会明确报 `E_IFC_NO_GEOMETRY`，不伪造几何。需要精确链路时，在源码构建（`scripts/build-ifcopenshell.ps1` + `scripts/build-go.ps1`）里提供 `IFCO_ROOT`。
 - 构建机需能访问 GitHub 与 npm；内网离线构建需自行镜像这两个源。
 - 镜像基于 linux/amd64；ARM 服务器需自行交叉构建（OCCT 编译时间更长）。
 

@@ -20,7 +20,8 @@
 | 3DM | **支持（内置）** | 内置 openNURBS 读取 Rhino NURBS / B-rep / 挤出 / 网格 / SubD 并转 STEP AP214；无需桥接引擎 | `go-backend/internal/engine/opennurbs_bridge.cpp`；`scripts/build-opennurbs.ps1` 编译静态库 |
 | ZIP / RAR / 7Z 压缩包 | **支持（容器导入）** | 包内受支持的模型逐个入列；单包 ≤200 MB、包内 ≤50 文件、单文件 ≤200 MB、解压后总量 ≤600 MB；拒绝加密包、嵌套压缩包、路径穿越与不支持格式；条目级拒绝不影响其他条目 | `TestArchiveImport`（ZIP、加密标志、嵌套）+ `scripts/e2e.mjs`（浏览器 ZIP 导入） |
 | OBJ / 3MF / PLY / GLB / GLTF | **仅查看（支持）** | 浏览器本地直读并渲染；转 STEP 仍需桥接引擎 | Three.js 加载器；`src/components/ViewerStage.tsx` |
-| DXF / IFC | **仅查看（支持）** | DXF 由浏览器 Canvas 2D 渲染；IFC 由本机轻量 IFC-SPF 解析器提取三角面渲染；转 STEP 需桥接引擎 | `src/lib/dxf.ts`、`go-backend/internal/engine/ifc.go` |
+| DXF | **仅查看（支持）** | DXF 由浏览器 Canvas 2D 渲染；转 STEP 需桥接引擎 | `src/lib/dxf.ts` |
+| IFC | **支持（内置，精确 + 回退双链路）** | 链接 IfcOpenShell 0.7.1（`scripts/build-ifcopenshell.ps1`，LGPL-3.0 静态库）时：IFC2x3–IFC4x3 参数化构件（`IfcExtrudedAreaSolid` 等）逐实体在 OCCT 内核求解为精确 B-Rep，转 STEP AP214 与预览；未链接（Docker / 无 IFCO_ROOT）时自动回退内置轻量 IFC-SPF 解析器，仅提取三角化 / 面片几何（`IfcTriangulatedFaceSet` 等），无面片的参数化 IFC 明确报 `E_IFC_NO_GEOMETRY`，不伪造几何 | `go-backend/internal/engine/ifcopenshell_bridge.cpp`、`ifc.go`；`tests/fixtures/wall.ifc`（0.2m × 3m 墙，验证米→mm 换算） |
 | DWG | **查看需外部工具（自动探测）** | 二进制专有格式，不内置解码器：安装 GNU LibreDWG（`scripts/build-libredwg.ps1`，GPL-3.0 外部进程调用）后 PATH 中的 `dwg2dxf` 会被自动识别，零配置预览；也可用 `CX_DWG_CONVERTER_CMD` 显式指定 ODA File Converter 等转换器。LibreDWG 支持 R1.4–R2018 的读取，R2021+ 不支持 | `go-backend/internal/engine/preview.go`（自动探测）、`scripts/build-libredwg.ps1` |
 
 ## 2. 输入 × 输出矩阵
@@ -33,6 +34,7 @@
 | **IGES / IGS** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **STEP / STP** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **3DM** | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
+| **IFC**（含 IfcOpenShell 精确内核） | 支持 | 支持 | 支持 | 支持 | 支持 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **原生 CAD**（SLDPRT / SLDASM / PRT / X_T / JT / SAT） | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 | 需桥接 |
 | **压缩包内文件** | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 | 同对应格式 |
 
@@ -52,7 +54,7 @@
 | 浏览器 Three.js | STL / OBJ / 3MF / PLY / GLB / GLTF | 否 | 原始字节在浏览器内解析渲染，不落盘到第三方 |
 | 浏览器 Canvas 2D | DXF | 否 | 支持 LINE / LWPOLYLINE / POLYLINE / CIRCLE / ARC / ELLIPSE / TEXT / POINT 与图层颜色 |
 | 本机 OCCT 三角化 | STEP / STP / IGES / IGS / 3DM | 否（Go 后端） | 独立 `--preview` 子进程，输出二进制 STL 供渲染；3DM 由内置 openNURBS 读取 |
-| 本机 IFC-SPF 解析 | IFC | 否（Go 后端） | 提取 `IfcTriangulatedFaceSet` / 面片几何，非完整 IFC BIM 语义渲染 |
+| 本机 IfcOpenShell / 轻量 IFC 解析 | IFC | 否（Go 后端） | 优先 IfcOpenShell 精确求解参数化几何后三角化；未编译 IfcOpenShell 时回退轻量解析器提取 `IfcTriangulatedFaceSet` / 面片几何，非完整 IFC BIM 语义渲染 |
 | 授权桥接 → STEP | X_T / SAT / JT / PRT / SLDPRT / SLDASM | 是 | 无开源解码器；未配置桥接引擎时明确报错，不伪造预览 |
 | 外部 DWG 转换 → DXF | DWG | 是 | 通过 `CX_DWG_CONVERTER_CMD` 调用用户自备的 ODA / LibreDWG 等转换器 |
 

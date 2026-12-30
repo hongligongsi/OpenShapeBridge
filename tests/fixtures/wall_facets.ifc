@@ -1,0 +1,43 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION('Faceted IFC4 wall (tessellation) for fallback-path testing','2;1');
+FILE_NAME('wall_facets.ifc','2026-12-29T00:00:00',('OpenShapeBridge'),('OpenShapeBridge'),'OpenShapeBridge','OpenShapeBridge','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+/* 与 wall.ifc 相同的 0.2m x 3m x 2.5m 墙体，但几何用 IFCTRIANGULATEDFACESET 表达：
+   精确内核（IfcOpenShell）与轻量面片解析器都能处理，用于验证回退链路闭环。 */
+#1=IFCPERSON($,$,'TestUser',$,$,$,$,$);
+#2=IFCORGANIZATION($,'OpenShapeBridge',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1.0','OpenShapeBridge','OSB');
+#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1735488000);
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);
+#9=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#10=IFCUNITASSIGNMENT((#6,#7,#8,#9));
+#11=IFCCARTESIANPOINT((0.,0.,0.));
+#12=IFCDIRECTION((0.,0.,1.));
+#13=IFCDIRECTION((1.,0.,0.));
+#14=IFCAXIS2PLACEMENT3D(#11,#12,#13);
+#15=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#14,$);
+#16=IFCPROJECT('0xScRe4dr5Qf$Y$U$b$cJn',#5,'UnitTestProject',$,$,$,$,(#15),#10);
+/* 8 个角点（米） */
+#28=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.2,0.,0.),(0.2,3.,0.),(0.,3.,0.),(0.,0.,2.5),(0.2,0.,2.5),(0.2,3.,2.5),(0.,3.,2.5)));
+/* 12 个三角面（盒体 6 个四边形面 × 2），索引 1-based */
+#30=IFCTRIANGULATEDFACESET(#28,$,$,(
+  (1,2,3),(1,3,4),
+  (5,6,7),(5,7,8),
+  (1,2,6),(1,6,5),
+  (2,3,7),(2,7,6),
+  (3,4,8),(3,8,7),
+  (4,1,5),(4,5,8)
+),$);
+#31=IFCSHAPEREPRESENTATION(#15,'Body','Tessellation',(#30));
+#32=IFCPRODUCTDEFINITIONSHAPE($,$,(#31));
+#33=IFCLOCALPLACEMENT($,#14);
+#34=IFCWALL('3rMg_UwXv5JfkK$fFCtBYw',#5,'FacetedWall',$,$,#33,#32,$,$);
+#35=IFCRELAGGREGATES('0YvNaVzIf5JRuLNwXSDN$i',#5,$,$,#16,(#34));
+ENDSEC;
+END-ISO-10303-21;

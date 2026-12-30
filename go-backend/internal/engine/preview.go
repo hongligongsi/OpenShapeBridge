@@ -77,9 +77,17 @@ func BuildPreview(job PreviewJob) (*PreviewResult, error) {
 	case "occt":
 		return buildOcctPreview(job)
 	case "ifc":
+		// 优先精确链路：IfcOpenShell 求解参数化几何后并行三角化（0.5 mm 偏差），
+		// 覆盖轻量解析器无能为力的非面片 IFC。
+		preciseTri, preciseErr := IfcOpenShellPreviewToSTL(job.InputPath, job.OutputPath)
+		if preciseErr == nil {
+			return &PreviewResult{Kind: "stl", Triangles: preciseTri, Engine: "IfcOpenShell 精确几何"}, nil
+		}
+		// 回退轻量 IFC-SPF 解析器（面片类几何）；两边都失败时以精确链路的错误为准——
+		// 它的定位更准确（损坏 / schema 不支持 / 确实无几何）。
 		n, err := ParseIFCToSTL(job.InputPath, job.OutputPath)
 		if err != nil {
-			return nil, err
+			return nil, preciseErr
 		}
 		return &PreviewResult{Kind: "stl", Triangles: n, Engine: "IFC-SPF 轻量解析器"}, nil
 	case "bridge":

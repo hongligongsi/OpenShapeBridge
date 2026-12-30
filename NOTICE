@@ -39,6 +39,18 @@ Go 版通过 CGO 静态链接由 scripts/build-opennurbs.ps1（Windows）或 scr
 tests/fixtures/opennurbs/ 下的 .3dm 测试样本取自 openNURBS 仓库自带 example_files，
 按同一许可随项目分发。
 
+IfcOpenShell 声明
+-----------------
+本软件的 IFC 精确几何转换能力由 IfcOpenShell v0.7.1 提供（LGPL-3.0，
+许可证全文见 licenses/ifcopenshell-COPYING.LESSER.txt，链接依赖的 Boost 1.83
+为 Boost Software License 1.0，全文见 licenses/boost-LICENSE.txt）。
+
+IfcOpenShell 为可选编译组件：提供已编译静态库的构建（IFCO_ROOT）通过 CGO 静态链接，
+源码未做任何修改；以二进制形式分发该构建时，请按 LGPL-3.0 提供对应源码或书面获取方式
+（官方源码 tag v0.7.1，构建配方 scripts/build-ifcopenshell.ps1），并保证可替换/重新链接。
+Docker 与未提供 IFCO_ROOT 的 Linux 构建默认不含 IfcOpenShell 目标代码，
+此时 IFC 转换自动回退内置轻量面片解析器。详细说明见 docs/third-party-notices.md。
+
 Docker 镜像分发
 ---------------
 docker/Dockerfile 构建的镜像随附本 NOTICE 与 licenses/ 目录（含 docs/third-party-notices.md）。

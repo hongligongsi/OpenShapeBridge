@@ -483,8 +483,9 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 | --- | --- | --- | --- |
 | `PORT` | HTTP 服务端口；被占用时自动顺延 | `5178` | 两版 |
 | `CX_DATA_DIR` | 本地数据目录（uploads / outputs / tmp / history.json） | 可执行文件同级 `.openshapebridge/` | 两版 |
-| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN` | `127.0.0.1` | **仅 Go** |
+| `CX_HOST` | 监听地址；服务器 / 容器部署设 `0.0.0.0`，此时必须设置 `CX_AUTH_TOKEN`（或 `CX_ALLOW_NO_TOKEN=1`） | `127.0.0.1` | **仅 Go** |
 | `CX_AUTH_TOKEN` | 访问令牌；非空即进入服务器部署模式，除 `/api/health` 外的 API 需携带 `Authorization: Bearer` / `X-Auth-Token` / `?token=` | 未设置 | **仅 Go** |
+| `CX_ALLOW_NO_TOKEN` | 无登录公开部署豁免开关；设 `1` 且未设令牌时服务无鉴权对外开放（任何人可上传，启动打警告），其余部署形态无效 | 未设置 | **仅 Go** |
 | `CX_ALLOWED_HOSTS` | Host 头白名单（逗号分隔，支持 `*` 通配）；空 = 仅本机回环（防 DNS 重绑定） | 空 | **仅 Go** |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | Go：`4000000`；Node：`300000` | 两版 |
 | `CX_RETENTION_HOURS` | 文件保留小时数 | `24` | 两版 |
@@ -498,6 +499,7 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 | `CX_CROSSMANAGER_CONFIG` | CrossManager 的 `dtkConfig.dtk` 路径 | exe 同目录 | 两版 |
 | `CX_CROSSMANAGER_SCHEMA` | CrossManager 的 schema 目录 | exe 同目录 | 两版 |
 | `CX_BRIDGE_PRT_FORMAT` | `.prt` 的来源：`CREO` 或 `UNIGRAPHICS` | `CREO` | 两版 |
+| `CX_DWG_CONVERTER_CMD` | 外部 DWG 解码器命令模板（如 ODA File Converter），必须含 `{input}` `{output}`；不设则自动探测 PATH 中的 LibreDWG `dwg2dxf`（容器镜像已内置） | 自动探测 | **仅 Go** |
 | `CX_BRIDGE_TMP` | 桥接临时工作目录的父目录 | 系统临时目录 | 两版 |
 | `CX_7ZA_CMD` | 7-Zip `7za.exe` 的路径；不设则按 §4.3 的顺序自动查找 | 自动查找 | **仅 Go**（Node 版直接用 `7zip-bin` 包） |
 | `CX_CERT_FILE` | 认证登记 JSON 的替代路径 | 无（用内嵌 / `compliance/`） | **仅 Go** |
@@ -527,6 +529,8 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 | `vite.config.ts` | `server.port=5173`、`proxy./api → 127.0.0.1:5178`、`build.outDir=dist`、`target=es2022` | 开发端口与代理目标 |
 | `tsconfig.json` | `strict`、`noEmit`、`moduleResolution=Bundler`、`types: ["vite/client"]` | 只检查 `src/` |
 | `scripts/build-go.ps1` / `test-go.ps1` | `GO_EXE` / `OCCT_ROOT` / `MINGW_BIN`；`-OutFile` 参数 | 工具链路径；默认指向 `.workbuddy/binaries/` |
+| `scripts/build-ifcopenshell.ps1` | `IFCO_ROOT` / `BOOST_ROOT` / `OCCT_ROOT` / `MINGW_BIN` | 从源码构建 IfcOpenShell 0.7.1 静态库（IFC 精确几何内核）；`build-go.ps1` 缺库时自动调用 |
+| `scripts/build-linux.sh` | `OCCT_ROOT` / `OPENNURBS_SRC` / `IFCO_ROOT`（可选）/ `OUT_FILE` | Linux / Docker 构建；`IFCO_ROOT` 缺省时以 `OSB_NO_IFCOPENSHELL` stub 编译，IFC 走轻量回退 |
 | `scripts/start-openshapebridge.ps1` | `-Port` / `-NoOpen` | 启动端口与是否打开浏览器 |
 | `scripts/e2e.mjs` | `E2E_PORT`（5199）/ `E2E_SERVER=node` / `E2E_BROWSER` | 端到端测试的目标服务与浏览器 |
 | `compliance/certificate.json` | 见 §7.2 | 认证状态 |

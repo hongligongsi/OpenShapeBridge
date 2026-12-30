@@ -271,6 +271,108 @@ func produceStep(job WorkerJob, format Format, emit ProgressEmitter) (map[string
 			"outputStats": map[string]any{"faces":verified.Faces, "closed":verified.Closed, "representation":verified.Representation},
 			"bytes":verified.Bytes, "sha256":sha, "warnings":warnings,
 		}, nil
+
+	case "IFC":
+		// 精确链路：IfcOpenShell 在 OCCT 内核里逐构件求解参数化几何（IFC2x3 / IFC4），
+		// 覆盖轻量解析器无能为力的 IfcExtrudedAreaSolid、IfcBooleanResult 等。
+		// 若精确链路失败（schema 不支持 / 无几何），回退到轻量 IFC-SPF 解析器：
+		// 它只能提取面片类几何，输出为「网格重建的 B-Rep」，需如实告知用户精度差异。
+		emit(intPtr(8), "reading", "正在读取 IFC 几何（IfcOpenShell 精确内核）")
+		ifcRes, ifcErr := IfcOpenShellToStep(job.InputPath, job.TempOutputPath)
+		if ifcErr == nil {
+			emit(intPtr(88), "verifying", "正在校验 STEP 完整性")
+			verified, err := VerifyStepFile(job.TempOutputPath, "E_IFC_ENGINE")
+			if err != nil {
+				return nil, err
+			}
+			sha, err := SHA256File(job.TempOutputPath)
+			if err != nil {
+				return nil, err
+			}
+			warnings := []string{}
+			if !verified.Closed {
+				warnings = append(warnings, "IFC 构件输出为曲面 / 壳体结构，并非全部封闭实体；请在目标 CAD 中复核。")
+			}
+			return map[string]any{
+				"engine":         "IfcOpenShell 0.7.1 + OpenCascade (CGO)",
+				"engineDetail":   "内置 IfcOpenShell 精确几何内核（LGPL-3.0），参数化构件逐实体求解后写 STEP AP214",
+				"sourceFormat":   "IFC",
+				"sourceUnit":     "IFC 文件单位（IfcOpenShell 统一按米求解，输出已换算为 mm）",
+				"outputUnit":     OutputUnit,
+				"representation": verified.Representation,
+				"closed":         verified.Closed,
+				"faces":          verified.Faces,
+				"sourceStats":    map[string]any{"kind": "ifc", "elements": ifcRes.Elements, "ifcFaces": ifcRes.Faces},
+				"outputStats": map[string]any{
+					"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation,
+				},
+				"bytes":    verified.Bytes,
+				"sha256":   sha,
+				"warnings": warnings,
+			}, nil
+		}
+
+		// 回退链路：轻量解析器只认「三角化 / 面片」几何（IFCTRIANGULATEDFACESET 等），
+		// 成功则用网格 → B-Rep 通道重建封闭实体；连面片都没有时如实上报精确链路的错误。
+		emit(intPtr(20), "reading", "精确内核不可用，回退轻量 IFC-SPF 解析器")
+		data, err := os.ReadFile(job.InputPath)
+		if err != nil {
+			return nil, ifcOpenShellError("E_IFC_READ")
+		}
+		triangles, parseErr := parseIFCToTriangles(data)
+		if parseErr != nil {
+			return nil, ifcErr
+		}
+		// 轻量解析器拿到的坐标是 IFC 文件原始单位；按文件声明的 LENGTHUNIT 换算为毫米再重建，
+		// 识别不出时按毫米处理（与预览轻量链路的历史行为一致）。
+		unitScale := ifcUnitScaleToMm(data)
+		// WriteFacetedStep 的入参是扁平化三角面（每面 9 个 float64）。
+		flat := make([]float64, 0, len(triangles)*9)
+		for _, t := range triangles {
+			flat = append(flat, t[0][0], t[0][1], t[0][2], t[1][0], t[1][1], t[1][2], t[2][0], t[2][1], t[2][2])
+		}
+		emit(intPtr(50), "writing", "正在从面片几何重建 STEP 实体")
+		written, err := WriteFacetedStep(flat, job.TempOutputPath, job.Name, unitScale,
+			func(p int, _ string) { emit(intPtr(p), "writing", "正在生成 STEP 实体") })
+		if err != nil {
+			return nil, err
+		}
+		emit(intPtr(88), "verifying", "正在校验 STEP 完整性")
+		verified, err := VerifyStepFile(job.TempOutputPath, "E_IFC_ENGINE")
+		if err != nil {
+			return nil, err
+		}
+		sha, err := SHA256File(job.TempOutputPath)
+		if err != nil {
+			return nil, err
+		}
+		warnings := []string{
+			"该 IFC 使用了内置 IfcOpenShell 无法处理的 schema 或表达，已改用轻量面片解析器；输出为网格重建的近似几何。",
+		}
+		if written.Mesh.Dropped > 0 {
+			warnings = append(warnings, fmt.Sprintf("已忽略 %d 个退化三角面。", written.Mesh.Dropped))
+		}
+		return map[string]any{
+			"engine":         "IFC-SPF 轻量解析器 + Mesh→B-Rep（回退链路）",
+			"engineDetail":   "轻量 IFC-SPF 面片提取后网格重建 B-Rep；非参数化精确几何",
+			"sourceFormat":   "IFC",
+			"sourceUnit":     "IFC 文件单位（输出已换算为 mm）",
+			"outputUnit":     OutputUnit,
+			"unitScale":      written.UnitScale,
+			"representation": verified.Representation,
+			"closed":         verified.Closed,
+			"faces":          verified.Faces,
+			"sourceStats": map[string]any{
+				"kind": "ifc-faceted", "triangles": len(triangles),
+				"degenerateDropped": written.Mesh.Dropped,
+			},
+			"outputStats": map[string]any{
+				"faces": verified.Faces, "closed": verified.Closed, "representation": verified.Representation,
+			},
+			"bytes":    verified.Bytes,
+			"sha256":   sha,
+			"warnings": warnings,
+		}, nil
 	}
 
 	if !format.Builtin {

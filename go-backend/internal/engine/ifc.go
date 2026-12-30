@@ -248,6 +248,40 @@ func ifcCollectLoops(entities map[int]ifcEntity, id int, depth int, out *[][]int
 	}
 }
 
+// ifcUnitScaleToMm 从 IFC 单位定义中提取 LENGTHUNIT → mm 的换算系数。
+// 只认 IFCSIUNIT（SI 单位 + 词头）；识别不出时按毫米（系数 1）处理——与轻量解析器
+// 旧版行为一致，宁可保守也不猜测造成尺寸突变。用于回退链路的网格重建 STEP。
+func ifcUnitScaleToMm(data []byte) float64 {
+	entities := ifcParseEntities(data)
+	for _, e := range entities {
+		if e.name != "IFCSIUNIT" || len(e.args) < 4 {
+			continue
+		}
+		if !strings.Contains(strings.ToUpper(e.args[1]), "LENGTHUNIT") {
+			continue
+		}
+		// IFCSIUNIT(dimensions, .LENGTHUNIT., prefix, .NAME.)
+		prefix := strings.ToUpper(strings.Trim(e.args[2], "."))
+		name := strings.ToUpper(strings.Trim(e.args[3], "."))
+		if name != "METRE" {
+			return 1
+		}
+		switch prefix {
+		case "MILLI":
+			return 1
+		case "CENTI":
+			return 10
+		case "", "$":
+			return 1000
+		case "KILO":
+			return 1000000
+		default:
+			return 1
+		}
+	}
+	return 1
+}
+
 // parseIFCToTriangles 解析 IFC 文本并提取三角面。
 func parseIFCToTriangles(data []byte) ([][3][3]float64, error) {
 	entities := ifcParseEntities(data)

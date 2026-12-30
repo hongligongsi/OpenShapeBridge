@@ -417,7 +417,7 @@ export function Viewer() {
         </p>
         <p className="dropzone__hint">
           <InfoIcon />
-          所有查看均在本机完成；浏览器直读 STL / OBJ / 3MF / PLY / GLB / GLTF / DXF，STEP / STP / IGS 由 OpenCascade 三角化，IFC 由本机轻量解析器提取几何。
+          所有查看均在本机完成；浏览器直读 STL / OBJ / 3MF / PLY / GLB / GLTF / DXF，STEP / STP / IGS 由 OpenCascade 三角化，IFC 由 IfcOpenShell 精确求解几何（面片文件走轻量解析）。
         </p>
       </div>
 

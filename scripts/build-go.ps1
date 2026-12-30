@@ -24,6 +24,12 @@ $occt = if ($env:OCCT_ROOT) { $env:OCCT_ROOT } else { Join-Path $env:USERPROFILE
 $mingw = if ($env:MINGW_BIN) { $env:MINGW_BIN } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\mingw64\mingw64\bin" }
 $openNurbs = if ($env:OPENNURBS_LIB) { $env:OPENNURBS_LIB } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\build-mingw-ucrt\libopennurbs.a" }
 $openNurbsSource = if ($env:OPENNURBS_SOURCE) { $env:OPENNURBS_SOURCE } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\opennurbs\src" }
+# IfcOpenShell 0.7.1（LGPL-3.0）：IFC 精确几何内核，静态链接。IFCO_ROOT 指向仓库检出根目录
+# （内含 src/ 与 build-mingw/ 编译产物），缺失时自动调用 build-ifcopenshell.ps1 从零构建。
+$ifcRoot = if ($env:IFCO_ROOT) { $env:IFCO_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\ifcopenshell" }
+$ifcSource = Join-Path $ifcRoot "src"
+$ifcBuild = Join-Path $ifcRoot "build-mingw"
+$boostRoot = if ($env:BOOST_ROOT) { $env:BOOST_ROOT } else { Join-Path $env:USERPROFILE ".workbuddy\binaries\boost_1_83_0" }
 
 foreach ($p in @($go, (Join-Path $occt "include\opencascade"), $mingw)) {
   if (-not (Test-Path -LiteralPath $p)) { throw "缺少构建依赖：$p（可通过 GO_EXE / OCCT_ROOT / MINGW_BIN 指定）" }
@@ -37,17 +43,47 @@ if (-not (Test-Path -LiteralPath $openNurbs)) {
   if (-not (Test-Path -LiteralPath $openNurbs)) { throw "openNURBS 静态库构建失败。" }
 }
 
+# IfcOpenShell 静态库缺失时自动补建（耗时较长：全 schema 几何实现 + Boost 编译）。
+$ifcLibs = @("libIfcParse.a", "libIfcGeom.a", "libIfcGeom_ifc2x3.a", "libIfcGeom_ifc4.a")
+if ($ifcLibs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ifcBuild $_)) }) {
+  $env:IFCO_ROOT = $ifcRoot
+  $env:MINGW_BIN = $mingw
+  $env:BOOST_ROOT = $boostRoot
+  & (Join-Path $PSScriptRoot "build-ifcopenshell.ps1")
+  if ($ifcLibs | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ifcBuild $_)) }) { throw "IfcOpenShell 静态库构建失败。" }
+}
+
 # 仅供链接阶段解析符号；运行期 DLL 放在 exe 同级目录，不需要这些 PATH。
 $env:PATH = "$mingw;$occt\bin;$env:PATH"
 $env:CGO_ENABLED = "1"
-$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
+# IfcFile.h / IfcSchema.h / Argument.h 直接 include <boost/*>，编译 bridge 需要 Boost 头目录。
+# SCHEMA_SEQ 是 boost 预处理器序列（Kernel.h / IfcGeomIterator.h 按它展开 schema 头与注册表），
+# 必须与 build-ifcopenshell.ps1 的 -DSCHEMA_VERSIONS="2x3;4" 严格一致。
+$env:CGO_CXXFLAGS = "-I$occt\include\opencascade -I$openNurbsSource -I$ifcSource -I$boostRoot -DSCHEMA_SEQ=(2x3)(4) -DON_COMPILER_MSC -DWIN64 -DUNICODE -D_UNICODE -DNOMINMAX -std=gnu++17 -fno-strict-aliasing"
 
 # 排除可视化/测试类模块，只保留数据交换所需的 TK 库（减少链接体积与运行期依赖）
 $exclude = "Draw|Test|OpenGl|IVtk|D3D|Vtk|QAD|Viewer"
 $libs = (Get-ChildItem (Join-Path $occt "lib") -Filter "libTK*.dll.a" |
   Where-Object { $_.Name -notmatch $exclude } |
   ForEach-Object { $_.FullName }) -join " "
-$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite"
+
+# IfcOpenShell（IfcParse / IfcGeom schema-agnostic / 全 schema IfcGeom_ifcX）
+# 与 Boost 静态库一并放进 --start-group：静态库符号按需拉取，组内顺序无关，
+# 避免手工排列链接顺序（IfcGeom 依赖 IfcParse 依赖 Boost，互相交叠）。
+$ifcLinkLibs = @("libIfcGeom.a", "libIfcGeom_ifc2x3.a", "libIfcGeom_ifc4.a", "libIfcGeom_ifc4x1.a",
+  "libIfcGeom_ifc4x2.a", "libIfcGeom_ifc4x3.a", "libIfcGeom_ifc4x3_rc1.a", "libIfcGeom_ifc4x3_rc2.a",
+  "libIfcGeom_ifc4x3_rc3.a", "libIfcGeom_ifc4x3_rc4.a", "libIfcGeom_ifc4x3_add1.a", "libIfcGeom_ifc4x3_add2.a",
+  "libIfcParse.a") | ForEach-Object { Join-Path $ifcBuild $_ } | Where-Object { Test-Path -LiteralPath $_ }
+$boostLibs = @("libboost_system-mt-x64.a", "libboost_thread-mt-x64.a", "libboost_program_options-mt-x64.a",
+  "libboost_regex-mt-x64.a", "libboost_date_time-mt-x64.a") |
+  ForEach-Object { Join-Path (Join-Path $boostRoot "stage\lib\simple") $_ } | Where-Object { Test-Path -LiteralPath $_ }
+
+# 路径可能含空格，统一加双引号（带空格的路径必须引起来，否则 ld 会拆参数）。
+# 先在字符串外拼好再插值——嵌套 scriptblock + 转义引号会让 PowerShell 解析器出错。
+$ifcQuoted = ($ifcLinkLibs | ForEach-Object { "`"$_`"" }) -join " "
+$boostQuoted = ($boostLibs | ForEach-Object { "`"$_`"" }) -join " "
+
+$env:CGO_LDFLAGS = "-Wl,--start-group `"$openNurbs`" $libs $ifcQuoted $boostQuoted -Wl,--end-group -luser32 -lgdi32 -lcomdlg32 -lole32 -luuid -lwinmm -lws2_32 -lshlwapi -lrpcrt4 -ldwrite -lbcrypt -lwinpthread"
 
 # 把最新前端构建产物镜像进 Go 的嵌入目录，避免二进制里带旧页面
 $webSrc = Join-Path $root "dist"
@@ -68,10 +104,9 @@ try {
   Pop-Location
 }
 
-# 收集运行期 DLL：静态链接外部内核（openNURBS / IfcOpenShell 等）会引入额外的
-# OpenCascade 模块依赖，链接期能解析符号，但运行期 Windows 只认 DLL——缺一个就是
-# 0xC0000135（STATUS_DLL_NOT_FOUND），表现为「双击就闪退、控制台无任何输出」。
-# 这里按 PE 导入表递归补齐，保证 dist 目录自包含。
+# 收集运行期 DLL：静态链接 openNURBS / IfcOpenShell 会引入额外的 OpenCascade 模块依赖，
+# 链接期能解析符号，但运行期 Windows 只认 DLL——缺一个就是 0xC0000135（STATUS_DLL_NOT_FOUND），
+# 表现为「双击就闪退、控制台无任何输出」。这里按 PE 导入表递归补齐，保证 dist 自包含。
 $resolveRuntime = Join-Path $PSScriptRoot "resolve-runtime-dlls.ps1"
 if (Test-Path -LiteralPath $resolveRuntime) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File $resolveRuntime -Exe $OutFile -OutDir (Split-Path -Parent $OutFile) `

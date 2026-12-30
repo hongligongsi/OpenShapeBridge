@@ -23,6 +23,8 @@
 | OpenCascade（Go 版，CGO 动态库） | 7.9.3（Windows：MSYS2 UCRT 构建；Docker 镜像：源码构建同 tag V7_9_3） | LGPL-2.1 + Open CASCADE Exception 1.0 | MSYS2 `mingw-w64-ucrt-x86_64-opencascade` / github.com/Open-Cascade-SAS/OCCT | Go 版 `go-backend/dist` 下的 `libTK*.dll`（Docker 镜像内 `/usr/local/lib/libTK*.so`）：IGES→STEP 与 STEP 回读校验 | 无（仅按需复制/构建动态库，未修改源码） | `server/engine/vendor/OPEN_CASCADE_JS_LICENSE.txt`、`OPEN_CASCADE_EXCEPTION.txt` |
 | openNURBS（Go 版，CGO 静态库） | v9.2.26342.13001（McNeel 官方 tag） | openNURBS License（MIT 风格宽松许可，无 copyleft 义务） | github.com/mcneel/opennurbs | 内置 Rhino 3DM 解码：NURBS / B-rep / 挤出 / 网格 / 块实例 / SubD 转 OCCT 拓扑与 STEP AP214 | 源码与静态库不入库；Windows 编译时使用 `go-backend/third_party/opennurbs/opennurbs_mingw_compat.h` 兼容头，并对 `opennurbs_internal_defines.h` 做 1 行 MSVC 私有预处理语法替换；Linux/Docker 走上游 CMake（`scripts/build-linux.sh`，含 vendored freetype / zlib / android_uuid），同样仅 1 行预处理替换 | `licenses/opennurbs-LICENSE.txt` |
 | openNURBS 自带 zlib | 随 openNURBS v9.2 | zlib License | openNURBS 仓库 `zlib/` | 3DM 解压，随 `libopennurbs.a` 一起静态链接 | 仅以 `Z_PREFIX` / `MY_ZCALLOC` 编译选项重编，无源码改动 | `licenses/opennurbs-LICENSE.txt`（含 zlib 条款说明） |
+| IfcOpenShell（Go 版，CGO 静态库，可选编译） | v0.7.1（官方 tag ed8cbff） | LGPL-3.0 | github.com/IfcOpenShell/IfcOpenShell | 内置 IFC 精确几何内核：IFC2x3–IFC4x3 参数化构件逐实体求解为 OCCT 拓扑后转 STEP / 预览（未启用时 IFC 走内置轻量面片解析器回退） | 无（未修改源码；构建配方见 `scripts/build-ifcopenshell.ps1`；Docker / 未提供 IFCO_ROOT 的构建以 `OSB_NO_IFCOPENSHELL` stub 编译，不链接该库） | `licenses/ifcopenshell-COPYING.LESSER.txt` |
+| Boost（IfcOpenShell 链接依赖，静态库） | 1.83.0 | Boost Software License 1.0 | archives.boost.io | IfcOpenShell 静态库的 C++ 基础设施（system / thread / program_options / regex / date_time） | 无 | `licenses/boost-LICENSE.txt` |
 | OpenCascade 运行期传递依赖 | 随 MSYS2 仓库快照 | 各自上游许可证（含 LGPL-2.1、GPL-2.0-or-later、BSD、MIT、zlib 等） | MSYS2 UCRT64 仓库（`repo.msys2.org/mingw/ucrt64`） | Go 版 `go-backend/dist` 下与 OCCT 同目录的 DLL（如 freeimage、freetype、ffmpeg/x264/x265、tbb 等，由 `scripts/assemble-runtime.py` 按导入表裁剪） | 无 | 各上游包的许可证随 MSYS2 包分发，再分发前需逐项复核 |
 | Docker 运行时基础件（镜像专用） | debian:bookworm-slim 快照；p7zip 16.02；libx11 / freetype / fontconfig 随 Debian | Debian 各包许可证（p7zip 为 LGPL-2.1，freetype 为 FTL/GPL-2.0-or-later 双许可等） | deb.debian.org | 镜像运行时层：`7za`（ZIP/7Z/RAR4 解包）与 OCCT 动态库的系统依赖 | 无；镜像内 `/app/licenses` 附本文件与上游许可证文本 | Debian 包元数据（`apt-get license` / 各 `/usr/share/doc/*/copyright`） |
 | Go 标准库 | 1.22+（本项目用 1.27.5 构建） | BSD-3-Clause | go.dev | Go 版后端运行时与 HTTP/SSE/压缩包等实现 | 无 | https://go.dev/LICENSE |
@@ -76,7 +78,18 @@ Go 版内置 3DM 解码使用 Robert McNeel & Associates 的 openNURBS Toolkit�
 
 ---
 
-## 5. 发布前合规检查清单
+## 5. IfcOpenShell 归属与 LGPL 义务说明
+
+Go 版 IFC 精确转换使用 IfcOpenShell v0.7.1（`ifcparse` / `ifcgeom`，LGPL-3.0）。按 LGPL 3.0 的要求：
+
+1. 在 `NOTICE` 与本文档中显著声明使用了 IfcOpenShell 及其许可；随发布包附带 LGPL 3.0 全文（`licenses/ifcopenshell-COPYING.LESSER.txt`）。
+2. IfcOpenShell 源码未做任何修改，以静态库形式链接；若以二进制形式分发含 IfcOpenShell 的构建，需提供对应源码或书面获取方式，并保证用户可替换 / 重新链接该 LGPL 组件（推荐随包注明构建配方 `scripts/build-ifcopenshell.ps1` 与官方源码 tag `v0.7.1`）。
+3. IfcOpenShell 为**可选编译组件**：Docker 与未提供 `IFCO_ROOT` 的 Linux 构建默认以 stub 编译（不链接），此时 IFC 转换走内置轻量面片解析器回退——这类构建不包含 IfcOpenShell 目标代码，上述第 2 条义务不触发。
+4. Boost 1.83 为宽松许可（Boost Software License 1.0），无 copyleft 义务，仅随 IfcOpenShell 链接时引入。
+
+---
+
+## 6. 发布前合规检查清单
 
 - [x] 项目自身许可证文件 `LICENSE`（Apache-2.0）与 `NOTICE`
 - [x] 直接运行时依赖第三方许可证文本集中在 `licenses/`
