@@ -51,6 +51,23 @@ RUN sed -i 's/\r$//' scripts/build-linux.sh
 COPY --from=frontend /app/dist ./dist
 RUN bash scripts/build-linux.sh
 
+# ---------- 阶段 3.5：GNU LibreDWG（dwg2dxf，DWG 预览的外部解码器） ----------
+# DWG 是二进制专有格式，唯一合法开源解码器是 GPL-3.0 的 LibreDWG：以独立进程方式安装
+# （不与本项目代码链接，Go 服务端在 PATH 中自动探测 dwg2dxf，见 internal/engine/preview.go）。
+# GPL 合规：本阶段从 GNU 官方源码构建，构建配方即源码获取说明（对应 docs/docker-deployment.md）。
+FROM debian:bookworm-slim AS libredwg
+ARG LIBREDWG_VERSION=0.14
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      gcc make ca-certificates curl xz-utils \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
+      | tar xJ -C /tmp \
+ && cd "/tmp/libredwg-${LIBREDWG_VERSION}" \
+ && ./configure --disable-shared --disable-bindings --disable-docs \
+ && make -j"$(nproc)" \
+ && cp programs/dwg2dxf /usr/local/bin/dwg2dxf \
+ && /usr/local/bin/dwg2dxf --version
+
 # ---------- 阶段 4：运行时（非 root，数据卷 /data，7za 支持压缩包导入） ----------
 FROM debian:bookworm-slim AS runtime
 # p7zip-full 提供 7za（ZIP / 7Z / RAR4 导入）；RAR5 需另行安装 p7zip-rar 或改用 ZIP/7Z。
@@ -61,6 +78,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --create-home --home-dir /app --shell /usr/sbin/nologin osb
 # OCCT 动态库（LGPL-2.1 + Open CASCADE Exception；动态链接便于接收方替换，声明见 /app/NOTICE）
 COPY --from=occt /opt/occt/lib/ /usr/local/lib/
+# dwg2dxf（GPL-3.0 的 GNU LibreDWG，独立进程，源码与构建配方见上方 libredwg 阶段）
+COPY --from=libredwg /usr/local/bin/dwg2dxf /usr/local/bin/dwg2dxf
 RUN ldconfig
 COPY --from=builder /src/go-backend/dist/OpenShapeBridge /app/OpenShapeBridge
 COPY NOTICE /app/NOTICE

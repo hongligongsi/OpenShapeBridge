@@ -105,6 +105,7 @@ server {
 | `CX_RETENTION_HOURS` | 输出保留小时数 | `24` | 越小越隐私安全 |
 | `CX_CONVERT_TIMEOUT_MS` | 单任务转换超时 | `180000`（compose 示例 300000） | 到时子进程强杀 |
 | `CX_MAX_STL_TRIANGLES` | STL 三角面上限 | `4000000` | 按内存调整 |
+| `CX_DWG_CONVERTER_CMD` | 外部 DWG 转换器命令 | 空（自动探测 PATH 中的 dwg2dxf） | 需含 `{input}` 与 `{output}` 占位符；容器版已内置 dwg2dxf，一般无需配置 |
 | `OSB_PORT` | 宿主机端口（compose） | `5178` | 端口映射用 |
 
 其余转换相关变量（`CX_BRIDGE_CMD`、`CX_COPLANAR_*` 等）见 `docs/project-structure.md` §11.1，均可通过 compose 的 `environment` 透传。
@@ -120,7 +121,7 @@ server {
 
 - **压缩包格式**：ZIP / 7Z / RAR4 可直接导入（镜像内 p7zip）；**RAR5 需另行安装 `p7zip-rar`** 或改用 ZIP / 7Z。
 - **原生 CAD 桥接**（SLDPRT / PRT / X_T / JT / SAT 等）：需要你拥有合法授权的转换引擎，镜像内不含。可在 compose 里挂载后设 `CX_BRIDGE_CMD`（见 `docs/bridge-engine.md`），否则这些格式按设计报「需授权桥接」。
-- **DWG**：需配置 `CX_DWG_CONVERTER_CMD` 外部转换器，否则不提供预览。
+- **DWG**：容器镜像内置 GNU LibreDWG 的 `dwg2dxf`（GPL-3.0，独立进程，源码在镜像构建阶段从 GNU 官方下载），DWG 预览开箱即用；R2021 及更高版本的 DWG 不支持（LibreDWG 上游限制）。Windows 本机运行时请执行 `scripts/build-libredwg.ps1` 构建并把 `programs` 目录加入 PATH，或用 `CX_DWG_CONVERTER_CMD` 指向 ODA File Converter。
 - 构建机需能访问 GitHub 与 npm；内网离线构建需自行镜像这两个源。
 - 镜像基于 linux/amd64；ARM 服务器需自行交叉构建（OCCT 编译时间更长）。
 

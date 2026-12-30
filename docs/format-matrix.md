@@ -21,7 +21,7 @@
 | ZIP / RAR / 7Z 压缩包 | **支持（容器导入）** | 包内受支持的模型逐个入列；单包 ≤200 MB、包内 ≤50 文件、单文件 ≤200 MB、解压后总量 ≤600 MB；拒绝加密包、嵌套压缩包、路径穿越与不支持格式；条目级拒绝不影响其他条目 | `TestArchiveImport`（ZIP、加密标志、嵌套）+ `scripts/e2e.mjs`（浏览器 ZIP 导入） |
 | OBJ / 3MF / PLY / GLB / GLTF | **仅查看（支持）** | 浏览器本地直读并渲染；转 STEP 仍需桥接引擎 | Three.js 加载器；`src/components/ViewerStage.tsx` |
 | DXF / IFC | **仅查看（支持）** | DXF 由浏览器 Canvas 2D 渲染；IFC 由本机轻量 IFC-SPF 解析器提取三角面渲染；转 STEP 需桥接引擎 | `src/lib/dxf.ts`、`go-backend/internal/engine/ifc.go` |
-| DWG | **查看需外部工具** | 二进制专有格式；配置 `CX_DWG_CONVERTER_CMD`（如 ODA File Converter）转为 DXF 后查看，不内置解码器 | `go-backend/internal/server/preview.go` |
+| DWG | **查看需外部工具（自动探测）** | 二进制专有格式，不内置解码器：安装 GNU LibreDWG（`scripts/build-libredwg.ps1`，GPL-3.0 外部进程调用）后 PATH 中的 `dwg2dxf` 会被自动识别，零配置预览；也可用 `CX_DWG_CONVERTER_CMD` 显式指定 ODA File Converter 等转换器。LibreDWG 支持 R1.4–R2018 的读取，R2021+ 不支持 | `go-backend/internal/engine/preview.go`（自动探测）、`scripts/build-libredwg.ps1` |
 
 ## 2. 输入 × 输出矩阵
 

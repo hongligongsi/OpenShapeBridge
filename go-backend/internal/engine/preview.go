@@ -85,10 +85,11 @@ func BuildPreview(job PreviewJob) (*PreviewResult, error) {
 	case "bridge":
 		return buildBridgePreview(job, format)
 	case "external":
-		if err := RunDwgConverter(job.InputPath, job.OutputPath); err != nil {
+		dwgEngine, err := RunDwgConverter(job.InputPath, job.OutputPath)
+		if err != nil {
 			return nil, err
 		}
-		return &PreviewResult{Kind: "dxf", Engine: "外部 DWG 转换器"}, nil
+		return &PreviewResult{Kind: "dxf", Engine: dwgEngine}, nil
 	default:
 		return nil, newError("E_VIEWER_USE_RAW", "该格式应由浏览器直接读取原始文件。", 400, "")
 	}
@@ -166,23 +167,41 @@ func buildBridgePreview(job PreviewJob, format Format) (*PreviewResult, error) {
 	return &PreviewResult{Kind: "stl", Triangles: triangles, Engine: bridge.Label}, nil
 }
 
-// RunDwgConverter 调用用户配置的外置 DWG 解码器（如 ODA File Converter 或 LibreDWG）
-// 将 .dwg 转换为 .dxf。不能内置 GPLv3 的 LibreDWG 或禁止再分发的 ODA 二进制，
-// 因此采用「用户自备、本机调用」的方式，与授权桥接引擎的边界一致。
+// RunDwgConverter 调用外部 DWG 解码器将 .dwg 转换为 .dxf（预览专用，工作台转换仍走授权桥接）。
+// 两级来源：
+//  1. 显式配置 CX_DWG_CONVERTER_CMD（{input} 与 {output} 占位符），适配 ODA File Converter 等
+//     需要特殊调用的商业转换器；
+//  2. 未配置时自动探测 PATH 中的 dwg2dxf（GNU LibreDWG，GPL-3.0）：GPL 不允许编进单二进制再分发，
+//     但「用户自备、本机进程调用」没有问题——与授权桥接引擎的边界一致。装了 LibreDWG 即零配置可用。
 //
-// CX_DWG_CONVERTER_CMD 必须包含 {input} 与 {output} 占位符，例如：
-//
-//	CX_DWG_CONVERTER_CMD="C:\Program Files\ODA\ODAFileConverter.exe" {input} {output}
-func RunDwgConverter(inputPath, outputPath string) error {
+// 返回解码器标识（用于前端显示「引擎」），失败返回可展示错误。
+func RunDwgConverter(inputPath, outputPath string) (string, error) {
+	// 子进程以输出目录为工作目录（见 runDwgCommand），相对路径会以那里为基准解析；
+	// 调用方可能传相对路径（如单测），统一转绝对路径避免歧义。
+	if abs, err := filepath.Abs(inputPath); err == nil {
+		inputPath = abs
+	}
+	if abs, err := filepath.Abs(outputPath); err == nil {
+		outputPath = abs
+	}
 	template := strings.TrimSpace(os.Getenv("CX_DWG_CONVERTER_CMD"))
 	if template == "" {
-		return newError("E_VIEWER_DECODER_REQUIRED",
-			"DWG 是二进制专有格式，无法内置合法开源解码器；当前未配置外部 DWG 转换器，无法生成预览。", 422,
-			"请安装 ODA File Converter 或 LibreDWG，并设置 CX_DWG_CONVERTER_CMD（需含 {input} 与 {output} 占位符）；或先将 DWG 另存为 DXF 后查看。")
+		// 自动探测 LibreDWG 的 dwg2dxf。命令行约定：dwg2dxf -y -o <输出.dxf> <输入.dwg>
+		// （-y 允许覆盖已存在的输出文件——转换目录是我们独占的临时区，覆盖是安全的）。
+		probe, err := exec.LookPath("dwg2dxf")
+		if err != nil {
+			return "", newError("E_VIEWER_DECODER_REQUIRED",
+				"DWG 是二进制专有格式，无法内置合法开源解码器；当前既未安装 LibreDWG（dwg2dxf），也未配置外部 DWG 转换器。", 422,
+				"安装 GNU LibreDWG（dwg2dxf 在 PATH 中即可被自动识别），或设置 CX_DWG_CONVERTER_CMD（需含 {input} 与 {output} 占位符）；也可以先把 DWG 另存为 DXF 再查看。")
+		}
+		if err := runDwgCommand([]string{probe, "-y", "-o", outputPath, inputPath}, outputPath); err != nil {
+			return "", err
+		}
+		return "LibreDWG dwg2dxf", nil
 	}
 	tokens, err := TokenizeCommand(template)
 	if err != nil {
-		return err
+		return "", err
 	}
 	vars := map[string]string{"input": inputPath, "output": outputPath}
 	hasIn, hasOut := false, false
@@ -198,9 +217,17 @@ func RunDwgConverter(inputPath, outputPath string) error {
 		})
 	}
 	if !hasIn || !hasOut || len(tokens) < 2 {
-		return newError("E_BRIDGE_CONFIG", "CX_DWG_CONVERTER_CMD 必须包含可执行程序，并同时包含 {input} 与 {output}。", 400,
-			`示例：CX_DWG_CONVERTER_CMD="C:\Tools\dwg2dxf.exe" {input} {output}`)
+		return "", newError("E_BRIDGE_CONFIG", "CX_DWG_CONVERTER_CMD 必须包含可执行程序，并同时包含 {input} 与 {output}。", 400,
+			`示例：CX_DWG_CONVERTER_CMD="C:\Tools\dwg2dxf.exe" -y -o {output} {input}`)
 	}
+	if err := runDwgCommand(tokens, outputPath); err != nil {
+		return "", err
+	}
+	return "外部 DWG 转换器", nil
+}
+
+// runDwgCommand 执行外部 DWG 解码命令并校验产物。tokens[0] 为可执行程序。
+func runDwgCommand(tokens []string, outputPath string) error {
 	cmd := exec.Command(tokens[0], tokens[1:]...)
 	cmd.Dir = filepath.Dir(outputPath)
 	var stderr, stdout strings.Builder
@@ -212,7 +239,7 @@ func RunDwgConverter(inputPath, outputPath string) error {
 			hint = summarizeBridgeOutput(stdout.String())
 		}
 		if hint == "" {
-			hint = "请检查 CX_DWG_CONVERTER_CMD 的命令与参数是否正确。"
+			hint = "请检查转换器命令与参数是否正确；LibreDWG 目前不支持 R2021 及更高版本的 DWG。"
 		}
 		return newError("E_DWG_CONVERT_FAILED", fmt.Sprintf("外部 DWG 解码器执行失败：%v", err), 500, hint)
 	}
