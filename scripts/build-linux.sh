@@ -54,9 +54,11 @@ if [ ! -f "$OPENNURBS_BUILD/libOpenNURBS.a" ]; then
   fi
   # openNURBS v9.2.26342.13001 上游笔误：opennurbs_archive.cpp:17215 写成「0 == m_chunk」，
   # 把整数与 ON_SimpleArray 对象直接比较；GCC 12+（Debian bookworm）报 ambiguous overload
-  # 而中止编译。同文件其余 20+ 处判断空数组均用 m_chunk.Count()，这里用整行替换修正
-  # （不用 s/&&/.../，否则替换侧的 & 会被 sed 展开为整段匹配串；幂等且能自愈）。
-  sed -i '/0 == m_chunk/c\    && 0 == m_chunk.Count()' "$OPENNURBS_SRC/opennurbs_archive.cpp"
+  # 而中止编译。同文件其余 20+ 处判断空数组均用 m_chunk.Count()，这里只匹配整行
+  # 「    && 0 == m_chunk」补上 .Count()：不能用宽泛的 /0 == m_chunk/ 整行替换，
+  # 否则会误伤 7608 行原本正确的「if (0 == m_chunk.Count())」；替换侧 \&\& 防止 sed
+  # 把 & 展开为整段匹配串。幂等，重复执行无副作用。
+  sed -i 's/^    \&\& 0 == m_chunk$/    \&\& 0 == m_chunk.Count()/' "$OPENNURBS_SRC/opennurbs_archive.cpp"
   echo "==> 构建 openNURBS 静态库 → $OPENNURBS_BUILD"
   cmake -S "$OPENNURBS_SRC" -B "$OPENNURBS_BUILD" \
     -DCMAKE_BUILD_TYPE=Release \

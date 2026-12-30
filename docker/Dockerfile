@@ -65,7 +65,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 # --disable-python：configure 默认会为测试脚本查找 Python 解释器，
 # 即使 --disable-bindings 也照样检查；本阶段只需 dwg2dxf，直接禁用以保持镜像精简。
-RUN curl -fsSL "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
+# ftp.gnu.org 偶发连接超时（曾出现 133s 无响应），加自动重试避免整轮 30 分钟编译白跑。
+RUN curl -fsSL --connect-timeout 30 --retry 5 --retry-all-errors --retry-delay 5 \
+      "https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz" \
       | tar xJ -C /tmp \
  && cd "/tmp/libredwg-${LIBREDWG_VERSION}" \
  && ./configure --disable-shared --disable-bindings --disable-python --disable-docs \
