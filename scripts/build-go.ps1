@@ -67,3 +67,14 @@ try {
 } finally {
   Pop-Location
 }
+
+# 收集运行期 DLL：静态链接外部内核（openNURBS / IfcOpenShell 等）会引入额外的
+# OpenCascade 模块依赖，链接期能解析符号，但运行期 Windows 只认 DLL——缺一个就是
+# 0xC0000135（STATUS_DLL_NOT_FOUND），表现为「双击就闪退、控制台无任何输出」。
+# 这里按 PE 导入表递归补齐，保证 dist 目录自包含。
+$resolveRuntime = Join-Path $PSScriptRoot "resolve-runtime-dlls.ps1"
+if (Test-Path -LiteralPath $resolveRuntime) {
+  & powershell -NoProfile -ExecutionPolicy Bypass -File $resolveRuntime -Exe $OutFile -OutDir (Split-Path -Parent $OutFile) `
+    -OcctBin (Join-Path $occt "bin") -MingwBin $mingw
+  if ($LASTEXITCODE -ne 0) { throw "运行期 DLL 收集失败：存在无法解析的依赖（退出码 $LASTEXITCODE）。" }
+}
