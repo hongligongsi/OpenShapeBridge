@@ -127,6 +127,8 @@ jobs:
           PACKAGE_NAME: ${{ github.event.repository.name }}
         run: |
           # GHCR 新建包默认是私有的，不设为 public 则外部无法 docker pull。
+          # 包名必须全小写（与 IMAGE 一致），否则 API 返回 404；
           # 先试个人账号路径，再回退组织路径；失败时由维护者在 Packages 页面手动公开。
-          gh api -X PATCH "/user/packages/container/${PACKAGE_NAME}/visibility" -f visibility=public \
-            || gh api -X PATCH "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${PACKAGE_NAME}/visibility" -f visibility=public
+          PKG="${PACKAGE_NAME,,}"
+          gh api -X PATCH "/user/packages/container/${PKG}/visibility" -f visibility=public \
+            || gh api -X PATCH "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/container/${PKG}/visibility" -f visibility=public
