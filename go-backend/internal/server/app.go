@@ -394,6 +394,8 @@ func (a *App) routes() {
 	m.HandleFunc("POST /api/jobs/cancel-all", a.handleCancelAll)
 	m.HandleFunc("POST /api/jobs/{id}/cancel", a.handleCancelJob)
 	m.HandleFunc("GET /api/jobs", a.handleJobs)
+	// 任务工作记录：聚合四个模块（格式转换 / 装配体拆分 / 打印风险 / CNC）的全部记录。
+	m.HandleFunc("GET /api/work-records", a.handleWorkRecords)
 	m.HandleFunc("GET /api/jobs/{id}", a.handleJob)
 	m.HandleFunc("GET /api/jobs/{id}/download", a.handleDownload)
 	m.HandleFunc("POST /api/jobs/{id}/reveal", a.handleReveal)

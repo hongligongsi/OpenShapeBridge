@@ -355,6 +355,17 @@ export function createApp(options = {}) {
   app.get('/api/cnc-analysis/:id/mesh', cncBackendRequired);
   app.get('/api/cnc-analysis/:id/report', cncBackendRequired);
 
+  // 任务工作记录聚合接口依赖 Go 后端的全部业务管理器；Node 回退后端明确返回 501，
+  // 前端收到后会退回只展示格式转换记录。
+  app.get('/api/work-records', (req, res) => {
+    res.status(501).json({
+      ok: false,
+      code: 'E_WORK_RECORDS_BACKEND_REQUIRED',
+      message: '当前使用 Node 回退后端，仅能显示格式转换记录；请运行 npm start 切换到默认 Go 后端查看全部工作记录。',
+      hint: '完整任务工作记录需要聚合 Go 后端的拆分、打印风险与 CNC 制造分析记录。',
+    });
+  });
+
   // 移除一个尚未开始转换的上传文件（用户在队列中点“移除”时调用）。
   app.delete('/api/files/:id', (req, res) => {
     const record = manager.getFileRecord(req.params.id);
