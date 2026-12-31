@@ -36,6 +36,7 @@ import {
   Scissors,
   Sparkles,
   Trash2,
+  Undo2,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -103,7 +104,11 @@ export interface AssemblyViewerProps {
 const ASM_STR = {
   zh: {
     explode: '爆炸', drag: '拖动', paint: '自由上色',
-    hintDrag: '拖动：按住选中的零件并移动鼠标，Esc 退出',
+    dragSingle: '单个拖动', dragResetOne: '单个复位', dragResetAll: '全部复位', dragUndo: '撤销',
+    dragResetOneHint: '将选中的零件复位到原始位置',
+    dragResetAllHint: '将所有零件复位到原始位置',
+    dragUndoHint: '撤销上一次拖动或复位',
+    hintDrag: '拖动：按住零件并移动鼠标；可单个复位 / 全部复位，Esc 退出',
     hintPaint: '自由上色：选择颜色后点击零件',
     hintExplode: '爆炸：拖动滑块调整零件分离距离',
     loading: '正在加载装配体联动网格…',
@@ -124,13 +129,17 @@ const ASM_STR = {
       '快捷键：M 切换测量；Esc 退出当前工具 / 关闭弹窗。',
       '测量：开启后依次点击模型上两点，显示两点距离；再次点击「测量」或清除按钮可清空。',
       '剖切 / 爆炸：开启后在画布下方拖动滑块调整；结构树可逐件显示或隐藏。',
-      '拖动：选中零件后按住它移动鼠标（仅改变画布中的摆放，不会改写下载文件）。',
+      '拖动：按住零件移动鼠标；二级条可撤销、单个复位或全部复位（仅改变画布中的摆放，不会改写下载文件）。',
       '设置面板可调背景色、模型颜色、单位、小数位、原点模式、缩放中心、预设材料等。',
     ],
   },
   en: {
     explode: 'Explode', drag: 'Drag', paint: 'Paint',
-    hintDrag: 'Drag: hold the selected part and move the mouse; Esc exits',
+    dragSingle: 'Drag one', dragResetOne: 'Reset one', dragResetAll: 'Reset all', dragUndo: 'Undo',
+    dragResetOneHint: 'Reset the selected part to its original position',
+    dragResetAllHint: 'Reset all parts to their original positions',
+    dragUndoHint: 'Undo the last drag or reset',
+    hintDrag: 'Drag: hold a part and move the mouse; reset one or all; Esc exits',
     hintPaint: 'Paint: pick a color, then click a part',
     hintExplode: 'Explode: drag the slider to separate parts',
     loading: 'Loading assembly mesh…',
@@ -151,7 +160,7 @@ const ASM_STR = {
       'Shortcuts: M toggles Measure; Esc exits the active tool or closes dialogs.',
       'Measure: click two points on the model to see the distance; clear from the panel.',
       'Section / Explode: adjust with the slider at the bottom; toggle visibility in the structure tree.',
-      'Drag: hold the selected part and move the mouse (visual only; downloaded files are unchanged).',
+      'Drag: hold a part to move it; the sub-bar can undo, reset one or reset all (visual only; downloaded files are unchanged).',
       'Settings: background, model color, unit, decimals, origin mode, zoom anchor, material preset and more.',
     ],
   },
@@ -215,12 +224,19 @@ interface PointerMode {
   livePos: boolean;
 }
 
+/** 拖动二级工具条所需状态：能否撤销 + 当前被拖动过的零件 id 列表。 */
+interface DragUiState {
+  canUndo: boolean;
+  movedIds: string[];
+}
+
 interface SceneHooks {
   onSelect: (partId: string | null) => void;
   onMeasurePoint: (point: [number, number, number]) => void;
   onPaintPart: (partId: string) => void;
   onLivePos: (pos: { x: number; y: number; raw: [number, number, number] } | null) => void;
   onRect: (rect: { x: number; y: number; w: number; h: number } | null) => void;
+  onDragState: (state: DragUiState) => void;
 }
 
 interface AssemblyController {
@@ -243,6 +259,10 @@ interface AssemblyController {
   setPanMode: (on: boolean) => void;
   setPointerMode: (mode: PointerMode) => void;
   setMeasurements: (list: Measurement[], pending: [number, number, number] | null) => void;
+  /** 复位拖动偏移：不传 partId 复位全部零件，返回是否真的发生了变化。 */
+  resetDrag: (partId?: string) => boolean;
+  /** 撤销上一步拖动 / 复位，返回是否成功撤销。 */
+  undoDrag: () => boolean;
   screenshot: (filename: string) => void;
   dispose: () => void;
 }
@@ -469,6 +489,59 @@ function createAssemblyScene(
   };
   const applyAllTransforms = () => {
     for (const p of parts) applyTransform(p);
+  };
+
+  /* ---------- 拖动历史（撤销 / 单个复位 / 全部复位） ---------- */
+  // 只记录被移动过的零件偏移，快照体积小；每步操作前压栈，撤销时整体恢复。
+  type OffsetSnapshot = Map<string, [number, number, number]>;
+  const DRAG_HISTORY_LIMIT = 50;
+  const dragHistory: OffsetSnapshot[] = [];
+  const DRAG_EPS = 1e-12;
+
+  /** 生成偏移快照；override 用于记录「拖动前」的起始偏移。 */
+  const snapshotOffsets = (override?: { part: PartRuntime; offset: THREE.Vector3 }): OffsetSnapshot => {
+    const snap: OffsetSnapshot = new Map();
+    for (const p of parts) {
+      const off = override && override.part.id === p.id ? override.offset : p.userOffset;
+      if (off.lengthSq() > DRAG_EPS) snap.set(p.id, [off.x, off.y, off.z]);
+    }
+    return snap;
+  };
+
+  const pushDragHistory = (snap: OffsetSnapshot) => {
+    dragHistory.push(snap);
+    if (dragHistory.length > DRAG_HISTORY_LIMIT) dragHistory.shift();
+  };
+
+  /** 把工具条状态（能否撤销、哪些零件被移动过）同步给 React。 */
+  const emitDragState = () => {
+    const movedIds: string[] = [];
+    for (const p of parts) if (p.userOffset.lengthSq() > DRAG_EPS) movedIds.push(p.id);
+    hooks.onDragState({ canUndo: dragHistory.length > 0, movedIds });
+  };
+
+  const resetDragOffset = (partId?: string): boolean => {
+    const targets = partId ? parts.filter((p) => p.id === partId) : parts;
+    if (!targets.some((p) => p.userOffset.lengthSq() > DRAG_EPS)) return false;
+    pushDragHistory(snapshotOffsets());
+    for (const p of targets) {
+      p.userOffset.set(0, 0, 0);
+      applyTransform(p);
+    }
+    emitDragState();
+    return true;
+  };
+
+  const undoDragOffset = (): boolean => {
+    const snap = dragHistory.pop();
+    if (!snap) return false;
+    for (const p of parts) {
+      const v = snap.get(p.id);
+      if (v) p.userOffset.set(v[0], v[1], v[2]); else p.userOffset.set(0, 0, 0);
+      applyTransform(p);
+    }
+    emitDragState();
+    return true;
   };
 
   const home = () => {
@@ -859,6 +932,11 @@ function createAssemblyScene(
       return;
     }
     if (state.dragging) {
+      // 真正挪动过才记一步历史；只点击选中零件不产生空的撤销记录。
+      if (state.startOffset && state.dragging.userOffset.distanceToSquared(state.startOffset) > DRAG_EPS) {
+        pushDragHistory(snapshotOffsets({ part: state.dragging, offset: state.startOffset }));
+      }
+      emitDragState();
       setCursor();
       return;
     }
@@ -1004,6 +1082,12 @@ function createAssemblyScene(
       currentPending = pending;
       renderMeasurements();
     },
+    resetDrag(partId) {
+      return resetDragOffset(partId);
+    },
+    undoDrag() {
+      return undoDragOffset();
+    },
     screenshot(filename) {
       renderer.render(scene, camera);
       const url = renderer.domElement.toDataURL('image/png');
@@ -1045,6 +1129,19 @@ function createAssemblyScene(
 /* ------------------------------------------------------------------ *
  *  React 组件
  * ------------------------------------------------------------------ */
+
+/** 拖动二级工具条的三个小图标：两只零件方框 + 方向箭头（贴近参考截图，不额外引入图标）。 */
+function DragBarIcon({ kind }: { kind: 'drag' | 'resetOne' | 'resetAll' }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2.5" y="5" width="6" height="14" rx="1.4" />
+      <rect x="15.5" y="5" width="6" height="14" rx="1.4" />
+      {kind === 'drag' ? <path d="M9 12h6m-2.2-2.2L15 12l-2.2 2.2" /> : null}
+      {kind === 'resetOne' ? <path d="M15 12H9m2.2-2.2L9 12l2.2 2.2" /> : null}
+      {kind === 'resetAll' ? <path d="M15 9.6H9m2.2-2L9 9.6l2.2 2M9 14.4h6m-2.2-2L15 14.4l-2.2 2" /> : null}
+    </svg>
+  );
+}
 
 interface RectOverlay {
   x: number;
@@ -1122,6 +1219,8 @@ export default function AssemblyViewer({
   const [livePos, setLivePos] = useState<{ x: number; y: number; raw: [number, number, number] } | null>(null);
   const [rect, setRect] = useState<RectOverlay | null>(null);
   const [notice, setNotice] = useState('');
+  // 拖动二级工具条状态：能否撤销 + 被拖动过的零件（单个复位按钮据此判断是否可用）。
+  const [dragState, setDragState] = useState<DragUiState>({ canUndo: false, movedIds: [] });
 
   const t = useCallback((key: Exclude<StrKey, 'helpLines'>): string => STR[settings.language][key] as string, [settings.language]);
 
@@ -1149,6 +1248,7 @@ export default function AssemblyViewer({
     setCustomColors({});
     setLivePos(null);
     setRect(null);
+    setDragState({ canUndo: false, movedIds: [] });
     setAutoRotate(false);
     setPanMode(false);
     setSectionOn(false);
@@ -1195,6 +1295,7 @@ export default function AssemblyViewer({
           },
           onLivePos: (pos) => setLivePos(pos),
           onRect: (r) => setRect(r),
+          onDragState: (state) => setDragState(state),
         });
         if (disposed) {
           controller.dispose();
@@ -1324,6 +1425,19 @@ export default function AssemblyViewer({
     const fileName = `${base}_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}_${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}.png`;
     ctrl.screenshot(fileName);
     showNotice(`${t('shot')} ✓ ${fileName}`);
+  };
+
+  /* ---------- 拖动二级工具条：撤销 / 单个复位 / 全部复位 ---------- */
+  const selectedMoved = selectedPartId !== null && dragState.movedIds.includes(selectedPartId);
+  const resetSelectedDrag = () => {
+    if (!selectedPartId) return;
+    if (controllerRef.current?.resetDrag(selectedPartId)) showNotice(`${t('dragResetOne')} ✓`);
+  };
+  const resetAllDrag = () => {
+    if (controllerRef.current?.resetDrag()) showNotice(`${t('dragResetAll')} ✓`);
+  };
+  const undoDrag = () => {
+    if (controllerRef.current?.undoDrag()) showNotice(`${t('dragUndo')} ✓`);
   };
 
   const exitAllModes = useCallback(() => {
@@ -1462,7 +1576,7 @@ export default function AssemblyViewer({
         </div>
       ) : null}
 
-      {/* 顶部工具栏 */}
+      {/* 顶部工具栏 +（拖动开启时的）拖动二级工具条 */}
       {phase === 'ready' ? (
         <ViewerToolbar
           tools={tools}
@@ -1472,6 +1586,51 @@ export default function AssemblyViewer({
           settingsOpen={settingsOpen}
           onToggleSettings={() => { setSettingsOpen((v) => !v); setEffectOpen(false); }}
           t={t}
+          subbar={dragOn ? (
+            <div className="av-dragbar" role="toolbar" aria-label={t('drag')}>
+              <button
+                type="button"
+                className="av-dragbar__undo"
+                onClick={undoDrag}
+                disabled={!dragState.canUndo}
+                title={t('dragUndoHint')}
+                aria-label={t('dragUndo')}
+              >
+                <Undo2 size={17} strokeWidth={1.9} />
+              </button>
+              <span className="av-dragbar__sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="av-dragbar__item is-active"
+                aria-pressed="true"
+                onClick={() => setDragOn(true)}
+                title={t('hintDrag')}
+              >
+                <DragBarIcon kind="drag" />
+                <span>{t('dragSingle')}</span>
+              </button>
+              <button
+                type="button"
+                className="av-dragbar__item"
+                onClick={resetSelectedDrag}
+                disabled={!selectedMoved}
+                title={t('dragResetOneHint')}
+              >
+                <DragBarIcon kind="resetOne" />
+                <span>{t('dragResetOne')}</span>
+              </button>
+              <button
+                type="button"
+                className="av-dragbar__item"
+                onClick={resetAllDrag}
+                disabled={dragState.movedIds.length === 0}
+                title={t('dragResetAllHint')}
+              >
+                <DragBarIcon kind="resetAll" />
+                <span>{t('dragResetAll')}</span>
+              </button>
+            </div>
+          ) : undefined}
         />
       ) : null}
 

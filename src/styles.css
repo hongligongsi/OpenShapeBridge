@@ -1799,8 +1799,8 @@ svg { flex: none; }
 
 /* ---------- 顶部工具栏 ---------- */
 .av-toolbar-wrap {
-  position: absolute; top: 10px; left: 0; right: 0; z-index: 20; display: flex; justify-content: center;
-  padding: 0 10px; pointer-events: none;
+  position: absolute; top: 10px; left: 0; right: 0; z-index: 20; display: flex; flex-direction: column;
+  align-items: center; gap: 8px; padding: 0 10px; pointer-events: none;
 }
 .av-toolbar {
   pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 2px;
@@ -1825,6 +1825,35 @@ svg { flex: none; }
   border: 1px solid var(--line); background: rgba(255, 255, 255, 0.92); box-shadow: var(--shadow-sm);
   font-size: 11.5px; color: var(--ink-2); cursor: pointer;
 }
+
+/* ---------- 拖动二级工具条：撤销 / 单个拖动 / 单个复位 / 全部复位 ---------- */
+.av-dragbar {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 2px; max-width: 100%;
+  padding: 4px 8px 4px 6px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94); border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: 0 8px 22px -14px rgba(15, 25, 50, 0.32), 0 1px 2px rgba(15, 25, 50, 0.05);
+  backdrop-filter: blur(14px) saturate(1.2);
+  font-size: 10.5px; color: var(--ink-2);
+}
+.av-dragbar__undo {
+  display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  border: 0; border-radius: 999px; background: transparent; color: var(--ink-2); cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.av-dragbar__undo:hover:not(:disabled) { background: rgba(15, 23, 42, 0.06); color: var(--ink); }
+.av-dragbar__undo:disabled { opacity: 0.3; cursor: default; }
+.av-dragbar__sep { width: 1px; height: 22px; margin: 0 4px 0 2px; background: var(--line); flex: none; }
+.av-dragbar__item {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-width: 58px; padding: 5px 8px; border: 0; border-radius: 14px; background: transparent;
+  color: var(--ink-2); font-size: 10.5px; line-height: 1.2; cursor: pointer; white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.av-dragbar__item:hover:not(:disabled) { background: rgba(15, 23, 42, 0.055); color: var(--ink); }
+.av-dragbar__item.is-active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.av-dragbar__item:disabled { opacity: 0.36; cursor: default; }
+.av-dragbar__item:focus-visible, .av-dragbar__undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.av-dragbar__item svg, .av-dragbar__undo svg { flex: none; }
 
 /* ---------- 底部提示 / 浮层控制条 ---------- */
 .av-hint {

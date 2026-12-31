@@ -6,6 +6,7 @@
  * 把画布顶部空间让给模型。菜单自定义为「精简菜单」时隐藏 compactHidden 的工具。
  */
 import { ChevronDown, ChevronUp, Settings } from 'lucide-react';
+import type { ReactNode } from 'react';
 import type { MenuMode, ViewerIcon, ViewerTranslate } from './viewerShared';
 
 export interface ViewerTool {
@@ -27,6 +28,8 @@ export interface ViewerToolbarProps {
   settingsOpen: boolean;
   onToggleSettings: () => void;
   t: ViewerTranslate<'settings' | 'collapse' | 'expand'>;
+  /** 可选二级工具条（如装配体拖动的撤销 / 单个复位 / 全部复位），显示在主工具栏正下方。 */
+  subbar?: ReactNode;
 }
 
 export function ViewerToolbar({
@@ -37,6 +40,7 @@ export function ViewerToolbar({
   settingsOpen,
   onToggleSettings,
   t,
+  subbar,
 }: ViewerToolbarProps) {
   const visibleTools = menuMode === 'compact' ? tools.filter((tool) => !tool.compactHidden) : tools;
 
@@ -79,6 +83,7 @@ export function ViewerToolbar({
           </div>
         </div>
       )}
+      {subbar}
     </div>
   );
 }
