@@ -21,6 +21,8 @@ cgo 当作 C 前言，其中的中文会导致编译失败（详见 occt.go 顶�
 #include <stdlib.h>
 
 // 由 ifcopenshell_bridge.cpp 实现，静态链接 IfcOpenShell 0.7.1（IFC2x3 / IFC4）。
+// ifcopenshell_available 返回 1 表示本二进制链接了精确内核，0 表示 stub（未编译）。
+int ifcopenshell_available(void);
 int ifcopenshell_to_step(const char* inPath, const char* outPath, int* stats, char* err, int errLen);
 int ifcopenshell_preview_stl(const char* inPath, const char* outPath, int* triangles, char* err, int errLen);
 */
@@ -67,6 +69,13 @@ func IfcOpenShellPreviewToSTL(inPath, outPath string) (int, error) {
 		return 0, ifcOpenShellError(C.GoString(&errBuf[0]))
 	}
 	return int(triangles), nil
+}
+
+// ifcOpenShellLinked 报告当前二进制是否链接了 IfcOpenShell 精确内核。
+// Windows 发行包为 true；Linux / Docker 构建（OSB_NO_IFCOPENSHELL stub）为 false，
+// 此时 IFC 走轻量面片回退——启动横幅与 /api/capabilities 据此如实说明，避免用户误判。
+func ifcOpenShellLinked() bool {
+	return C.ifcopenshell_available() != 0
 }
 
 // ifcOpenShellError 把 IfcOpenShell 桥接层（ifcopenshell_bridge.cpp）的错误码

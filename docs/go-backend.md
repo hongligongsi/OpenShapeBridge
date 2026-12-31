@@ -18,7 +18,9 @@ HTTP 服务、串行队列、SSE、STL/STEP 转换内核、压缩包导入、历
 
 ```text
 go-backend/
-├── cmd/openshapebridge/main.go        入口：默认启动 HTTP 服务；--worker 进入单任务子进程模式
+├── cmd/openshapebridge/
+│   ├── main.go        入口：默认启动 HTTP 服务；--worker 进入单任务子进程模式；启动横幅按内核状态如实输出
+│   └── console*.go    控制台输出适配：Windows 走 WriteConsoleW（不依赖代码页，中文不重复/乱码），其余平台直写
 ├── internal/config/             上限常量、环境变量与数据目录（与 server/config.mjs 对齐）
 ├── internal/engine/
 │   ├── stl.go                   ASCII / 二进制 STL 解析与单位换算
@@ -34,6 +36,7 @@ go-backend/
 │   ├── units.go                 毫米 / 厘米 / 米 / 英寸换算
 │   ├── formats.go               格式矩阵（与前端约定一致）
 │   ├── bridge.go                原生 CAD 外部桥接命令（CX_BRIDGE_CMD / CrossManager）
+│   ├── kernels.go               内核实况探测（ResolveKernels）：OCCT / openNURBS / IfcOpenShell / LibreDWG / 桥接引擎，供启动横幅与 /api/capabilities 共用
 │   ├── worker.go                子进程任务协议（stdin JSON 作业 → stdout JSON 进度/结果）
 │   ├── occt.go + occt_bridge.cpp  CGO 封装：IGES/STEP 转换、OBJ/GLB/GLTF 网格读取、STEP 回读校验、CNC B-Rep 特征提取
 │   └── *_test.go                引擎单测（含真实 OCCT 校验）

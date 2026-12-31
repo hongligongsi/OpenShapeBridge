@@ -45,10 +45,10 @@ if (-not $chosen) {
 
 $Url = "http://127.0.0.1:$chosen/"
 Write-Host ''
-Write-Host "  正在启动 OpenShapeBridge ... 地址 $Url" -ForegroundColor Cyan
+Write-Host '  正在启动 OpenShapeBridge ...' -ForegroundColor Cyan
 Write-Host ''
 
-# 让服务监听我们已确认空闲的端口
+# 让服务优先监听我们已确认空闲的端口（程序在端口被抢占时会自动往后顺延，最多 12 个）
 $env:PORT = [string]$chosen
 
 # 前台启动：日志直接打印到当前窗口，Ctrl+C 可一并结束服务
@@ -58,18 +58,35 @@ if (-not $proc) {
   exit 1
 }
 
-# 等待健康检查通过（最多约 30 秒），随后打开浏览器
+# 等健康检查通过后打开浏览器。
+# 端口以程序「实际监听」的为准：从候选端口起探测最多 12 个端口，并用 /api/health 返回的
+# app 字段确认是本程序（避免把同端口上的其他服务误认成 OpenShapeBridge）。
+# 不直接拿预选端口拼 URL，是因为程序遇到端口被抢占会顺延，预选值不一定等于实际值。
 if (-not $NoOpen) {
-  $ready = $false
-  for ($i = 0; $i -lt 60; $i++) {
+  $actualPort = $null
+  for ($i = 0; $i -lt 60 -and -not $actualPort; $i++) {
     if ($proc.HasExited) { break }
-    try {
-      $r = Invoke-WebRequest -UseBasicParsing -Uri ($Url + 'api/health') -TimeoutSec 1
-      if ($r.StatusCode -eq 200) { $ready = $true; break }
-    } catch {}
-    Start-Sleep -Milliseconds 500
+    for ($p = $chosen; $p -lt ($chosen + 12); $p++) {
+      try {
+        $r = Invoke-WebRequest -UseBasicParsing -Uri ("http://127.0.0.1:{0}/api/health" -f $p) -TimeoutSec 1
+        if ($r.StatusCode -eq 200 -and $r.Content -match '"app"\s*:\s*"OpenShapeBridge"') {
+          $actualPort = $p
+          break
+        }
+      } catch {}
+    }
+    if (-not $actualPort) { Start-Sleep -Milliseconds 500 }
   }
-  if ($ready) { Start-Process $Url }
+  if ($actualPort) {
+    $Url = "http://127.0.0.1:$actualPort/"
+    Write-Host ''
+    Write-Host "  已就绪，正在打开浏览器：$Url" -ForegroundColor Green
+    Write-Host ''
+    Start-Process $Url
+  } else {
+    Write-Host ''
+    Write-Host '  [提示] 30 秒内未等到健康检查通过，请查看上方日志。' -ForegroundColor Yellow
+  }
 }
 
 # 保持窗口附着在服务进程上，直到用户 Ctrl+C 或服务退出

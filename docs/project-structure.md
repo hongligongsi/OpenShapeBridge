@@ -233,6 +233,7 @@ OpenShapeBridge/
 | 类别 | 功能 |
 | --- | --- |
 | **核心** | 两种运行模式由参数区分：① **默认**：创建 `server.App`，在 `127.0.0.1:5178` 起监听（端口被占自动顺延最多 12 次），打印启动横幅，等待 Ctrl+C 优雅退出。② `--worker`：进入 `engine.RunWorkerCLI()`，从 stdin 读一行任务 JSON、执行、向 stdout 写进度与结果。两种模式共用同一个二进制——这就是「每个任务独立子进程」的实现方式。 |
+| **横幅** | `printBanner()` 通过 `console*.go` 输出：Windows 控制台走 `WriteConsoleW`（UTF-16、`\n` 自动补 `\r`），与 PowerShell 同路径，不受 `chcp` 代码页影响，中文不会重复或乱码；重定向到文件 / 管道时退回纯 UTF-8 字节。内核行来自 `engine.ResolveKernels()`：列出实际就绪的「内置内核」（OpenCascade / openNURBS / IfcOpenShell / LibreDWG），缺失项另起「内核提示」说明原因与影响；商业桥接引擎是可选项，单独一行「桥接引擎」，不再使用易被误读的旧文案「原生桥接: 未接入桥接引擎」。 |
 
 ### 4.2 `internal/engine/` —— 转换引擎
 
@@ -255,6 +256,7 @@ OpenShapeBridge/
 | `occt_bridge.cpp` | **核心·依赖** | CGO 绑定层（C++ 侧实现）：直接调用 OCCT 的 `IGESControl_Reader`、`STEPControl_Writer` 等；`occt_mesh_to_triangles` 用 `RWObj_CafReader` / `RWGltf_CafReader` 提取 OBJ / GLB / GLTF 的三角面；`occt_split_step_*` 用 `STEPCAFControl_Reader` + XCAF 结构树收集叶子零件并应用实例位置。 |
 | `units.go` | 配置 | STL 源坐标单位 → 毫米的换算系数（mm / cm / m / in）。STL 本身不带单位，由用户声明。 |
 | `bridge.go` | **核心** | 本机桥接引擎：`ResolveBridge()` 读环境变量判断是否配置了 CrossManager Advanced CLI 或自定义命令；`RunBridgeConversion()` 在独立的短路径临时目录里调用它。命令不经过 shell，防注入。 |
+| `kernels.go` | **核心** | 内核实况探测 `ResolveKernels()`：固定顺序返回 OCCT / openNURBS / IfcOpenShell / LibreDWG（含 `CX_DWG_CONVERTER_CMD` 优先于 PATH 中 `dwg2dxf` 的探测）/ 桥接引擎（`optional`）；未就绪项带 `hint` 说明原因与处理建议。启动横幅与 `/api/capabilities.kernels` 同一数据源，如实反映「Windows 链接 IfcOpenShell 精确内核、Linux/Docker 为 stub」「镜像内置 dwg2dxf、Windows 需自备」等差异。`ifcopenshell_bridge.cpp` 两侧各导出 `ifcopenshell_available()` 供检测。 |
 | `errors.go` | **契约** | `ConversionError`（code / message / hint / status）与错误码提示表 `ERROR_HINTS`。`ToPublicError()` 把任意 Go 错误归一化成可安全返回前端的结构（意外错误不会泄漏原始文本）。 |
 | `*_test.go` | 测试 | 引擎单测：`stepwriter_test.go`（写出与回读）、`coplanar_test.go`（合并正确性）、`occt_test.go`（CGO 跳过条件）。 |
 

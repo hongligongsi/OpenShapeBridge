@@ -45,6 +45,9 @@ static void ifs_set_err(char* err, int errLen, const char* msg) {
 // Go 侧 ifcOpenShellError 映射为「精确内核未编译」并回退轻量解析器。
 extern "C" {
 
+// 供启动横幅 / 能力接口判断当前二进制是否真的链接了 IfcOpenShell 精确内核（stub 构建返回 0）。
+int ifcopenshell_available(void) { return 0; }
+
 int ifcopenshell_to_step(const char*, const char*, int* stats, char* err, int errLen) {
   if (stats) { stats[0] = 0; stats[1] = 0; }
   ifs_set_err(err, errLen, "E_IFC_UNAVAILABLE");
@@ -176,6 +179,9 @@ static int ifs_build_compound_mm(const char* inPath, TopoDS_Shape& out, int* ele
 }
 
 extern "C" {
+
+// 精确内核已链接：返回 1，供启动横幅如实报告内核状态。
+int ifcopenshell_available(void) { return 1; }
 
 // IFC → STEP AP214（精确几何）。stats[0] = 构件数，stats[1] = 面（IfcFace）数。
 // STEP 写出复用 occt_bridge.cpp 的 cx_write_step_ap214（AP214 schema、mm 单位）。

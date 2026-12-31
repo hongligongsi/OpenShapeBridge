@@ -454,7 +454,10 @@ func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 		},
 		"outputFormats": engine.PublicOutputFormats(),
 		"engines":       engines,
-		"bridge":        bridge,
+		// kernels 是「这份二进制 + 这台机器」的内核实况（OCCT / openNURBS / IfcOpenShell / LibreDWG / 桥接引擎），
+		// 与启动横幅同一数据源：Docker 未链接 IfcOpenShell、Windows 未装 dwg2dxf 等差异都在这里如实呈现。
+		"kernels": engine.ResolveKernels(),
+		"bridge":  bridge,
 		"split": map[string]any{
 			"maxFileMB": config.SplitMaxFileMB, "maxFileBytes": config.SplitMaxFileBytes,
 			"formats": []string{"STEP", "3MF", "OBJ", "STL"},
