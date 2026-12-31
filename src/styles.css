@@ -1037,7 +1037,8 @@ svg { flex: none; }
 .engine-row { display: flex; gap: 9px; align-items: flex-start; }
 .engine-row__dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
 .engine-row__dot--ready { background: #2fbf7a; box-shadow: 0 0 0 3px rgba(47, 191, 122, 0.16); }
-.engine-row__dot--bridge-required { background: #d98a2b; box-shadow: 0 0 0 3px rgba(217, 138, 43, 0.16); }
+.engine-row__dot--bridge-required,
+.engine-row__dot--decoder-required { background: #d98a2b; box-shadow: 0 0 0 3px rgba(217, 138, 43, 0.16); }
 .engine-row__body { min-width: 0; }
 .engine-row__title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .engine-row__title strong { font-size: 12.5px; font-weight: 620; color: var(--ink); }

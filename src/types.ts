@@ -96,13 +96,13 @@ export interface BridgeInfo {
   hint: string;
 }
 
-/** 右侧「引擎状态」卡片的一行。后端固定给四行：STL / IGES / STEP / 原生 CAD。 */
+/** 右侧「引擎状态」卡片的一行。后端固定给九行：STL / IGES / STEP / 3DM / 网格 / IFC / DXF / DWG / 原生 CAD。 */
 export interface EngineInfo {
-  id: 'stl' | 'iges' | 'step' | 'native';
+  id: 'stl' | 'iges' | 'step' | '3dm' | 'mesh' | 'ifc' | 'dxf' | 'dwg' | 'native';
   /** 引擎显示名（如 "STL → STP"）。 */
   label: string;
-  /** 'ready' 可用；'bridge-required' 需接入桥接。 */
-  status: 'ready' | 'bridge-required';
+  /** 'ready' 可用；'bridge-required' 需接入桥接；'decoder-required' 需外部解码器（DWG → DXF）。 */
+  status: 'ready' | 'bridge-required' | 'decoder-required';
   /** 状态标签（如「内置」「需桥接引擎」）。 */
   tag: string;
   /** 一句话说明该引擎做什么。 */

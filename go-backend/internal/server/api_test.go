@@ -200,11 +200,29 @@ func TestHealthAndSecurityHeaders(t *testing.T) {
 		}
 	}
 	engines := subList(caps, "engines")
-	// 5 个引擎：STL 内置、IGES 内置、STEP 规范化内置、3DM 内置、原生 CAD 桥接。
-	if len(engines) != 5 || engines[0].(map[string]any)["status"] != "ready" ||
-		engines[1].(map[string]any)["status"] != "ready" || engines[2].(map[string]any)["status"] != "ready" ||
-		engines[3].(map[string]any)["status"] != "ready" {
-		t.Fatalf("引擎状态异常：%v", engines)
+	// 9 行引擎：STL / IGES / STEP / 3DM / 网格 / IFC / DXF / DWG / 原生 CAD 桥接。
+	// 前 8 行为内置或查看链路，须全部 ready（DWG 解码器缺失时为 decoder-required，见下）；
+	// 最后一行 native 跟随桥接配置。
+	wantEngines := []string{"stl", "iges", "step", "3dm", "mesh", "ifc", "dxf", "dwg", "native"}
+	if len(engines) != len(wantEngines) {
+		t.Fatalf("引擎行数 = %d，want %d：%v", len(engines), len(wantEngines), engines)
+	}
+	for i, id := range wantEngines {
+		if got := engines[i].(map[string]any)["id"]; got != id {
+			t.Fatalf("引擎第 %d 行 id = %v，want %s", i, got, id)
+		}
+	}
+	for i := 0; i < 7; i++ {
+		if engines[i].(map[string]any)["status"] != "ready" {
+			t.Fatalf("引擎 %v 应就绪：%v", engines[i].(map[string]any)["id"], engines[i])
+		}
+	}
+	// DWG 行取决于本机是否检测到 dwg2dxf / CX_DWG_CONVERTER_CMD，只允许这两种状态。
+	if st := engines[7].(map[string]any)["status"]; st != "ready" && st != "decoder-required" {
+		t.Fatalf("DWG 行状态异常：%v", engines[7])
+	}
+	if st := engines[8].(map[string]any)["status"]; st != "ready" && st != "bridge-required" {
+		t.Fatalf("原生 CAD 行状态异常：%v", engines[8])
 	}
 }
 

@@ -271,6 +271,7 @@ OpenShapeBridge/
 | `units.go` | 配置 | STL 源坐标单位 → 毫米的换算系数（mm / cm / m / in）。STL 本身不带单位，由用户声明。 |
 | `bridge.go` | **核心** | 本机桥接引擎：`ResolveBridge()` 读环境变量判断是否配置了 CrossManager Advanced CLI 或自定义命令；`RunBridgeConversion()` 在独立的短路径临时目录里调用它。命令不经过 shell，防注入。 |
 | `kernels.go` | **核心** | 内核实况探测 `ResolveKernels()`：固定顺序返回 OCCT / openNURBS / IfcOpenShell / LibreDWG（含 `CX_DWG_CONVERTER_CMD` 优先于 PATH 中 `dwg2dxf` 的探测）/ 桥接引擎（`optional`）；未就绪项带 `hint` 说明原因与处理建议。启动横幅与 `/api/capabilities.kernels` 同一数据源，如实反映「Windows 链接 IfcOpenShell 精确内核、Linux/Docker 为 stub」「镜像内置 dwg2dxf、Windows 需自备」等差异。`ifcopenshell_bridge.cpp` 两侧各导出 `ifcopenshell_available()` 供检测。 |
+| `engines.go` | **核心** | 「引擎状态」卡片数据源 `ResolveEngines()`：按固定顺序给出 9 行（STL / IGES / STEP / 3DM / 网格 OBJ·PLY·GLB·GLTF / IFC / DXF / DWG / 原生 CAD 桥接），每行含 `id / label / status / tag / detail / formats`。`status` 取 `ready`、`bridge-required`（原生 CAD 未接入桥接）或 `decoder-required`（缺 DWG 外部解码器）；IFC 行按是否链接 IfcOpenShell 显示「内置」或「内置 · 轻量回退」，DWG 行与桥接行按本机探测实时变化。`/api/capabilities.engines` 直接下发。 |
 | `errors.go` | **契约** | `ConversionError`（code / message / hint / status）与错误码提示表 `ERROR_HINTS`。`ToPublicError()` 把任意 Go 错误归一化成可安全返回前端的结构（意外错误不会泄漏原始文本）。 |
 | `*_test.go` | 测试 | 引擎单测：`stepwriter_test.go`（写出与回读）、`coplanar_test.go`（合并正确性）、`occt_test.go`（CGO 跳过条件）。 |
 
@@ -496,7 +497,7 @@ pages/*.tsx ──► components/*.tsx ──► lib/format.ts、lib/zip.ts
 
 1. `go-backend/internal/engine/formats.go`：在 `FORMATS` 加一项（`Key / Label / Exts / Builtin`）。
 2. 实现解析器（如 `engine/three_mf.go`）并在 `worker.go` 的 `produceStep` 加一个 `case`（网格类可复用 `mesh_step.go` 的 `finishFacetedStep`）。
-3. `go-backend/internal/server/app.go` 的 `handleCapabilities`：`engines` 列表加一行（可选）。
+3. `go-backend/internal/engine/engines.go` 的 `ResolveEngines`：按需在 `engines` 列表补一行（可选）；`src/types.ts` 的 `EngineInfo.id` 与 `status` 同步扩展。
 4. `src/types.ts`：`FormatKey` 联合类型加 `'3MF'`；`src/pages/Workbench.tsx` 的 `FORMAT_SUMMARY_ORDER` 加 `'3MF'`。
 5. `server/formats.mjs`：同步（如果希望 Node 版也能识别并明确报「需桥接」）。
 6. 文档：`docs/format-matrix.md`、`README.md` 格式表、`docs/project-structure.md`（本文）。

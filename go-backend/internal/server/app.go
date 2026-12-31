@@ -415,23 +415,12 @@ func (a *App) routes() {
 // 前端 Workbench 不硬编码任何格式或限额：支持哪些扩展名、几种输出格式、各引擎是否就绪、
 // 单文件上限多少，全部来自这里。这样新增格式只需改 engine 包，页面自动跟上（需求 §19 的可扩展要求）。
 //
-// engines 是右侧「引擎状态」卡片的数据源，按固定顺序给出 STL / IGES / STEP / 原生 CAD 四行；
-// native 那行的 status 与 tag 跟随桥接是否配置实时变化。
+// engines 是右侧「引擎状态」卡片的数据源，由 engine.ResolveEngines 按固定顺序给出
+// 九行：STL / IGES / STEP / 3DM / 网格（OBJ·PLY·GLB·GLTF）/ IFC / DXF / DWG / 原生 CAD；
+// IFC 内核、DWG 解码器与桥接引擎的就绪状态均按本机实况动态下发。
 func (a *App) handleCapabilities(w http.ResponseWriter, r *http.Request) {
 	bridge := engine.ResolveBridge()
-	engines := []map[string]any{
-		{"id": "stl", "label": "STL → STP", "status": "ready", "tag": "内置",
-			"detail": "流式重建 B-Rep：封闭网格输出实体，存在开放边时如实输出曲面壳体。", "formats": []string{"STL"}},
-		{"id": "iges", "label": "IGES / IGS → STP", "status": "ready", "tag": "内置",
-			"detail": "OpenCascade C++ 读取并转写为 STEP AP214；按源文件的曲面/壳体结构输出。", "formats": []string{"IGES"}},
-		{"id": "step", "label": "STEP / STP → STP", "status": "ready", "tag": "内置",
-			"detail": "OpenCascade 读取 STEP 并按 AP214 重新写出，几何不变，用于规范化与完整性校验。", "formats": []string{"STEP"}},
-		{"id": "3dm", "label": "Rhino 3DM → STP", "status": "ready", "tag": "内置",
-			"detail": "内置 openNURBS 读取 NURBS / B-rep / 挤出 / 网格 / SubD 并转换为 STEP AP214。", "formats": []string{"3DM"}},
-		{"id": "native", "label": "原生 CAD → STP", "status": map[bool]string{true: "ready", false: "bridge-required"}[bridge.Configured],
-			"tag":    map[bool]string{true: "桥接已接入", false: "需桥接引擎"}[bridge.Configured],
-			"detail": bridge.Detail, "formats": []string{"SLDPRT", "SLDASM", "PRT", "X_T", "JT", "SAT"}},
-	}
+	engines := engine.ResolveEngines()
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "app": map[string]any{"name": config.AppName, "version": config.AppVersion},
 		// 部署模式：local = 本机回环零上传；server = 需访问令牌、文件仅在部署者的服务器上处理。

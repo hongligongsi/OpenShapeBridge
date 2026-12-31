@@ -917,6 +917,14 @@ export function Workbench() {
 
   if (!caps) return null;
   const { limits, bridge } = caps;
+  // 引擎状态徽标按全部行的真实状态汇总：都就绪显示「全部就绪」；
+  // 原生 CAD 未接入桥接时沿用「部分需桥接」；仅缺 DWG 外部解码器时单独写「部分需解码器」。
+  const pendingEngines = caps.engines.filter((engine) => engine.status !== 'ready');
+  const enginesBadge = pendingEngines.length === 0
+    ? '全部就绪'
+    : pendingEngines.some((engine) => engine.id === 'native')
+      ? '部分需桥接'
+      : '部分需解码器';
   const summaryParts = [`共 ${stats.total} 个`];
   if (stats.uploading) summaryParts.push(`上传中 ${stats.uploading}`);
   if (stats.converting) summaryParts.push(`转换中 ${stats.converting}`);
@@ -1185,7 +1193,7 @@ export function Workbench() {
           <section className="rail-card">
             <header className="rail-card__head">
               <h3><Cpu size={15} /> 引擎状态</h3>
-              <span className={`rail-badge ${bridge.configured ? 'is-ok' : 'is-warn'}`}>{bridge.configured ? '全部就绪' : '部分需桥接'}</span>
+              <span className={`rail-badge ${pendingEngines.length === 0 ? 'is-ok' : 'is-warn'}`}>{enginesBadge}</span>
             </header>
             <ul className="engine-list">
               {caps.engines.map((engine) => (
