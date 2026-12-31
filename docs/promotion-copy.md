@@ -26,21 +26,21 @@ Local-first, zero-upload 3D model & 2D drawing viewer and converter. Inspect and
 
 ## 3. Release 导语（用于 v1.0.0 及后续版本公告）
 
-> **OpenShapeBridge v1.1.1 正式发布**
+> **OpenShapeBridge v1.1.2 正式发布**
 >
 > 一个把模型留在你本机的 3D 格式转换与查看工具：单个 Windows 可执行文件，解压双击即用，无需安装运行时。
 >
-> 本版本包含：OpenCascade 7.9.3 直连内核、IfcOpenShell IFC2x3 / IFC4 精确几何、openNURBS 读取 Rhino 3DM、LibreDWG 自动探测预览 DWG；装配体拆分、打印风险分析（含可调区间的薄壁检测结果）、19 项 CNC 制造分析与统一的任务工作记录；支持本地静默、令牌认证与显式无登录公开部署三种姿态，并提供 macOS / Apple Silicon 可直接拉取的多架构 Docker 镜像。
+> 本版本包含：OpenCascade 7.9.3 直连内核、IfcOpenShell IFC2x3 / IFC4 精确几何、openNURBS 读取 Rhino 3DM、LibreDWG 自动探测预览 DWG；装配体拆分与打印风险分析均配完整三维工作台画布（工具栏、设置面板、测量 / 剖切 / 截图）、可调区间的薄壁检测结果、19 项 CNC 制造分析与统一的任务工作记录；支持本地静默、令牌认证与显式无登录公开部署三种姿态，并提供 macOS / Apple Silicon 可直接拉取的多架构 Docker 镜像。
 >
 > 模型不上传、无遥测、无外链；200 MB 单文件上限，STL 转 STEP 为平面片 B-Rep（不还原参数化特征），商业 CAD 格式需自备合法桥接引擎，ISO/IEC 认证尚未取得——所有限制都在界面和文档中如实标注。
 >
-> 下载 `OpenShapeBridge-v1.1.1-win64.zip` 或查看完整 [Release Notes](https://github.com/hongligongsi/OpenShapeBridge/releases/tag/v1.1.1)。
+> 下载 `OpenShapeBridge-v1.1.2-win64.zip` 或查看完整 [Release Notes](https://github.com/hongligongsi/OpenShapeBridge/releases/tag/v1.1.2)。
 
 ## 4. 社区推广短文案
 
 **中文（适合公众号 / 知乎 / V2EX / GitHub Discussions）**
 
-> 做了个开源工具 OpenShapeBridge（v1.1.1），专门解决「STL 要转 STEP，但模型涉密不能传在线网站」的问题。
+> 做了个开源工具 OpenShapeBridge（v1.1.2），专门解决「STL 要转 STEP，但模型涉密不能传在线网站」的问题。
 >
 > - 本地优先：解析、三角化、拓扑重建、渲染、写出全在本机完成；默认只监听 `127.0.0.1`，无遥测、无外链，24 小时自动清理，也可一键彻底删除。
 > - 解压即用：Windows 单文件 Go 二进制内嵌前端，附带全部运行期 DLL，双击 `start-openshapebridge.bat` 打开浏览器就能用。
@@ -51,7 +51,7 @@ Local-first, zero-upload 3D model & 2D drawing viewer and converter. Inspect and
 
 **English（适合 Reddit / Hacker News / GitHub Discussions）**
 
-> I built OpenShapeBridge v1.1.1 — an open-source, local-first 3D model viewer and converter for teams that can't upload CAD files to web converters.
+> I built OpenShapeBridge v1.1.2 — an open-source, local-first 3D model viewer and converter for teams that can't upload CAD files to web converters.
 >
 > - Everything runs on your machine: parsing, meshing, topology repair, rendering and STEP export. Loopback-only by default, strict CSP, no telemetry, no external assets, 24-hour automatic cleanup.
 > - Portable Windows build: one Go binary with the web UI embedded plus runtime DLLs — unzip and double-click.

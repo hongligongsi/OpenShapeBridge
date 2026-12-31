@@ -68,7 +68,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 - **实时进度与三维预览**：SSE 推送每个任务的阶段与进度；STL 结果可在浏览器内三维预览（three.js）。
 - **装配体拆分（`/split`）**：上传 STEP / STP（按产品结构树）或 3MF / OBJ / STL（按可拆解连通壳体）装配体（≤ 150 MB，免费不限次数），一键拆出独立零件文件并逐件预览 / 下载；拆分过程中画布显示整个装配体预览，完成后进入**装配体联动画布**（`OSBPART1` 整体网格 + 每件包围盒 / 质心 / 体积 / 面积）：零件列表、结构树与画布双向联动（选中高亮定位、显示/隐藏、隔离），内置 19 项画布工具（回到原点、旋转、平移、测量 M、模型属性、剖切、包围盒 OBB/AABB、爆炸、结构树、拖动、局部放大、自由上色、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏）与完整设置面板（背景色、模型颜色、语言、单位、小数位、原点模式、缩放中心、菜单自定义、圆心距、包围盒默认、预设材料、恢复默认，设置本地持久化）。
 - **单位换算**：STL 源坐标单位可选 mm / cm / m / in，输出统一为毫米。
-- **打印风险分析与薄壁检测结果**：`/print-risk` 上传 STEP / STL / 3MF / OBJ（≤ 100 MB），对每个三角面做 BVH 射线壁厚检测并着色低 / 中 / 高风险面片；「薄壁检测结果」给出有无风险、三档壁厚区间数量（`(0, 0.5)` / `(0.5, 1.2)` / `(1.2, 以上)` mm，单位 pcs）、最大 / 最小壁厚与面积 > 1 mm² 的薄壁区域数量；「薄壁区间设置」可调整三档边界与颜色并保存重算（基于壁厚快照，无需重跑射线），结果同步至自包含 HTML 报告。
+- **打印风险分析与薄壁检测结果**：`/print-risk` 上传 STEP / STL / 3MF / OBJ（≤ 100 MB），对每个三角面做 BVH 射线壁厚检测并着色低 / 中 / 高风险面片；「薄壁检测结果」给出有无风险、三档壁厚区间数量（`(0, 0.5)` / `(0.5, 1.2)` / `(1.2, 以上)` mm，单位 pcs）、最大 / 最小壁厚与面积 > 1 mm² 的薄壁区域数量；「薄壁区间设置」可调整三档边界与颜色并保存重算（基于壁厚快照，无需重跑射线），结果同步至自包含 HTML 报告。分析完成后的**风险画布**与装配体拆分共用同一套外壳：顶部工具栏（回到原点、旋转、平移、色标图示、测量 M、模型属性、剖切、包围盒、结构树、局部放大、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏）＋设置面板（背景色、语言、单位、小数位、原点模式、缩放中心、菜单自定义、圆心距、包围盒默认、预设材料、恢复默认）＋色标图示（风险三档面数与薄壁区间 pcs）＋按高/中/低风险逐档显隐的风险分层。
 - **任务管理**：单个或整批取消、失败项重试（暂存副本已清理的会自动重新上传）、输出目录定位、打包下载 ZIP、任务工作记录。
 - **隐私与数据留存**：24 小时自动清理，随时可「一键彻底清除」。
 - **稳定不中断**：严格串行队列、每任务独立子进程、180 秒（桥接 300 秒）超时强制终止、损坏文件隔离后继续。
@@ -113,7 +113,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 3. 快速开始
 
-不想编译？下载 [v1.1.1 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.1/OpenShapeBridge-v1.1.1-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
+不想编译？下载 [v1.1.2 Windows 发行包](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.2/OpenShapeBridge-v1.1.2-win64.zip)（含 exe 与全部运行期 DLL），解压后双击 `start-openshapebridge.bat` 即可；[全部 Release](https://github.com/hongligongsi/OpenShapeBridge/releases)。
 
 三步完成第一次转换：
 
@@ -500,7 +500,7 @@ Three key design decisions:
 - **Live progress and 3D preview**: SSE pushes the stage and progress of every task; STL results can be previewed in 3D in the browser (three.js).
 - **Assembly splitting (`/split`)**: upload a STEP / STP assembly (split by product structure tree) or a 3MF / OBJ / STL model (split by connected shells) up to 150 MB, free and unlimited; one click produces independent part files with per-part preview and download. While splitting, the canvas previews the whole assembly; afterwards it switches to the linked **assembly canvas** (`OSBPART1` whole-assembly mesh plus per-part bounding box / centroid / volume / area): the part list, structure tree and canvas are linked both ways (select to highlight and focus, show/hide, isolate), with 19 canvas tools (home, rotate, pan, measure M, model properties, section plane, bounding box OBB/AABB, explode, structure tree, drag, area zoom, free painting, live coordinates, axes, basic info, model effects, show/hide, screenshot, fullscreen) and a full settings panel (background colour, model colour, language, unit, decimals, origin mode, zoom centre, toolbar mode, circle display, default bounding box, material preset, restore defaults) persisted locally.
 - **Unit conversion**: choose the STL source unit from mm / cm / m / in; output is always in millimetres.
-- **Print-risk analysis and thin-wall results**: `/print-risk` accepts STEP / STL / 3MF / OBJ (≤ 100 MB), measures per-triangle wall thickness with BVH ray casting and colours low / medium / high-risk faces. The "thin-wall results" card reports risk presence, region counts (`pcs`) in three bands `(0, 0.5)` / `(0.5, 1.2)` / `(1.2, above)` mm, maximum / minimum wall thickness and the number of thin-wall regions with area > 1 mm². Band boundaries and colours can be edited in the "thin-wall interval settings" dialog and recomputed instantly from a saved thickness snapshot without re-running ray casting; results are mirrored in the self-contained HTML report.
+- **Print-risk analysis and thin-wall results**: `/print-risk` accepts STEP / STL / 3MF / OBJ (≤ 100 MB), measures per-triangle wall thickness with BVH ray casting and colours low / medium / high-risk faces. The "thin-wall results" card reports risk presence, region counts (`pcs`) in three bands `(0, 0.5)` / `(0.5, 1.2)` / `(1.2, above)` mm, maximum / minimum wall thickness and the number of thin-wall regions with area > 1 mm². Band boundaries and colours can be edited in the "thin-wall interval settings" dialog and recomputed instantly from a saved thickness snapshot without re-running ray casting; results are mirrored in the self-contained HTML report. The completed **risk canvas** shares the same shell as the assembly split page: top toolbar (home, rotate, pan, colour legend, measure M, model properties, section plane, bounding box, structure tree, area zoom, live coordinates, axes, basic info, model effects, show/hide, screenshot, fullscreen), settings panel (background colour, language, unit, decimals, origin mode, zoom anchor, toolbar mode, circle display, default bounding box, material preset, restore defaults), a colour legend (face counts per risk band and pcs per thin-wall band) and risk layers that can be shown or hidden band by band.
 - **Task management**: cancel a task or the whole batch, retry failed items (automatically re-uploading files whose staged copy was already cleaned up), reveal the output folder, download all outputs as a ZIP, and a conversion history.
 - **Privacy and data retention**: automatic cleanup after 24 hours, plus a one-click "erase everything" action at any time.
 - **Uninterrupted batch runs**: strict serial queue, an isolated subprocess per task, forced termination after 180 s (300 s for bridged tasks), corrupt files quarantined while the batch continues.
@@ -545,7 +545,7 @@ Every non-STP output is produced by first generating an intermediate STEP and th
 
 ## 3. Quick Start
 
-Prefer not to build? Download the [v1.1.1 Windows release package](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.1/OpenShapeBridge-v1.1.1-win64.zip) (executable plus all runtime DLLs), unzip and double-click `start-openshapebridge.bat`; [all releases](https://github.com/hongligongsi/OpenShapeBridge/releases).
+Prefer not to build? Download the [v1.1.2 Windows release package](https://github.com/hongligongsi/OpenShapeBridge/releases/download/v1.1.2/OpenShapeBridge-v1.1.2-win64.zip) (executable plus all runtime DLLs), unzip and double-click `start-openshapebridge.bat`; [all releases](https://github.com/hongligongsi/OpenShapeBridge/releases).
 
 Three steps to your first conversion:
 

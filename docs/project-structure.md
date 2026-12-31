@@ -195,6 +195,7 @@ OpenShapeBridge/
 | `History.tsx` | 核心 | 任务工作记录页：全部任务的列表，按状态筛选、按文件名 / 格式搜索、重新下载、定位输出。数据全部来自 `AppContext.jobs`。 | 文案与按钮按每个任务**实际的输出格式**显示（同一列表可能混有 STP / IGES / STL） |
 | `Privacy.tsx` | 核心 | 隐私与安全页：读取 `GET /api/security/posture`，展示运行时姿态（绑定地址、CSP、遥测）、策略上限、检查项、认证状态（如实显示「待认证机构签发」）、本地数据占用统计，以及带确认框的「一键彻底清除」。 | — |
 | `Split.tsx` | **核心** | 装配体拆分页：点击或拖拽上传（≤ 150 MB）→ 创建拆分任务 → 轮询进度（画布预览整体装配体或整体网格）→ 零件列表逐件预览 / 下载。拆分完成后优先挂载 `AssemblyViewer`（`hasAssembly` 为真）；整体网格不可用时自动回退到 `ViewerStage` 整体 / 单件预览。 | `useAssembly` 决定画布模式；`selectedPartId` 由零件列表、结构树与画布点击共同驱动；`onUnavailable` 置位 `assemblyFailed` 触发回退 |
+| `PrintRisk.tsx` | **核心** | 打印风险分析页：上传 → 分析 → 轮询 → 结果卡片（薄壁检测结果、薄壁区间设置、风险区域明细、HTML 报告）。分析完成后画布挂载 `PrintRiskViewer`；分析进行中先用 `ViewerStage` 预览原始模型；无结果时按 error / cancelled / 分析中区分空状态。 | `result.regions` 统一经 `const regions = result?.regions ?? []` 兜底（后端空切片返回 `[]`）；`thin.bandCounts?.[key] ?? 0` 兼容旧记录缺少字段 |
 
 ### 3.4 `components/` —— 可复用 UI 组件
 
@@ -211,6 +212,11 @@ OpenShapeBridge/
 | `Sidebar.tsx` | 核心 | 左侧导航：模型格式转换 / 任务工作记录 / 隐私与安全 三个入口 + 「本机处理」信任提示。 |
 | `ToastViewport.tsx` | 核心 | 右下角通知浮层，`aria-live` 保证读屏软件可读。 |
 | `AssemblyViewer.tsx` | **核心** | 装配体联动画布（懒加载，约 51 KB）：解析 `OSBPART1` 为每零件 `BufferGeometry` 并逐件着色；19 项工具栏（回到原点 / 旋转 / 平移 / 测量 M / 模型属性 / 剖切 / 包围盒 OBB·AABB / 爆炸 / 结构树 / 拖动 / 局部放大 / 自由上色 / 实时位置 / 坐标轴 / 基本信息 / 模型效果 / 显示·隐藏 / 截图 PNG / 全屏）与完整设置面板（背景色、模型颜色、语言、单位、小数位、原点模式、缩放中心、功能菜单标准·精简、圆心距、包围盒默认、预设材料、恢复默认，`localStorage` 持久化）。与零件列表双向联动：选中高亮并平滑聚焦、显隐/隔离、爆炸按质心方向散开、测量标注重绘。 | 内部通过 `fetchSplitAssembly` 取整体网格；每件保留 `centerRaw / partRadius / centroid / volume / area`；`focusPart()` 按外接球 3.9 倍距离飞行；`flyTo()` 动画可被用户交互打断 |
+| `PrintRiskViewer.tsx` | **核心** | 打印风险分析画布（懒加载）：解析 `OSBRISK1`（8B 魔数 + uint32 面数 + float32 坐标 + uint8 风险等级），按高 / 中 / 低三档拆为三个 Mesh 并写入 `vertexColors`；与 `AssemblyViewer` 共用 `viewer/` 外壳，提供回到原点、旋转、平移、色标图示、测量 M、模型属性、剖切、包围盒、结构树、局部放大、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏与设置面板。色标图示显示三档面片数与薄壁区间 pcs；结构树按风险档逐档显隐；「显示/隐藏」一键只看中高风险。 | 颜色 `RISK_HEX` 与 `RISK_CSS` 保持一致；设置持久化键 `osb.printrisk.viewer.settings.v1`；`ViewerSettingsPanel` 传 `hideModelColor` 隐藏「模型颜色」（颜色由风险等级决定）；不含爆炸 / 拖动 / 自由上色 |
+| `viewer/viewerShared.ts` | **核心** | 两个画布共用的类型与工具：`ViewerSettings`、`DEFAULT_SETTINGS`、`useViewerSettings(storageKey)`（读写并校验 `localStorage`）、`SHARED_STR` 中英文案、`MATERIALS` / `EFFECT_OPTIONS`、`makeLabelSprite`、`disposeObject`、`formatLen / formatVolume / formatMass / unitLabel` 等。 | `loadSettings` 逐字段校验枚举与数值范围，损坏数据回退默认值；两页文案 = `{ ...SHARED_STR, ...页面专属 STR }` |
+| `viewer/ViewerToolbar.tsx` | 核心 | 浮动工具栏：按 `ViewerTool { key, icon, label, active?, compactHidden?, onClick }` 渲染全部工具，外加设置与收起 / 展开按钮；精简模式自动隐藏 `compactHidden` 的工具。 | 纯展示组件，工具显隐与激活态由页面计算 |
+| `viewer/ViewerSettingsPanel.tsx` | 核心 | 设置面板：恢复原始设置、基本设置（背景色、模型颜色、语言、单位、小数位、原点模式）、高级设置（缩放中心、菜单模式、圆心距、包围盒默认、预设材料）、帮助与版本号。 | `hideModelColor` 为真时隐藏「模型颜色」一栏 |
+| `viewer/ViewerModal.tsx` | 工具 | 画布内弹窗外壳（模型属性 / 基本信息 / 帮助共用）：`.av-modal-mask` + 标题栏 + 关闭按钮。 | — |
 
 ### 3.5 `lib/` —— 纯函数工具
 

@@ -6,9 +6,9 @@ OpenShapeBridge 是一款开源、本地优先的 3D 模型与 2D 图纸查看�
 
 | 项目名片 | |
 | --- | --- |
-| 当前版本 | **v1.1.1**（2026-12-31 发布） |
+| 当前版本 | **v1.1.2**（2026-12-31 发布） |
 | 仓库 | https://github.com/hongligongsi/OpenShapeBridge |
-| 发行包 | `OpenShapeBridge-v1.1.1-win64.zip`（单文件 Go 二进制 + 运行期 DLL，解压即用） |
+| 发行包 | `OpenShapeBridge-v1.1.2-win64.zip`（单文件 Go 二进制 + 运行期 DLL，解压即用） |
 | 许可 | Apache License 2.0；第三方依赖见 [`third-party-notices.md`](third-party-notices.md) |
 | 认证状态 | ISO/IEC 27001 & 27701 已按控制域自评，**尚未取得第三方证书**（`not_certified`） |
 
@@ -68,7 +68,7 @@ Dockerfile 与 `docker-compose.yml` 提供四阶段源码构建（源码编译 O
 v1.0.0 发布前回归：Go 全量测试通过、Node 单测 25/25、代表性样本几何验收 12/12（OCCT 回读 Δ0 mm）、浏览器端到端 30/30 且控制台无错误。
 
 ```bash
-# Windows：解压 v1.1.1 发行包后双击 start-openshapebridge.bat（默认 http://127.0.0.1:5178）
+# Windows：解压 v1.1.2 发行包后双击 start-openshapebridge.bat（默认 http://127.0.0.1:5178）
 # 或从源码构建：
 npm install && npm run build && npm run build:go && npm start
 ```

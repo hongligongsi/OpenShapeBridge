@@ -109,6 +109,7 @@
   - 结果字段：`hasRisk`、`settings`（含 `areaThresholdMM2` 与三档 `bands`）、`bandCounts`（`high` / `medium` / `low`）、`thinWallCount`、`maxThicknessMM`、`minThicknessMM`；界面与 HTML 报告均展示上述汇总。
   - **设置保存与重算**：分析时额外写出 `thinwall.bin`（`OSBTHK01` 快照，含每面壁厚、面积与邻接对）；`POST /api/print-risk/{id}/thin-wall` 校验三档首尾相接且边界严格递增后，基于快照即时重算并写回 `meta.json` 与报告，无需重跑射线检测。非法区间返回 `E_BAD_REQUEST`（400）。
 - **输出**：风险着色网格 `OSBRISK1` 二进制（8B 魔数 + uint32 面数 + float32 坐标 + uint8 风险等级 0低/1中/2高）供前端 Three.js 顶点着色；自包含 HTML 报告含摘要、风险色谱、壁厚直方图、薄壁检测结果、区域明细与检测说明。
+- **前端风险画布**：`PrintRiskViewer` 解析 `OSBRISK1` 按风险档拆为三个 Mesh（顶点色着色），与装配体拆分共用 `viewer/` 外壳：工具栏 18 项（回到原点、旋转、平移、色标图示、测量 M、模型属性、剖切、包围盒、结构树、局部放大、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏，另加设置与收起）+ 设置面板（背景色、语言、单位、小数位、原点模式、缩放中心、功能菜单标准 / 精简、圆心距、包围盒默认、预设材料、恢复默认；隐藏「模型颜色」，颜色由风险等级决定，设置按页面独立存入 `localStorage`）+ 左下角色标图示（高 / 中 / 低三档面片数与薄壁区间 pcs）+ 右下角风险分层结构树（逐档显隐，显示/隐藏工具可一键只留中高风险）+ 模型属性 / 基本信息 / 帮助弹窗；不提供爆炸、拖动与自由上色。
 - **限额与错误码**：单文件 ≤ 100 MB（`E_PRINT_RISK_TOO_LARGE` 413）；格式不支持 `E_PRINT_RISK_UNSUPPORTED`（415）；无有效面片 `E_PRINT_RISK_EMPTY`（400）；超时 20 分钟 `E_PRINT_RISK_TIMEOUT`（504）；产物过期 `E_PRINT_RISK_EXPIRED`（410）。结果与风险网格按保留期自动清理，最近记录可在有效期内随时重新打开。
 - **Node 回退后端**：`/api/print-risk*` 返回 `501 E_PRINT_RISK_BACKEND_REQUIRED`。
 - **测试**：`engine/printrisk_test.go`（厚实体全低风险、0.5 mm 薄板高风险且上下表面合并为 1 处、OBJ/3MF/STEP 链路、开放面片提示、非法格式、薄壁检测结果默认分档与改区间/面积阈值重算、非法设置拒绝）、`server/printrisk_api_test.go`（上传 → 分析 → 轮询 → 风险网格 / 最近记录 / 报告、薄壁区间设置接口持久化与非法区间拒绝、415 拒绝）。
