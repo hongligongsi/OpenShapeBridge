@@ -30,10 +30,12 @@ import {
   Minimize2,
   MousePointer2,
   Move,
+  MessageSquareText,
   Palette,
   RotateCw,
   Ruler,
   Scissors,
+  Share2,
   Sparkles,
   Trash2,
   Undo2,
@@ -105,6 +107,8 @@ export interface AssemblyViewerProps {
 const ASM_STR = {
   zh: {
     explode: '爆炸', drag: '拖动', paint: '自由上色',
+    annotate: '批注', hintAnno: '批注：可先输入说明文字，再点击模型放置标注；二级条可撤销 / 清空 / 完成',
+    annoUndo: '撤销', annoClear: '清空', annoDone: '完成', annoPlaceholder: '输入标注说明（可选），点击模型放置',
     dragSingle: '单个拖动', dragResetOne: '单个复位', dragResetAll: '全部复位', dragUndo: '撤销',
     dragResetOneHint: '将选中的零件复位到原始位置',
     dragResetAllHint: '将所有零件复位到原始位置',
@@ -131,11 +135,14 @@ const ASM_STR = {
       '拖动：按住零件移动鼠标；二级条可撤销、单个复位或全部复位（仅改变画布中的摆放，不会改写下载文件）。',
       '模型属性：分基础属性（体积、表面积、包围盒、包围盒体积、预设材料、重量，数值可一键复制）与场景属性（实体数、顶点数、线条数、三角面数）；切换预设材料后重量即时重算。',
       '设置面板：可调背景色、模型颜色、语言、单位、测量小数位、原点模式、缩放中心、菜单模式、圆心距显示默认值、包围盒默认与预设材料，支持恢复原始设置并本地持久化。',
-      '模型效果：在工具栏「模型效果」中切换标准 / 金属 / 塑料 / 哑光 / 半透明 / 线框。',
+      '模型效果：在工具栏「模型效果」弹层中切换透明 / 轮廓线 / 线框模式 / 无阴影，点左侧撤销图标恢复标准效果。',
+      '批注：开启后点击模型放置编号标注，可在二级条先输入说明文字；支持撤销、清空与完成；「分享」复制当前页面链接。',
     ],
   },
   en: {
     explode: 'Explode', drag: 'Drag', paint: 'Paint',
+    annotate: 'Annotate', hintAnno: 'Annotate: type an optional note, then click the model to place a numbered pin; undo / clear / finish in the sub-bar',
+    annoUndo: 'Undo', annoClear: 'Clear', annoDone: 'Finish', annoPlaceholder: 'Type a note (optional), click the model to place',
     dragSingle: 'Drag one', dragResetOne: 'Reset one', dragResetAll: 'Reset all', dragUndo: 'Undo',
     dragResetOneHint: 'Reset the selected part to its original position',
     dragResetAllHint: 'Reset all parts to their original positions',
@@ -162,7 +169,8 @@ const ASM_STR = {
       'Drag: hold a part to move it; the sub-bar can undo, reset one or reset all (visual only; downloaded files are unchanged).',
       'Model properties: basic properties (volume, surface area, bounding box, bounding-box volume, material preset, weight; each value copyable) and scene properties (solids, vertices, lines, triangles); weight recalculates when the preset changes.',
       'Settings: background, model color, language, unit, measurement decimals, origin mode, zoom anchor, menu mode, center-distance display, default bounding box and material preset; restore defaults supported and persisted locally.',
-      'Effects: switch Standard / Metal / Plastic / Matte / Glass / Wireframe from the Effect menu in the toolbar.',
+      'Effects: switch Transparent / Outline / Wireframe / No shading from the Effect popup in the toolbar; the undo icon restores the standard look.',
+      'Annotate: click the model to drop numbered pins (type an optional note in the sub-bar first); undo, clear and finish supported; Share copies the page link.',
     ],
   },
 } as const;
@@ -217,12 +225,20 @@ interface Measurement {
   distance: number;
 }
 
+/** 批注标注：模型表面一点（cadGroup 原始坐标 mm）+ 可选说明文字，编号在渲染时按顺序生成。 */
+interface Annotation {
+  id: string;
+  text: string;
+  pos: [number, number, number];
+}
+
 interface PointerMode {
   measure: boolean;
   paint: boolean;
   areaZoom: boolean;
   drag: boolean;
   livePos: boolean;
+  annotate: boolean;
 }
 
 /** 拖动二级工具条所需状态：能否撤销 + 当前被拖动过的零件 id 列表。 */
@@ -238,6 +254,8 @@ interface SceneHooks {
   onLivePos: (pos: { x: number; y: number; raw: [number, number, number] } | null) => void;
   onRect: (rect: { x: number; y: number; w: number; h: number } | null) => void;
   onDragState: (state: DragUiState) => void;
+  /** 批注模式下点击模型表面：回传 cadGroup 原始坐标，由 React 层维护标注列表。 */
+  onAnnotatePoint: (point: [number, number, number]) => void;
 }
 
 interface AssemblyController {
@@ -260,6 +278,8 @@ interface AssemblyController {
   setPanMode: (on: boolean) => void;
   setPointerMode: (mode: PointerMode) => void;
   setMeasurements: (list: Measurement[], pending: [number, number, number] | null) => void;
+  /** 同步批注标注列表（全量替换，按数组顺序编号）。 */
+  setAnnotations: (list: Annotation[]) => void;
   /** 复位拖动偏移：不传 partId 复位全部零件，返回是否真的发生了变化。 */
   resetDrag: (partId?: string) => boolean;
   /** 撤销上一步拖动 / 复位，返回是否成功撤销。 */
@@ -592,6 +612,23 @@ function createAssemblyScene(
 
   /* ---------- 选择 / 显示隐藏 / 材质 ---------- */
   let lastEffect: EffectKey | null = null;
+
+  /* ---------- 轮廓线：折角 ≥25° 的特征边叠加线框，挂在零件网格下（跟随拖动 / 爆炸偏移） ---------- */
+  const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1f2937, transparent: true, opacity: 0.85 });
+  const setEdgeOverlays = (on: boolean) => {
+    for (const p of parts) {
+      const existing = p.mesh.getObjectByName('osbOutlineEdges') as THREE.LineSegments | undefined;
+      if (on && !existing) {
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(p.geometry, 25), edgeMaterial);
+        edges.name = 'osbOutlineEdges';
+        p.mesh.add(edges);
+      } else if (!on && existing) {
+        p.mesh.remove(existing);
+        existing.geometry.dispose();
+      }
+    }
+  };
+
   const updateMaterials = () => {
     const effect = settings.effect;
     const flagsChanged = lastEffect !== effect;
@@ -624,10 +661,18 @@ function createAssemblyScene(
       m.opacity = glass ? 0.38 : 1;
       m.depthWrite = !glass;
       const selected = p.id === selectedId;
-      m.emissive.setHex(selected ? ACCENT : 0x000000);
-      m.emissiveIntensity = selected ? 0.55 : 0;
+      if (effect === 'flat') {
+        // 无阴影：本体色转黑 + 自发光 = 材质本色，得到不受光照渐变影响的均匀纯色；选中高亮优先。
+        m.color.set('#0b0f19');
+        m.emissive.set(selected ? '#2f6bf0' : base);
+        m.emissiveIntensity = selected ? 0.55 : 1;
+      } else {
+        m.emissive.setHex(selected ? ACCENT : 0x000000);
+        m.emissiveIntensity = selected ? 0.55 : 0;
+      }
       if (flagsChanged) m.needsUpdate = true;
     }
+    if (flagsChanged) setEdgeOverlays(effect === 'outline');
     lastEffect = effect;
   };
 
@@ -767,10 +812,30 @@ function createAssemblyScene(
     }
   };
 
+  /* ---------- 批注渲染（编号 Sprite，可选说明文字） ---------- */
+  const annotationGroup = new THREE.Group();
+  cadGroup.add(annotationGroup);
+  let currentAnnotations: Annotation[] = [];
+
+  const renderAnnotations = () => {
+    for (const child of [...annotationGroup.children]) {
+      annotationGroup.remove(child);
+      disposeObject(child);
+    }
+    const labelHeight = Math.max(radius * 0.085, 0.01);
+    currentAnnotations.forEach((item, i) => {
+      const text = item.text ? `${i + 1}. ${item.text}` : `${i + 1}`;
+      const sprite = makeLabelSprite(text, labelHeight);
+      sprite.position.set(item.pos[0], item.pos[1], item.pos[2]);
+      sprite.renderOrder = 999;
+      annotationGroup.add(sprite);
+    });
+  };
+
   /* ---------- 射线拾取 / 指针交互 ---------- */
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
-  let pointerMode: PointerMode = { measure: false, paint: false, areaZoom: false, drag: false, livePos: false };
+  let pointerMode: PointerMode = { measure: false, paint: false, areaZoom: false, drag: false, livePos: false, annotate: false };
 
   const visibleMeshes = () => parts.filter((p) => p.mesh.visible).map((p) => p.mesh);
 
@@ -816,16 +881,16 @@ function createAssemblyScene(
   let pointerState: PointerState | null = null;
   let lastLiveTs = 0;
 
-  /** 测量 / 上色 / 框选放大 / 正在拖动零件时暂停轨道控制器，避免旋转与拖动打架。 */
+  /** 测量 / 上色 / 局部放大 / 批注 / 正在拖动零件时暂停轨道控制器，避免旋转与点击冲突。 */
   const syncControlsEnabled = () => {
-    const busy = pointerMode.measure || pointerMode.paint || pointerMode.areaZoom
+    const busy = pointerMode.measure || pointerMode.paint || pointerMode.areaZoom || pointerMode.annotate
       || (pointerState !== null && pointerState.dragging !== null && pointerState.dragPlane !== null);
     controls.enabled = !busy;
   };
 
   const setCursor = () => {
     const c = renderer.domElement.style.cursor;
-    if (pointerMode.measure || pointerMode.areaZoom) renderer.domElement.style.cursor = 'crosshair';
+    if (pointerMode.measure || pointerMode.areaZoom || pointerMode.annotate) renderer.domElement.style.cursor = 'crosshair';
     else if (pointerMode.drag) renderer.domElement.style.cursor = 'grab';
     else if (pointerMode.paint) renderer.domElement.style.cursor = 'pointer';
     else if (pointerMode.livePos) renderer.domElement.style.cursor = 'crosshair';
@@ -952,6 +1017,11 @@ function createAssemblyScene(
     if (pointerMode.paint) {
       const picked = pickAtClient(ev.clientX, ev.clientY);
       if (picked) hooks.onPaintPart(picked.part.id);
+      return;
+    }
+    if (pointerMode.annotate) {
+      const picked = pickAtClient(ev.clientX, ev.clientY);
+      if (picked) hooks.onAnnotatePoint(worldPointToRaw(picked.point));
       return;
     }
     if (pointerMode.areaZoom) return;
@@ -1083,6 +1153,10 @@ function createAssemblyScene(
       currentPending = pending;
       renderMeasurements();
     },
+    setAnnotations(list) {
+      currentAnnotations = [...list];
+      renderAnnotations();
+    },
     resetDrag(partId) {
       return resetDragOffset(partId);
     },
@@ -1113,6 +1187,7 @@ function createAssemblyScene(
       disposeObject(planeHelper);
       planeHelper.visible = false;
       disposeObject(measureGroup);
+      disposeObject(annotationGroup);
       grid.geometry.dispose();
       if (Array.isArray(grid.material)) grid.material.forEach((m) => m.dispose()); else grid.material.dispose();
       axesHelper.geometry.dispose();
@@ -1203,6 +1278,12 @@ export default function AssemblyViewer({
   const [livePosOn, setLivePosOn] = useState(false);
   const [axesOn, setAxesOn] = useState(false);
   const [effectOpen, setEffectOpen] = useState(false);
+  // 批注：工具开启后点击模型放置编号标注；输入框内容作为下一个标注的说明文字。
+  const [annotateOn, setAnnotateOn] = useState(false);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [annoDraft, setAnnoDraft] = useState('');
+  const annoDraftRef = useRef(annoDraft);
+  annoDraftRef.current = annoDraft;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -1262,6 +1343,9 @@ export default function AssemblyViewer({
     setLivePosOn(false);
     setMeasureOn(false);
     setTreeOpen(false);
+    setAnnotateOn(false);
+    setAnnotations([]);
+    setAnnoDraft('');
 
     (async () => {
       try {
@@ -1293,6 +1377,18 @@ export default function AssemblyViewer({
           },
           onPaintPart: (partId) => {
             setCustomColors((prev) => ({ ...prev, [partId]: paintColorRef.current }));
+          },
+          onAnnotatePoint: (point) => {
+            // 说明文字取当前输入框内容（可为空，仅显示编号），放置后清空输入框。
+            setAnnotations((prev) => [
+              ...prev,
+              {
+                id: `a${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                text: annoDraftRef.current.trim(),
+                pos: point,
+              },
+            ]);
+            setAnnoDraft('');
           },
           onLivePos: (pos) => setLivePos(pos),
           onRect: (r) => setRect(r),
@@ -1384,21 +1480,27 @@ export default function AssemblyViewer({
   }, [panMode, phase]);
   useEffect(() => {
     controllerRef.current?.setPointerMode({
-      measure: measureOn, paint: paintOn, areaZoom: areaZoomOn, drag: dragOn, livePos: livePosOn,
+      measure: measureOn, paint: paintOn, areaZoom: areaZoomOn, drag: dragOn, livePos: livePosOn, annotate: annotateOn,
     });
-  }, [measureOn, paintOn, areaZoomOn, dragOn, livePosOn, phase]);
+  }, [measureOn, paintOn, areaZoomOn, dragOn, livePosOn, annotateOn, phase]);
 
   // 测量列表同步。
   useEffect(() => {
     controllerRef.current?.setMeasurements(measurements, pendingPoint);
   }, [measurements, pendingPoint, phase]);
 
+  // 批注列表同步。
+  useEffect(() => {
+    controllerRef.current?.setAnnotations(annotations);
+  }, [annotations, phase]);
+
   // 关闭 / 切换工具时的联动清理。
-  const toggleExclusiveTool = (next: 'measure' | 'paint' | 'areaZoom' | 'drag') => {
+  const toggleExclusiveTool = (next: 'measure' | 'paint' | 'areaZoom' | 'drag' | 'annotate') => {
     setMeasureOn(next === 'measure' ? (v) => !v : false);
     setPaintOn(next === 'paint' ? (v) => !v : false);
     setAreaZoomOn(next === 'areaZoom' ? (v) => !v : false);
     setDragOn(next === 'drag' ? (v) => !v : false);
+    setAnnotateOn(next === 'annotate' ? (v) => !v : false);
     if (next === 'measure') setPendingPoint(null);
   };
 
@@ -1441,12 +1543,35 @@ export default function AssemblyViewer({
     if (controllerRef.current?.undoDrag()) showNotice(`${t('dragUndo')} ✓`);
   };
 
+  /* ---------- 批注二级工具条：撤销 / 清空 / 完成 ---------- */
+  const undoAnnotation = () => setAnnotations((prev) => prev.slice(0, -1));
+  const clearAnnotations = () => setAnnotations([]);
+
+  /* ---------- 分享：复制当前页面链接 ---------- */
+  const sharePage = () => {
+    const href = window.location.href;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(href).then(() => showNotice(t('shareCopied'))).catch(() => showNotice(href));
+    } else {
+      showNotice(href);
+    }
+  };
+
+  /** 尾部「分享」按钮（展开态排在设置之后，收起态保留在「更多」之前）。 */
+  const shareButton = (
+    <button type="button" className="av-tool" onClick={sharePage} title={t('share')}>
+      <Share2 size={17} strokeWidth={1.7} />
+      <span>{t('share')}</span>
+    </button>
+  );
+
   const exitAllModes = useCallback(() => {
     setMeasureOn(false);
     setPaintOn(false);
     setAreaZoomOn(false);
     setDragOn(false);
     setLivePosOn(false);
+    setAnnotateOn(false);
     setPanMode(false);
     setEffectOpen(false);
     setPendingPoint(null);
@@ -1465,7 +1590,7 @@ export default function AssemblyViewer({
         if (modal) { setModal(null); return; }
         if (settingsOpen) { setSettingsOpen(false); return; }
         if (effectOpen) { setEffectOpen(false); return; }
-        if (measureOn || paintOn || areaZoomOn || dragOn || livePosOn || panMode) {
+        if (measureOn || paintOn || areaZoomOn || dragOn || livePosOn || panMode || annotateOn) {
           exitAllModes();
           return;
         }
@@ -1474,7 +1599,7 @@ export default function AssemblyViewer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modal, settingsOpen, effectOpen, measureOn, paintOn, areaZoomOn, dragOn, livePosOn, panMode, exitAllModes]);
+  }, [modal, settingsOpen, effectOpen, measureOn, paintOn, areaZoomOn, dragOn, livePosOn, panMode, annotateOn, exitAllModes]);
 
   // 选中零件被隐藏时提示：仍保留选中，但画布不可见。
   const material = useMemo(
@@ -1506,24 +1631,25 @@ export default function AssemblyViewer({
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-  /* ---------- 工具栏定义（菜单精简规则由 ViewerToolbar 内部处理） ---------- */
+  /* ---------- 工具栏定义（菜单精简规则由 ViewerToolbar 内部处理；顺序与分组对照参考截图） ---------- */
   const tools: ViewerTool[] = [
     { key: 'home', icon: Home, label: t('home'), primary: true, onClick: () => { controllerRef.current?.home(); } },
     { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, groupStart: true, primary: true, onClick: () => setAutoRotate((v) => !v) },
     {
       key: 'pan', icon: Move, label: t('pan'), active: panMode,
-      onClick: () => { setPanMode((v) => !v); setMeasureOn(false); setPaintOn(false); setAreaZoomOn(false); setDragOn(false); setLivePosOn(false); },
+      onClick: () => { setPanMode((v) => !v); setMeasureOn(false); setPaintOn(false); setAreaZoomOn(false); setDragOn(false); setLivePosOn(false); setAnnotateOn(false); },
     },
     { key: 'measure', icon: Ruler, label: t('measure'), active: measureOn, groupStart: true, primary: true, onClick: () => toggleExclusiveTool('measure') },
     { key: 'props', icon: Info, label: t('props'), onClick: () => setModal('props') },
-    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, primary: true, onClick: () => setSectionOn((v) => !v) },
-    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, primary: true, onClick: () => setBBoxOn((v) => !v) },
-    { key: 'explode', icon: Sparkles, label: t('explode'), active: explodeOn, onClick: () => setExplodeOn((v) => !v) },
-    { key: 'tree', icon: ListTree, label: t('tree'), active: treeOpen, onClick: () => setTreeOpen((v) => !v) },
+    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, onClick: () => setSectionOn((v) => !v) },
+    { key: 'tree', icon: ListTree, label: t('tree'), active: treeOpen, primary: true, onClick: () => setTreeOpen((v) => !v) },
+    { key: 'explode', icon: Sparkles, label: t('explode'), active: explodeOn, primary: true, badge: 'NEW', onClick: () => setExplodeOn((v) => !v) },
+    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, onClick: () => setBBoxOn((v) => !v) },
     { key: 'drag', icon: MousePointer2, label: t('drag'), active: dragOn, compactHidden: true, onClick: () => toggleExclusiveTool('drag') },
     { key: 'areaZoom', icon: ZoomIn, label: t('areaZoom'), active: areaZoomOn, compactHidden: true, onClick: () => toggleExclusiveTool('areaZoom') },
     { key: 'paint', icon: Palette, label: t('paint'), active: paintOn, compactHidden: true, onClick: () => toggleExclusiveTool('paint') },
-    { key: 'livePos', icon: Crosshair, label: t('livePos'), active: livePosOn, compactHidden: true, onClick: () => { setLivePosOn((v) => !v); setLivePos(null); setMeasureOn(false); setPaintOn(false); setAreaZoomOn(false); setDragOn(false); } },
+    { key: 'annotate', icon: MessageSquareText, label: t('annotate'), active: annotateOn, primary: true, badge: 'NEW', onClick: () => toggleExclusiveTool('annotate') },
+    { key: 'livePos', icon: Crosshair, label: t('livePos'), active: livePosOn, compactHidden: true, onClick: () => { setLivePosOn((v) => !v); setLivePos(null); setMeasureOn(false); setPaintOn(false); setAreaZoomOn(false); setDragOn(false); setAnnotateOn(false); } },
     { key: 'axes', icon: Compass, label: t('axes'), active: axesOn, compactHidden: true, onClick: () => setAxesOn((v) => !v) },
     { key: 'info', icon: Layers, label: t('info'), compactHidden: true, onClick: () => setModal('info') },
     { key: 'effect', icon: Sparkles, label: t('effect'), active: effectOpen, compactHidden: true, onClick: () => setEffectOpen((v) => !v) },
@@ -1536,9 +1662,10 @@ export default function AssemblyViewer({
     : areaZoomOn ? t('hintAreaZoom')
       : paintOn ? t('hintPaint')
         : dragOn ? t('hintDrag')
-          : sectionOn ? t('hintSection')
-            : explodeOn ? t('hintExplode')
-              : t('hintDefault');
+          : annotateOn ? t('hintAnno')
+            : sectionOn ? t('hintSection')
+              : explodeOn ? t('hintExplode')
+                : t('hintDefault');
 
   const formatDims = (dims?: [number, number, number]) => {
     if (!dims) return '—';
@@ -1587,6 +1714,7 @@ export default function AssemblyViewer({
           settingsOpen={settingsOpen}
           onToggleSettings={() => { setSettingsOpen((v) => !v); setEffectOpen(false); }}
           t={t}
+          trailing={shareButton}
           subbar={dragOn ? (
             <div className="av-dragbar" role="toolbar" aria-label={t('drag')}>
               <button
@@ -1629,6 +1757,47 @@ export default function AssemblyViewer({
               >
                 <DragBarIcon kind="resetAll" />
                 <span>{t('dragResetAll')}</span>
+              </button>
+            </div>
+          ) : annotateOn ? (
+            <div className="av-dragbar" role="toolbar" aria-label={t('annotate')}>
+              <input
+                className="av-anno-input"
+                value={annoDraft}
+                maxLength={60}
+                placeholder={t('annoPlaceholder')}
+                onChange={(ev) => setAnnoDraft(ev.target.value)}
+                aria-label={t('annotate')}
+              />
+              <span className="av-dragbar__sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="av-dragbar__item"
+                onClick={undoAnnotation}
+                disabled={annotations.length === 0}
+                title={t('annoUndo')}
+              >
+                <Undo2 size={17} strokeWidth={1.9} />
+                <span>{t('annoUndo')}</span>
+              </button>
+              <button
+                type="button"
+                className="av-dragbar__item"
+                onClick={clearAnnotations}
+                disabled={annotations.length === 0}
+                title={t('annoClear')}
+              >
+                <Trash2 size={16} strokeWidth={1.9} />
+                <span>{t('annoClear')}</span>
+              </button>
+              <button
+                type="button"
+                className="av-dragbar__item"
+                onClick={() => setAnnotateOn(false)}
+                title={t('annoDone')}
+              >
+                <Check size={16} strokeWidth={1.9} />
+                <span>{t('annoDone')}</span>
               </button>
             </div>
           ) : undefined}
@@ -1717,16 +1886,25 @@ export default function AssemblyViewer({
 
       {/* 模型效果下拉 */}
       {settingsOpen ? null : effectOpen && phase === 'ready' ? (
-        <div className="av-effect-menu">
+        <div className="av-effect-pill" role="toolbar" aria-label={t('effect')}>
+          <button
+            type="button"
+            className="av-dragbar__undo"
+            onClick={() => updateSetting('effect', 'standard')}
+            title={t('effectReset')}
+            aria-label={t('effectReset')}
+          >
+            <Undo2 size={17} strokeWidth={1.9} />
+          </button>
+          <span className="av-dragbar__sep" aria-hidden="true" />
           {EFFECT_OPTIONS.map((opt) => (
             <button
               key={opt.key}
               type="button"
               className={`av-effect-item ${settings.effect === opt.key ? 'is-active' : ''}`}
-              onClick={() => { updateSetting('effect', opt.key); setEffectOpen(false); }}
+              onClick={() => updateSetting('effect', opt.key)}
             >
               <span>{settings.language === 'en' ? opt.en : opt.zh}</span>
-              {settings.effect === opt.key ? <Check size={14} /> : null}
             </button>
           ))}
         </div>

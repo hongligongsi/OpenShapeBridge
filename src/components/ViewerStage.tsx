@@ -685,10 +685,45 @@ function ThreeStage({
           renderer.domElement.style.cursor = t === 'pan' ? 'grab' : capture ? 'crosshair' : '';
         };
 
+        /** 轮廓线叠加：对模型内每个网格生成特征边线框（折角 ≥25°），只在 effect === 'outline' 时挂载。 */
+        const outlineEdgesRef = { current: null as THREE.Group | null };
+        const setOutlineEdges = (on: boolean) => {
+          const model = modelRef.current;
+          if (!model) return;
+          // 模型重建后旧引用可能已脱离场景树，视为失效。
+          if (outlineEdgesRef.current && outlineEdgesRef.current.parent !== model) {
+            outlineEdgesRef.current = null;
+          }
+          if (on && !outlineEdgesRef.current) {
+            const group = new THREE.Group();
+            group.name = 'osbOutlineEdges';
+            const edgeMat = new THREE.LineBasicMaterial({ color: 0x1f2937, transparent: true, opacity: 0.85 });
+            model.traverse((child) => {
+              const mesh = child as THREE.Mesh;
+              if (!mesh.isMesh || !mesh.geometry) return;
+              const lines = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 25), edgeMat);
+              group.add(lines);
+            });
+            model.add(group);
+            outlineEdgesRef.current = group;
+          } else if (!on && outlineEdgesRef.current) {
+            const group = outlineEdgesRef.current;
+            group.removeFromParent();
+            group.traverse((child) => {
+              const lines = child as THREE.LineSegments;
+              if (lines.geometry) lines.geometry.dispose();
+            });
+            group.children[0] && ((group.children[0] as THREE.LineSegments).material as THREE.Material)?.dispose();
+            outlineEdgesRef.current = null;
+          }
+        };
+
         const applyAppearance = () => {
           const s = settingsRef.current;
           if (!s) return;
           const color = new THREE.Color(s.modelColor);
+          // outline（轮廓线）：特征边叠加线框；flat（无阴影）：自发光替代光照渐变。
+          setOutlineEdges(s.effect === 'outline');
           for (const mat of defaultMatsRef.current) {
             mat.color.copy(color);
             mat.wireframe = wireframeRef.current || s.effect === 'wire';
@@ -700,6 +735,15 @@ function ThreeStage({
             else if (s.effect === 'matte') { mat.metalness = 0.03; mat.roughness = 0.9; }
             else if (s.effect === 'glass') { mat.metalness = 0.1; mat.roughness = 0.12; }
             else { mat.metalness = 0.28; mat.roughness = 0.4; }
+            if (s.effect === 'flat') {
+              // 无阴影：本体色转黑 + 自发光 = 模型色，得到不受光照渐变影响的均匀纯色。
+              mat.color.set('#0b0f19');
+              mat.emissive.copy(color);
+              mat.emissiveIntensity = 1;
+            } else if (mat.emissiveIntensity !== 0) {
+              mat.emissive.setHex(0x000000);
+              mat.emissiveIntensity = 0;
+            }
             mat.needsUpdate = true;
           }
         };

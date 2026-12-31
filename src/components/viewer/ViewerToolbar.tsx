@@ -4,7 +4,7 @@
  * 统一为单行胶囊：工具项（图标 + 文字，激活态高亮）横向排列，按 groupStart 用竖线分组，
  * 尾部依次是「设置」、可选 trailing（如分享）与「« 收起」。窄屏时整条胶囊横向滚动
  * （纵向滚轮转横向滚动，左右溢出时显示渐隐提示），避免隐藏的工具难以到达。
- * 收起后保留一条精简胶囊：只显示 primary 工具（未指定时取前 5 个）与「更多 »」，
+ * 收起后保留一条精简胶囊：只显示 primary 工具、可选 trailing（如分享）与「更多 »」，
  * 点击「更多 »」恢复全部工具。菜单自定义为「精简菜单」时隐藏 compactHidden 的工具。
  */
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +24,8 @@ export interface ViewerTool {
   groupStart?: boolean;
   /** 收起后仍保留在精简工具条里（建议每页 4–6 个常用工具）。 */
   primary?: boolean;
+  /** 图标右上角的角标文字（如 NEW），红色小胶囊。 */
+  badge?: string;
   onClick: () => void;
 }
 
@@ -121,6 +123,7 @@ export function ViewerToolbar({
         >
           <Icon size={17} strokeWidth={1.7} />
           <span>{tool.label}</span>
+          {tool.badge ? <i className="av-tool-badge">{tool.badge}</i> : null}
         </button>
       </Fragment>
     );
@@ -139,6 +142,7 @@ export function ViewerToolbar({
           {collapsed ? (
             <>
               {primaryTools.map(renderTool)}
+              {trailing}
               <button
                 type="button"
                 className="av-tool av-tool--more"

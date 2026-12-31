@@ -1847,10 +1847,18 @@ svg { flex: none; }
 .av-toolbar::-webkit-scrollbar { display: none; }
 .av-toolbar--compact { padding-right: 6px; }
 .av-tool {
+  position: relative;
   display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   min-width: 46px; padding: 5px 7px; flex: none; border: 0; border-radius: 10px; background: transparent;
   color: var(--ink-2); font-size: 10.5px; line-height: 1.25; cursor: pointer; white-space: nowrap;
   transition: background 0.14s ease, color 0.14s ease;
+}
+/* 工具图标右上角的 NEW 角标（爆炸 / 批注等新功能）。 */
+.av-tool-badge {
+  position: absolute; top: -3px; right: 0; z-index: 2;
+  padding: 1px 4px; border-radius: 999px; background: #ef4444; color: #fff;
+  font-size: 8px; font-style: normal; font-weight: 700; line-height: 1.2; letter-spacing: 0.3px;
+  box-shadow: 0 1px 3px rgba(239, 68, 68, 0.35); pointer-events: none;
 }
 .av-tool:hover { background: rgba(15, 23, 42, 0.055); color: var(--ink); }
 .av-tool.is-active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
@@ -1959,6 +1967,16 @@ svg { flex: none; }
 .av-hidden-pill:hover { color: var(--ink); border-color: var(--line-strong); }
 
 /* ---------- 模型效果菜单 ---------- */
+/* 装配体页：单行胶囊弹层（撤销 + 透明 / 轮廓线 / 线框模式 / 无阴影），居中悬浮在工具栏下方 */
+.av-effect-pill {
+  position: absolute; top: 64px; left: 50%; transform: translateX(-50%); z-index: 24;
+  display: inline-flex; align-items: center; gap: 1px; max-width: calc(100% - 16px);
+  padding: 4px 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(15, 23, 42, 0.07); box-shadow: 0 10px 28px -14px rgba(15, 25, 50, 0.32);
+  backdrop-filter: blur(14px) saturate(1.2);
+}
+.av-effect-pill .av-effect-item { min-width: 0; padding: 6px 10px; border-radius: 999px; }
+/* 打印风险页沿用竖排下拉菜单 */
 .av-effect-menu {
   position: absolute; top: 112px; right: 12px; z-index: 24; display: flex; flex-direction: column; gap: 1px;
   min-width: 130px; padding: 6px; border-radius: 12px; background: rgba(255, 255, 255, 0.96);
@@ -1970,6 +1988,15 @@ svg { flex: none; }
 }
 .av-effect-item:hover { background: rgba(15, 23, 42, 0.05); color: var(--ink); }
 .av-effect-item.is-active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+
+/* ---------- 批注二级工具条：说明文字输入框 ---------- */
+.av-anno-input {
+  width: 210px; max-width: 40vw; height: 32px; margin-left: 2px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink);
+  font-size: 11.5px; outline: none; transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.av-anno-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 240, 0.14); }
+.av-anno-input::placeholder { color: var(--muted); }
 
 /* ---------- 结构树（左下浮动面板） ---------- */
 .av-tree {

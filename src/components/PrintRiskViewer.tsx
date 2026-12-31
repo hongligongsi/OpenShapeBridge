@@ -494,11 +494,36 @@ function createRiskScene(
 
   /* ---------- 材质效果 / 显隐 ---------- */
   let lastEffect: EffectKey | null = null;
+  /** 各风险面片的本体色快照（首次 updateMaterials 时记录，供 flat 效果与恢复使用）。 */
+  const bandBaseColors = new Map<string, THREE.Color>();
+
+  /* ---------- 轮廓线：特征边叠加线框（挂在各风险面片网格下） ---------- */
+  const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x1f2937, transparent: true, opacity: 0.85 });
+  const setEdgeOverlays = (on: boolean) => {
+    for (const b of bands) {
+      const existing = b.mesh.getObjectByName('osbOutlineEdges') as THREE.LineSegments | undefined;
+      if (on && !existing) {
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(b.mesh.geometry, 25), edgeMaterial);
+        edges.name = 'osbOutlineEdges';
+        b.mesh.add(edges);
+      } else if (!on && existing) {
+        b.mesh.remove(existing);
+        existing.geometry.dispose();
+      }
+    }
+  };
+
   const updateMaterials = () => {
     const effect = settings.effect;
     const flagsChanged = lastEffect !== effect;
     for (const b of bands) {
       const m = b.material;
+      // flat（无阴影）会把本体色改写成自发光；首次调用时快照各面片原色，切换回来时恢复。
+      let baseColor = bandBaseColors.get(b.key);
+      if (!baseColor) {
+        baseColor = m.color.clone();
+        bandBaseColors.set(b.key, baseColor);
+      }
       switch (effect) {
         case 'metal':
           m.roughness = 0.26; m.metalness = 0.86;
@@ -523,8 +548,22 @@ function createRiskScene(
       m.transparent = glass;
       m.opacity = glass ? 0.38 : 1;
       m.depthWrite = !glass;
+      if (effect === 'flat') {
+        // 无阴影：本体色转黑 + 自发光 = 原色，呈现不受光照渐变影响的均匀纯色。
+        m.color.set('#0b0f19');
+        m.emissive.copy(baseColor);
+        m.emissiveIntensity = 1;
+      } else {
+        // 非 flat：恢复快照原色并关闭自发光（从 flat 切出时颜色不丢）。
+        m.color.copy(baseColor);
+        if (m.emissiveIntensity !== 0 || m.emissive.getHex() !== 0x000000) {
+          m.emissive.setHex(0x000000);
+          m.emissiveIntensity = 0;
+        }
+      }
       if (flagsChanged) m.needsUpdate = true;
     }
+    if (flagsChanged) setEdgeOverlays(effect === 'outline');
     lastEffect = effect;
   };
 

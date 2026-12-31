@@ -27,7 +27,11 @@ export type MenuMode = 'standard' | 'compact';
 /** 测量标签的圆心距显示口径：d 圆心距、dmin 圆心距的最短距离、dmax 圆心距的最大距离。 */
 export type CircleDisplay = 'd' | 'dmin' | 'dmax';
 export type BBoxType = 'obb' | 'aabb';
-export type EffectKey = 'standard' | 'metal' | 'plastic' | 'matte' | 'glass' | 'wire';
+/**
+ * 模型效果。工具栏「模型效果」菜单只暴露 4 个新选项（透明 / 轮廓线 / 线框模式 / 无阴影），
+ * 但旧版本持久化的 metal / plastic / matte 等取值仍要能通过校验，因此保留在类型里。
+ */
+export type EffectKey = 'standard' | 'metal' | 'plastic' | 'matte' | 'glass' | 'wire' | 'outline' | 'flat';
 export type SectionAxis = 'x' | 'y' | 'z';
 
 /** 工具图标：直接复用 lucide 的图标组件类型（size / strokeWidth / className 等均可传）。 */
@@ -97,14 +101,16 @@ export const BACKGROUND_SWATCHES = ['#eef2f7', '#ffffff', '#f6efe3', '#dce9fb', 
 /** 装配体「自由上色」调色板（打印风险画布颜色由分析结果决定，不使用此色板）。 */
 export const PAINT_COLORS = ['#2f6bf0', '#e5484d', '#f59e0b', '#22a06b', '#8b5cf6', '#ec4899', '#111827', '#d9e0ea'];
 
+/** 「模型效果」菜单选项（与参考截图一致：透明 / 轮廓线 / 线框模式 / 无阴影）。 */
 export const EFFECT_OPTIONS: { key: EffectKey; zh: string; en: string }[] = [
-  { key: 'standard', zh: '标准', en: 'Standard' },
-  { key: 'metal', zh: '金属', en: 'Metal' },
-  { key: 'plastic', zh: '塑料', en: 'Plastic' },
-  { key: 'matte', zh: '哑光', en: 'Matte' },
-  { key: 'glass', zh: '半透明', en: 'Glass' },
-  { key: 'wire', zh: '线框', en: 'Wireframe' },
+  { key: 'glass', zh: '透明', en: 'Transparent' },
+  { key: 'outline', zh: '轮廓线', en: 'Outline' },
+  { key: 'wire', zh: '线框模式', en: 'Wireframe' },
+  { key: 'flat', zh: '无阴影', en: 'No shading' },
 ];
+
+/** 设置校验用的全量取值：包含菜单已下线的旧效果，避免旧持久化数据被误重置。 */
+const ALL_EFFECT_KEYS: EffectKey[] = ['standard', 'metal', 'plastic', 'matte', 'glass', 'wire', 'outline', 'flat'];
 
 /** 装配体页沿用 v1 的存储键，保持用户已保存的设置不丢。 */
 export const ASSEMBLY_SETTINGS_STORAGE_KEY = 'osb.split.viewer.settings.v1';
@@ -120,6 +126,7 @@ export const SHARED_STR = {
     props: '模型属性', info: '基本信息', effect: '模型效果', hide: '显示/隐藏', shot: '截图',
     fullscreen: '全屏', exitFullscreen: '退出全屏',
     settings: '设置', collapse: '收起', expand: '展开', more: '更多', close: '关闭',
+    share: '分享', shareCopied: '当前页面链接已复制到剪贴板', effectReset: '恢复标准效果',
     scrollLeft: '向左滚动查看其余工具', scrollRight: '向右滚动查看其余工具',
     settingsTitle: '设置', restoreDefaults: '恢复原始设置', basic: '基本设置', advanced: '高级设置',
     bgColor: '背景色', modelColor: '模型颜色', language: '语言切换', langZh: '中文（简体）', langEn: 'English',
@@ -151,6 +158,7 @@ export const SHARED_STR = {
     props: 'Model properties', info: 'Basic info', effect: 'Material effect', hide: 'Show / Hide', shot: 'Screenshot',
     fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen',
     settings: 'Settings', collapse: 'Collapse', expand: 'Expand', more: 'More', close: 'Close',
+    share: 'Share', shareCopied: 'Page link copied to clipboard', effectReset: 'Reset to standard',
     scrollLeft: 'Scroll left for more tools', scrollRight: 'Scroll right for more tools',
     settingsTitle: 'Settings', restoreDefaults: 'Restore defaults', basic: 'Basic', advanced: 'Advanced',
     bgColor: 'Background', modelColor: 'Model color', language: 'Language', langZh: '中文（简体）', langEn: 'English',
@@ -208,7 +216,7 @@ export function loadSettings(storageKey: string = ASSEMBLY_SETTINGS_STORAGE_KEY)
     // 旧版本的 r / D 选项已替换为 dmin / dmax，旧值回落到默认 d。
     if (!['d', 'dmin', 'dmax'].includes(merged.circleDisplay)) merged.circleDisplay = 'd';
     if (!['obb', 'aabb'].includes(merged.bboxType)) merged.bboxType = 'aabb';
-    if (!EFFECT_OPTIONS.some((e) => e.key === merged.effect)) merged.effect = 'standard';
+    if (!ALL_EFFECT_KEYS.includes(merged.effect)) merged.effect = 'standard';
     if (typeof merged.materialKey === 'string' && LEGACY_MATERIAL_KEYS[merged.materialKey]) {
       merged.materialKey = LEGACY_MATERIAL_KEYS[merged.materialKey];
     }
