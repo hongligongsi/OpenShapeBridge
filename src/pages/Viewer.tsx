@@ -527,6 +527,8 @@ export function Viewer() {
                 <ViewerStage
                   source={source} mode={mode} wireframe={wireframe}
                   autoRotate={autoRotate} fitSignal={fitSignal} onStats={setStats}
+                  withToolbar appVersion={caps.app?.version ?? ''}
+                  fileMeta={{ size: active?.size, formatLabel: active?.formatLabel }}
                 />
               </Suspense>
             ) : null}

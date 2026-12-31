@@ -58,6 +58,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 
 ## 2. 功能特性
 
+- **模型查看器（`/viewer`）**：支持 STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF 与 ZIP / RAR / 7Z 压缩包（单文件 ≤ 200 MB、包内 ≤ 50 个文件）；画布内置单行胶囊浮动工具栏（回到原点、测量 M、平移、缩放、背景色、隐藏标注、图层、区域识别、基本信息、包围盒、全屏、设置、分享、收起），默认平移（左键平移 / 右键旋转），测量两点距离、框选缩放、区域识别统计（3D 顶点命中率 / 2D 图元与图层分布），2D 图纸另有文档图层列表；设置面板与装配体拆分共用并本地持久化（`osb.viewer.settings.v1`）。
 - **内置网格转 STEP**：STL / OBJ / PLY / GLB / GLTF 读出三角面后共用同一套焊点、边拓扑重建、共面合并与封闭流形判定。封闭网格输出实体（`MANIFOLD_SOLID_BREP`），开放网格如实输出曲面壳体并给出质量提示。OBJ / PLY 默认按毫米处理，GLB / GLTF 按 glTF 2.0 规范的米 ×1000 换算为毫米。
 - **内置 IFC 精确转换**：链接 IfcOpenShell 0.7.1（本机构建编译 IFC2x3 / IFC4 两个精确几何实现），参数化构件逐实体求解为 B-Rep 并多线程并行；其他 schema 或未编译精确内核时回退轻量 IFC-SPF 解析器（仅面片几何，无面片时明确报错）。
 - **9 种输出格式**：STP、IGES、STL、WRL、DXF 由内置引擎直接写出；X_T、SAT、3DM、C4D 通过本机授权桥接引擎写出。
@@ -490,6 +491,7 @@ Three key design decisions:
 
 ## 2. Features
 
+- **Model viewer (`/viewer`)**: opens STEP / STP / STL / OBJ / 3MF / PLY / GLB / IGS / X_T / SAT / 3DM / GLTF / JT / PRT / SLDPRT / SLDASM / IFC / DWG / DXF and ZIP / RAR / 7Z archives (≤ 200 MB per file, ≤ 50 files per archive). The canvas ships a single-row pill toolbar (home, measure M, pan, zoom, background colour, hide annotations, layers, region inspect, basic info, bounding box, fullscreen, settings, share, collapse). Pan is the default tool (left-drag pans, right-drag orbits); measure shows the distance between two picked points, zoom box-selects an area, region inspect reports 3D vertex hit rate or 2D entity and layer distribution, and 2D drawings add a document layer list. The settings panel is shared with the assembly split page and persisted locally (`osb.viewer.settings.v1`).
 - **Built-in mesh → STEP**: STL / OBJ / PLY / GLB / GLTF read triangles and share the same vertex welding, edge-topology rebuilding, coplanar merging and watertight-manifold detection. A closed mesh yields a solid (`MANIFOLD_SOLID_BREP`); an open mesh honestly yields a surface shell plus a quality hint. OBJ / PLY are treated as millimetres by default; GLB / GLTF follow the glTF 2.0 metre convention and are scaled ×1000 to millimetres.
 - **Built-in exact IFC conversion**: links IfcOpenShell 0.7.1 (this build compiles the IFC2x3 / IFC4 exact geometry implementations); parametric elements are solved to B-Rep per entity in parallel across threads. Other schemas or builds without the exact kernel fall back to the lightweight IFC-SPF parser (faceted geometry only; parametric files without facets fail explicitly).
 - **9 output formats**: STP, IGES, STL, WRL and DXF are written by the built-in engine; X_T, SAT, 3DM and C4D are written through a locally licensed bridge engine.

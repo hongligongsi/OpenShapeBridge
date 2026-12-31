@@ -187,7 +187,7 @@ OpenShapeBridge/
 | --- | --- | --- |
 | `AppContext.tsx` | **核心** | 整个应用唯一的全局状态源。职责：① 首屏加载能力表、任务列表、隐私姿态；② 维护一条 `EventSource('/api/events')` 长连接，把 SSE 的 `hello / queue / job / reset` 四种事件分发到 `jobs` / `queue` / `resetToken`；③ 右下角 toast 通知队列 `notify()`；④ `clearAll()` 一键彻底清除。`connected` 标志断线时模型格式转换会显示「正在重新连接」横幅。 |
 
-### 3.3 `pages/` —— 三个路由页面
+### 3.3 `pages/` —— 路由页面
 
 | 文件 | 类别 | 功能 | 关键逻辑 |
 | --- | --- | --- | --- |
@@ -196,6 +196,7 @@ OpenShapeBridge/
 | `Privacy.tsx` | 核心 | 隐私与安全页：读取 `GET /api/security/posture`，展示运行时姿态（绑定地址、CSP、遥测）、策略上限、检查项、认证状态（如实显示「待认证机构签发」）、本地数据占用统计，以及带确认框的「一键彻底清除」。 | — |
 | `Split.tsx` | **核心** | 装配体拆分页：点击或拖拽上传（≤ 150 MB）→ 创建拆分任务 → 轮询进度（画布预览整体装配体或整体网格）→ 零件列表逐件预览 / 下载。拆分完成后优先挂载 `AssemblyViewer`（`hasAssembly` 为真）；整体网格不可用时自动回退到 `ViewerStage` 整体 / 单件预览。 | `useAssembly` 决定画布模式；`selectedPartId` 由零件列表、结构树与画布点击共同驱动；`onUnavailable` 置位 `assemblyFailed` 触发回退 |
 | `PrintRisk.tsx` | **核心** | 打印风险分析页：上传 → 分析 → 轮询 → 结果卡片（薄壁检测结果、薄壁区间设置、风险区域明细、HTML 报告）。分析完成后画布挂载 `PrintRiskViewer`；分析进行中先用 `ViewerStage` 预览原始模型；无结果时按 error / cancelled / 分析中区分空状态。 | `result.regions` 统一经 `const regions = result?.regions ?? []` 兜底（后端空切片返回 `[]`）；`thin.bandCounts?.[key] ?? 0` 兼容旧记录缺少字段 |
+| `Viewer.tsx` | **核心** | 3D 模型 / 2D 图纸查看器页：点击或拖拽上传（含文件夹与 ZIP / RAR / 7Z 压缩包）→ 本机校验（格式、空文件、200 MB、去重、批量上限）→ 浏览器直读格式只留在内存，需本机解码的格式流式上传 → 按需拉取预览 → 懒加载 `ViewerStage`（约 600 KB 的 Three.js 与加载器只在打开本页时加载）。左侧「查看列表」可多文件切换，底部显示格式、大小、三角面 / 顶点 / 尺寸或图元 / 图层 / 范围统计。 | 选中项变化时用 `disposed` 标志丢弃过期结果；`resetToken` 变化（「一键彻底清除」）清空列表与画布；画布以 `withToolbar appVersion fileMeta={{ size, formatLabel }}` 挂载，启用单行胶囊浮动工具栏；三维可切线框 / 自动旋转 / 适配视图，二维仅适配视图 |
 
 ### 3.4 `components/` —— 可复用 UI 组件
 
@@ -213,9 +214,10 @@ OpenShapeBridge/
 | `ToastViewport.tsx` | 核心 | 右下角通知浮层，`aria-live` 保证读屏软件可读。 |
 | `AssemblyViewer.tsx` | **核心** | 装配体联动画布（懒加载，约 51 KB）：解析 `OSBPART1` 为每零件 `BufferGeometry` 并逐件着色；19 项工具栏（回到原点 / 旋转 / 平移 / 测量 M / 模型属性 / 剖切 / 包围盒 OBB·AABB / 爆炸 / 结构树 / 拖动 / 局部放大 / 自由上色 / 实时位置 / 坐标轴 / 基本信息 / 模型效果 / 显示·隐藏 / 截图 PNG / 全屏）与完整设置面板（背景色、模型颜色、语言、单位、测量小数位（2–5 位）、原点模式、缩放中心、功能菜单标准·精简、圆心距显示（d / dmin / dmax）、包围盒默认、预设材料、恢复默认，`localStorage` 持久化）。与零件列表双向联动：选中高亮并平滑聚焦、显隐/隔离、爆炸按质心方向散开、测量标注重绘。开启「拖动」时在工具栏下方显示拖动二级工具条：撤销（最多 50 步拖动 / 复位历史）/ 单个拖动（当前模式）/ 单个复位（复位选中零件）/ 全部复位，复位只恢复画布摆放，不影响下载文件。 | 内部通过 `fetchSplitAssembly` 取整体网格；每件保留 `centerRaw / partRadius / centroid / volume / area`；`focusPart()` 按外接球 3.9 倍距离飞行；`flyTo()` 动画可被用户交互打断；控制器 `resetDrag(partId?)` / `undoDrag()` 操作 `userOffset` 并用偏移快照栈同步 `onDragState` |
 | `PrintRiskViewer.tsx` | **核心** | 打印风险分析画布（懒加载）：解析 `OSBRISK1`（8B 魔数 + uint32 面数 + float32 坐标 + uint8 风险等级），按高 / 中 / 低三档拆为三个 Mesh 并写入 `vertexColors`；与 `AssemblyViewer` 共用 `viewer/` 外壳，提供回到原点、旋转、平移、色标图示、测量 M、模型属性、剖切、包围盒、结构树、局部放大、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏与设置面板。色标图示显示三档面片数与薄壁区间 pcs；结构树按风险档逐档显隐；「显示/隐藏」一键只看中高风险。 | 颜色 `RISK_HEX` 与 `RISK_CSS` 保持一致；设置持久化键 `osb.printrisk.viewer.settings.v1`；`ViewerSettingsPanel` 传 `hideModelColor` 隐藏「模型颜色」（颜色由风险等级决定）；模型属性弹窗同装配体（`ViewerPropsDialog`，表面积由风险网格逐面累加）；不含爆炸 / 拖动 / 自由上色 |
-| `viewer/viewerShared.ts` | **核心** | 两个画布共用的类型与工具：`ViewerSettings`、`DEFAULT_SETTINGS`、`useViewerSettings(storageKey)`（读写并校验 `localStorage`）、`SHARED_STR` 中英文案、`MATERIALS`（7 种预设材料与密度）/ `EFFECT_OPTIONS`、`makeLabelSprite`、`disposeObject`、`formatLen / formatVolume / formatMass / unitLabel` 等。 | `loadSettings` 逐字段校验枚举与数值范围，损坏数据回退默认值；两页文案 = `{ ...SHARED_STR, ...页面专属 STR }` |
-| `viewer/ViewerToolbar.tsx` | 核心 | 浮动工具栏：按 `ViewerTool { key, icon, label, active?, compactHidden?, onClick }` 渲染全部工具，外加设置与收起 / 展开按钮；精简模式自动隐藏 `compactHidden` 的工具；可选 `subbar` 属性把二级工具条（如装配体拖动条）排在主工具栏正下方。 | 纯展示组件，工具显隐与激活态由页面计算 |
-| `viewer/ViewerSettingsPanel.tsx` | 核心 | 设置面板：恢复原始设置、基本设置（背景色、模型颜色、语言、单位、测量小数位 2–5 位、原点模式）、高级设置（缩放中心、菜单模式、圆心距显示默认值 d / dmin / dmax、包围盒默认、预设材料）、帮助与版本号。 | `hideModelColor` 为真时隐藏「模型颜色」一栏 |
+| `ViewerStage.tsx` | **核心** | 查看器（`/viewer`）与拆分 / 打印风险预览共用的画布引擎：`parseThreeSource` 按格式解析为 Three.js 对象，`ThreeStage`（OrbitControls、包围盒 OBB / AABB、测量、缩放框选、区域识别、标签精灵、背景 / 模型颜色 / 效果）与 `DxfStage`（Canvas 2D 绘制 DXF、图层、测量、图纸范围、区域识别）分别实现三维与二维；导出 `ViewerStage` 入口。传入 `withToolbar` 时改用 `TooledViewerStage`：按 `source / mode` 组合工具栏状态并渲染 `ViewerToolbar`（单行 `inline` 胶囊 + `trailing` 分享）、背景色浮层、2D 图层面板、`ViewerSettingsPanel`、基本信息 / 帮助弹窗与提示条。 | 设置持久化键 `osb.viewer.settings.v1`；`ViewerToolKey = 'pan' \| 'measure' \| 'zoom' \| 'region'`，默认平移（左键平移、右键旋转），测量 / 缩放 / 区域识别时禁用左键轨道控制；仅查看器补建的默认材质标 `userData.osbDefault`，模型颜色与效果只作用于这些材质；标签写法 `d = 12.34 mm`（跟随小数位 / 单位 / 圆心距设置）；`clearMeasureSignal` 用于再次点击「测量」清空；快捷键 `M` 切换测量、`Esc` 关闭弹层或退出工具；2D 图层面板 `layers` 由 `DxfStage` 的 `onLayers` 回传，父级重置 effect 不清空它（子 effect 先于父 effect 执行） |
+| `viewer/viewerShared.ts` | **核心** | 三个画布共用的类型与工具：`ViewerSettings`、`DEFAULT_SETTINGS`、`useViewerSettings(storageKey)`（读写并校验 `localStorage`）、`SHARED_STR` 中英文案、`MATERIALS`（7 种预设材料与密度）、`EFFECT_OPTIONS`、`BACKGROUND_SWATCHES`、`makeLabelSprite`、`disposeObject / disposeMaterial`、`cloneSettings`、`formatLen / formatVolume / formatMass / unitLabel` 等。 | `loadSettings` 逐字段校验枚举与数值范围，损坏数据回退默认值（旧版 1 位小数归一到 2 位、旧材料 `steel` 归一到 `carbonSteel`、旧圆心距 `r / D` 归一到 `d`）；存储键各自独立：装配体 `osb.split.viewer.settings.v1`、打印风险 `osb.printrisk.viewer.settings.v1`、查看器 `osb.viewer.settings.v1`；各页文案 = `{ ...SHARED_STR, ...页面专属 STR }` |
+| `viewer/ViewerToolbar.tsx` | 核心 | 浮动工具栏：按 `ViewerTool { key, icon, label, active?, compactHidden?, groupStart?, onClick }` 渲染全部工具，外加设置与收起 / 展开按钮；精简模式自动隐藏 `compactHidden` 的工具；`groupStart` 在工具前插入分组竖线；默认两行堆叠布局，`inline` 为单行胶囊布局（工具 + 分隔竖线 + 设置 + `trailing` 追加按钮 + » 收起），`subbar` 可把二级工具条（如装配体拖动条）排在主工具栏正下方。 | 纯展示组件，工具显隐与激活态由页面计算；`trailing` 供查看器追加「分享」按钮 |
+| `viewer/ViewerSettingsPanel.tsx` | 核心 | 设置面板：恢复原始设置、基本设置（背景色、模型颜色、语言、单位、测量小数位 2–5 位、原点模式）、高级设置（缩放中心、菜单模式、圆心距显示默认值 d / dmin / dmax、包围盒默认、预设材料）、帮助与版本号。 | `hideModelColor` 为真时隐藏「模型颜色」一栏（2D 图纸与风险画布） |
 | `viewer/ViewerModal.tsx` | 工具 | 画布内弹窗外壳（模型属性 / 基本信息 / 帮助共用）：`.av-modal-mask` + 标题栏 + 关闭按钮。 | — |
 | `viewer/ViewerPropsDialog.tsx` | 核心 | 「模型属性」弹窗内容（两页共用）：基础属性（体积 / 表面积 / 包围盒 / 包围盒体积 / 预设材料下拉 / 重量，数值带复制按钮，Clipboard API 不可用时回退 `execCommand`）与场景属性（实体数 / 顶点数 / 线条数 / 三角面数）；体积 / 面积 / 长度按设置的单位与小数位换算，预设材料直接写回 `settings.materialKey`、重量即时重算。 | `dims` 缺失时包围盒 / 包围盒体积显示 `—` 且无复制按钮；体积为 0 时体积 / 面积 / 重量显示 `—`；纯三角网格场景线条数记 0 |
 
