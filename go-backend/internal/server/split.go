@@ -49,7 +49,9 @@ type SplitJob struct {
 	SplitMode      string                 `json:"splitMode,omitempty"`
 	OutputLabel    string                 `json:"outputLabel,omitempty"`
 	TotalTriangles int                    `json:"totalTriangles,omitempty"`
-	Error          *JobError              `json:"error,omitempty"`
+	// HasAssembly 表示 splits/<id>/assembly.bin（OSBPART1 多零件整体网格）存在，画布可做装配体联动。
+	HasAssembly bool `json:"hasAssembly,omitempty"`
+	Error       *JobError `json:"error,omitempty"`
 	CreatedAt      int64                  `json:"createdAt"`
 	FinishedAt     *int64                 `json:"finishedAt,omitempty"`
 
@@ -147,6 +149,12 @@ func (m *SplitManager) loadExisting() {
 		}
 		job.dir = dir
 		job.Parts = normalizePersistedParts(job.Parts)
+		// 兼容旧记录：以磁盘上是否实际存在整体网格为准。
+		if _, statErr := os.Stat(filepath.Join(dir, engine.SplitAssemblyFileName)); statErr == nil {
+			job.HasAssembly = true
+		} else {
+			job.HasAssembly = false
+		}
 		m.jobs[job.ID] = &job
 		m.order = append(m.order, job.ID)
 	}
@@ -444,6 +452,15 @@ func (m *SplitManager) execute(ctx context.Context, cancel context.CancelFunc, j
 	job.SplitMode = data.SplitMode
 	job.OutputLabel = data.OutputLabel
 	job.TotalTriangles = data.TotalTriangles
+	if data.HasAssembly {
+		if _, statErr := os.Stat(filepath.Join(job.dir, engine.SplitAssemblyFileName)); statErr == nil {
+			job.HasAssembly = true
+		} else {
+			job.HasAssembly = false
+		}
+	} else {
+		job.HasAssembly = false
+	}
 	job.Stage = fmt.Sprintf("拆分完成，共 %d 个零件", len(data.Parts))
 	job.FinishedAt = &now
 	job.Error = nil
@@ -674,6 +691,30 @@ func (a *App) handleSplitDownload(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", downloadContentType(strings.ToLower(filepath.Ext(downloadName))))
 	h.Set("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"; filename*=UTF-8''%s",
 		asciiFallback, url.PathEscape(downloadName)))
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, path)
+}
+
+// handleSplitAssembly 返回拆分的整体联动网格（OSBPART1：全部零件按顺序排列的三角面）。
+// 文件是增强项：旧任务、超限任务或写盘失败时不存在，返回 410 + E_SPLIT_NO_ASSEMBLY。
+func (a *App) handleSplitAssembly(w http.ResponseWriter, r *http.Request) {
+	job := a.Split.GetJob(r.PathValue("id"))
+	if job == nil {
+		writeErrCode(w, 404, "E_SPLIT_NOT_FOUND", "找不到该拆分记录，可能已被清理。", "")
+		return
+	}
+	if job.Status != "done" {
+		writeErrCode(w, 409, "E_SPLIT_NOT_READY", "拆分尚未完成，无法加载整体装配体网格。", "")
+		return
+	}
+	path := filepath.Join(a.Split.SplitsDir(), job.ID, engine.SplitAssemblyFileName)
+	if _, err := os.Stat(path); err != nil {
+		writeErrCode(w, 410, "E_SPLIT_NO_ASSEMBLY", "该拆分没有整体联动预览网格（可能是旧记录或三角面超过上限），请使用逐件预览。", "")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	http.ServeFile(w, r, path)

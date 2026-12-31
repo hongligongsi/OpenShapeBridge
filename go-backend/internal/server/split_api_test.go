@@ -4,6 +4,7 @@ package server
 // 上传 STEP 装配体 → POST /api/split → 轮询到 done → 逐件下载 / 预览；以及不支持格式的拒绝。
 
 import (
+	"encoding/binary"
 	"io"
 	"net/http"
 	"os"
@@ -77,8 +78,39 @@ func TestSplitStepAssemblyAPI(t *testing.T) {
 			partID = pid
 		}
 	}
+	if split["hasAssembly"] != true {
+		t.Errorf("拆分结果应标记 hasAssembly=true，实际 %v", split["hasAssembly"])
+	}
+	for _, p := range partsAny {
+		pm, _ := p.(map[string]any)
+		bbox, _ := pm["bbox"].(map[string]any)
+		if bbox == nil || bbox["min"] == nil || bbox["max"] == nil {
+			t.Errorf("零件缺少包围盒元数据: %v", pm)
+		}
+		if _, ok := pm["volume"].(float64); !ok {
+			t.Errorf("零件缺少体积元数据: %v", pm)
+		}
+	}
 	if partID == "" {
 		t.Fatal("零件缺少 id")
+	}
+
+	// 整体联动网格：OSBPART1 头 + 2 个零件。
+	asmReq, _ := http.NewRequest("GET", testBase+"/api/split/"+jobID+"/assembly", nil)
+	asmRes, err := http.DefaultClient.Do(asmReq)
+	if err != nil {
+		t.Fatalf("获取整体网格失败: %v", err)
+	}
+	asmBody, _ := io.ReadAll(asmRes.Body)
+	asmRes.Body.Close()
+	if asmRes.StatusCode != 200 || len(asmBody) < 12 {
+		t.Fatalf("整体网格应返回 200 且非空，实际 status=%d bytes=%d", asmRes.StatusCode, len(asmBody))
+	}
+	if string(asmBody[:8]) != "OSBPART1" {
+		t.Errorf("整体网格魔数应为 OSBPART1，实际 %q", string(asmBody[:8]))
+	}
+	if count := binary.LittleEndian.Uint32(asmBody[8:12]); count != 2 {
+		t.Errorf("整体网格零件数应为 2，实际 %d", count)
 	}
 
 	// 逐件下载：应返回非空 STEP 文件。

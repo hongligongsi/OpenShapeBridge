@@ -37,6 +37,12 @@ type SplitPartInfo struct {
 	Size      int64  `json:"size"`
 	Faces     int    `json:"faces,omitempty"`
 	Triangles int    `json:"triangles,omitempty"`
+	// 以下几何元数据用于前端结构树 / 质量估算 / 爆炸方向 / 选中定位；
+	// 旧版本生成的拆分记录可能缺省，前端需容错。
+	BBox     *SplitBox  `json:"bbox,omitempty"`
+	Centroid *SplitVec3 `json:"centroid,omitempty"`
+	Volume   float64    `json:"volume,omitempty"`
+	Area     float64    `json:"area,omitempty"`
 }
 
 // SplitRunData 是拆分任务成功时 worker 返回的数据体。
@@ -48,6 +54,8 @@ type SplitRunData struct {
 	Parts          []SplitPartInfo `json:"parts"`
 	Warnings       []string        `json:"warnings,omitempty"`
 	TotalTriangles int             `json:"totalTriangles,omitempty"`
+	// HasAssembly 表示输出目录中存在 assembly.bin（整体联动网格，OSBPART1）。
+	HasAssembly bool `json:"hasAssembly,omitempty"`
 }
 
 // RunSplitJob 执行装配体拆分任务，返回可被 JSON 序列化的结果 map。
@@ -100,6 +108,7 @@ func splitDataToMap(data *SplitRunData) map[string]any {
 		"parts":          data.Parts,
 		"warnings":       data.Warnings,
 		"totalTriangles": data.TotalTriangles,
+		"hasAssembly":    data.HasAssembly,
 	}
 }
 
@@ -118,6 +127,8 @@ func splitStepAssembly(inputPath, outDir, base string, maxParts int, emit Progre
 	parts := make([]SplitPartInfo, 0, total)
 	usedNames := make(map[string]int, total)
 	warnings := []string{}
+	// 整体联动网格是增强项：创建失败不阻断拆分，后续只跳过整体画布联动。
+	aw, _ := newSplitAssemblyWriter(outDir, total, SplitAssemblyMaxTriangles)
 	for i := 0; i < total; i++ {
 		rawName := strings.TrimSpace(session.PartName(i))
 		displayName := rawName
@@ -129,22 +140,59 @@ func splitStepAssembly(inputPath, outDir, base string, maxParts int, emit Progre
 		pct := 15 + (i*80)/maxInt(total, 1)
 		emit(intPtr(pct), "splitting", fmt.Sprintf("正在按结构树拆分零件 %d/%d：%s", i+1, total, truncateLabel(displayName, 24)))
 		if err := session.ExportPart(i, outPath); err != nil {
+			if aw != nil {
+				_ = aw.Finish()
+			}
 			return nil, err
 		}
 		verified, err := VerifyStepFile(outPath, "E_STEP_SPLIT")
 		if err != nil {
+			if aw != nil {
+				_ = aw.Finish()
+			}
 			return nil, newError("E_STEP_SPLIT", fmt.Sprintf("零件「%s」导出的 STEP 未通过完整性校验。", displayName), 500,
 				"请重试；若仍失败，请先在 CAD 软件中修复该零件几何。")
 		}
 		stat, err := os.Stat(outPath)
 		if err != nil {
+			if aw != nil {
+				_ = aw.Finish()
+			}
 			return nil, newError("E_SPLIT_OUTPUT", "读取拆分产物失败。", 500, "")
 		}
 		fileName := splitPartFileName(base, displayName, "stp", i+1, usedNames)
-		parts = append(parts, SplitPartInfo{
+		info := SplitPartInfo{
 			ID: id, Index: i + 1, Name: displayName, FileName: fileName, Ext: "stp",
 			Size: stat.Size(), Faces: verified.Faces,
-		})
+		}
+		// B-Rep 精确属性（OCCT BRepGProp）；仅在属性失败且需要联动网格时用三角化结果兜底。
+		if box, centroid, vol, area, perr := session.PartProps(i); perr == nil {
+			info.BBox = &box
+			c := centroid
+			info.Centroid = &c
+			info.Volume = vol
+			info.Area = area
+		}
+		if aw != nil && !aw.Overflow() {
+			if meshTris, merr := session.PartMesh(i); merr == nil && len(meshTris) > 0 {
+				if info.BBox == nil {
+					if st, ok := splitMeshStats(meshTris); ok {
+						info.BBox = &st.BBox
+						c := st.Centroid
+						info.Centroid = &c
+						info.Volume = st.Volume
+						info.Area = st.Area
+					}
+				}
+				aw.AddPart(i+1, meshTris)
+			}
+		}
+		parts = append(parts, info)
+	}
+	hasAssembly := aw != nil && aw.Finish()
+	if aw != nil && aw.Overflow() {
+		warnings = append(warnings, fmt.Sprintf(
+			"装配体三角面超过整体联动预览上限（%d 面），已跳过整体联动网格；仍可逐件预览与下载。", SplitAssemblyMaxTriangles))
 	}
 	if total == 1 {
 		warnings = append(warnings, "未检测到多个零件（模型不是装配体或只包含一个零件），已输出 1 个零件文件。")
@@ -152,7 +200,7 @@ func splitStepAssembly(inputPath, outDir, base string, maxParts int, emit Progre
 	emit(intPtr(98), "finalizing", "正在整理零件列表")
 	return &SplitRunData{
 		SourceFormat: "STEP", SplitMode: "structure", OutputExt: "stp", OutputLabel: "STEP",
-		Parts: parts, Warnings: warnings,
+		Parts: parts, Warnings: warnings, HasAssembly: hasAssembly,
 	}, nil
 }
 
@@ -261,6 +309,9 @@ func splitMeshModel(formatKey, inputPath, outDir, base string, maxParts, maxTria
 	emit(intPtr(28), "splitting", fmt.Sprintf("识别到 %d 个可拆解零件，开始写出零件文件", len(comps)))
 	parts := make([]SplitPartInfo, 0, len(comps))
 	usedNames := make(map[string]int, len(comps))
+	warnings := []string{}
+	// 整体联动网格（OSBPART1）与零件 STL 同步流式写出；三角面超限时只跳过整体网格。
+	aw, _ := newSplitAssemblyWriter(outDir, len(comps), SplitAssemblyMaxTriangles)
 	for ci, faceIdxs := range comps {
 		id := fmt.Sprintf("p%04d", ci+1)
 		outPath := filepath.Join(outDir, id+".stl")
@@ -276,29 +327,50 @@ func splitMeshModel(formatKey, inputPath, outDir, base string, maxParts, maxTria
 			)
 		}
 		if err := writeSplitBinarySTL(outPath, rawPart); err != nil {
+			if aw != nil {
+				_ = aw.Finish()
+			}
 			return nil, newError("E_SPLIT_OUTPUT", "写入零件 STL 文件失败，请检查磁盘空间与权限。", 500, "")
 		}
 		stat, err := os.Stat(outPath)
 		if err != nil {
+			if aw != nil {
+				_ = aw.Finish()
+			}
 			return nil, newError("E_SPLIT_OUTPUT", "读取拆分产物失败。", 500, "")
 		}
 		displayName := fmt.Sprintf("零件 %03d", ci+1)
 		fileName := splitPartFileName(base, displayName, "stl", ci+1, usedNames)
-		parts = append(parts, SplitPartInfo{
-			ID: id, Index: ci + 1, Name: displayName, FileName: fileName, Ext: "stl",
+		info := SplitPartInfo{
+			ID: id, Index: ci+1, Name: displayName, FileName: fileName, Ext: "stl",
 			Size: stat.Size(), Triangles: len(faceIdxs),
-		})
+		}
+		if st, ok := splitMeshStats(rawPart); ok {
+			info.BBox = &st.BBox
+			c := st.Centroid
+			info.Centroid = &c
+			info.Volume = st.Volume
+			info.Area = st.Area
+		}
+		if aw != nil {
+			aw.AddPart(ci+1, rawPart)
+		}
+		parts = append(parts, info)
 		pct := 28 + ((ci+1)*68)/maxInt(len(comps), 1)
 		emit(intPtr(pct), "splitting", fmt.Sprintf("正在写出零件 %d/%d", ci+1, len(comps)))
 	}
-	warnings := []string{}
+	hasAssembly := aw != nil && aw.Finish()
+	if aw != nil && aw.Overflow() {
+		warnings = append(warnings, fmt.Sprintf(
+			"装配体三角面超过整体联动预览上限（%d 面），已跳过整体联动网格；仍可逐件预览与下载。", SplitAssemblyMaxTriangles))
+	}
 	if len(comps) == 1 {
 		warnings = append(warnings, "未检测到多个可拆解零件（网格是单一连通体），已输出 1 个零件文件。")
 	}
 	emit(intPtr(98), "finalizing", "正在整理零件列表")
 	return &SplitRunData{
 		SourceFormat: formatKey, SplitMode: "components", OutputExt: "stl", OutputLabel: "STL",
-		Parts: parts, Warnings: warnings, TotalTriangles: faceCount,
+		Parts: parts, Warnings: warnings, TotalTriangles: faceCount, HasAssembly: hasAssembly,
 	}, nil
 }
 

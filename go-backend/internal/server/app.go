@@ -377,6 +377,7 @@ func (a *App) routes() {
 	m.HandleFunc("POST /api/split/{id}/cancel", a.handleSplitCancel)
 	m.HandleFunc("GET /api/split/{id}/parts/{partId}/download", a.handleSplitDownload)
 	m.HandleFunc("GET /api/split/{id}/parts/{partId}/preview", a.handleSplitPartPreview)
+	m.HandleFunc("GET /api/split/{id}/assembly", a.handleSplitAssembly)
 	// 打印风险分析：提交 → 轮询结果 → 最近记录 / 取消 / 风险着色网格 / 一键生成报告。
 	m.HandleFunc("POST /api/print-risk", a.handlePrintRiskCreate)
 	m.HandleFunc("GET /api/print-risk", a.handlePrintRiskList)

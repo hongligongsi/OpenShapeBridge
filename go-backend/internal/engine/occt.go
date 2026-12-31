@@ -41,6 +41,9 @@ void occt_free_double_array(double* p);
 void* occt_split_step_open(const char* inPath, int maxParts, int* outCount, char* err, int errLen);
 int occt_split_step_part_name(void* session, int index, char* buf, int bufLen);
 int occt_split_step_export_part(void* session, int index, const char* outPath, char* err, int errLen);
+// 零件几何元数据（包围盒/质心/体积/表面积）与三角化网格（供整体装配体联动预览）。
+int occt_split_step_part_props(void* session, int index, double* out, char* err, int errLen);
+int occt_split_step_part_mesh(void* session, int index, double** outTris, int* outCount, char* err, int errLen);
 void occt_split_step_close(void* session);
 // CNC 制造分析：提取 STEP 单零件的面级 B-Rep 描述、凹棱与封闭内腔。
 // C++ 侧只导出几何事实，全部制造规则在 Go 侧实现（见 cnc.go / cnc_rules.go）。
@@ -432,6 +435,51 @@ func (s *StepSplitSession) ExportPart(index int, outPath string) error {
 			"请重试；若仍失败，请先在 CAD 软件中检查该零件几何。")
 	}
 	return nil
+}
+
+// PartProps 返回第 index 个零件的包围盒、质心、体积与表面积（模型单位，mm）。
+// 体积 / 表面积由 OCCT 的 BRepGProp 按 B-Rep 精确计算；失败时回退到三角化估算。
+func (s *StepSplitSession) PartProps(index int) (box SplitBox, centroid SplitVec3, volume, area float64, err error) {
+	if s == nil || s.ptr == nil {
+		return box, centroid, 0, 0, newError("E_STEP_SPLIT", "STEP 装配体会话已关闭。", 500, "")
+	}
+	var out [11]C.double
+	var errBuf [512]C.char
+	if rc := C.occt_split_step_part_props(s.ptr, C.int(index), &out[0], &errBuf[0], C.int(len(errBuf))); rc != 0 {
+		return box, centroid, 0, 0, newError("E_STEP_SPLIT", fmt.Sprintf("读取第 %d 个零件几何属性失败（%s）。", index+1, C.GoString(&errBuf[0])), 500, "")
+	}
+	box = SplitBox{Min: [3]float64{float64(out[0]), float64(out[1]), float64(out[2])}, Max: [3]float64{float64(out[3]), float64(out[4]), float64(out[5])}}
+	centroid = SplitVec3{float64(out[6]), float64(out[7]), float64(out[8])}
+	return box, centroid, float64(out[9]), float64(out[10]), nil
+}
+
+// PartMesh 三角化第 index 个零件并返回扁平三角面坐标（每个面 9 个 double：3 顶点 × xyz）。
+// 返回的切片是 Go 内存副本；C 侧缓冲已在此处释放。
+func (s *StepSplitSession) PartMesh(index int) ([]float64, error) {
+	if s == nil || s.ptr == nil {
+		return nil, newError("E_STEP_SPLIT", "STEP 装配体会话已关闭。", 500, "")
+	}
+	var tris *C.double
+	var count C.int
+	var errBuf [512]C.char
+	rc := C.occt_split_step_part_mesh(s.ptr, C.int(index), &tris, &count, &errBuf[0], C.int(len(errBuf)))
+	if rc != 0 {
+		return nil, newError("E_STEP_SPLIT", fmt.Sprintf("三角化第 %d 个零件失败（%s）。", index+1, C.GoString(&errBuf[0])), 500, "")
+	}
+	defer func() {
+		if tris != nil {
+			C.occt_free_double_array(tris)
+		}
+	}()
+	if tris == nil || count <= 0 {
+		return nil, nil
+	}
+	// 先拷贝到 Go 切片再交给 defer 释放 C 缓冲，避免悬空引用。
+	n := int(count) * 9
+	out := make([]float64, n)
+	cSlice := unsafe.Slice((*float64)(unsafe.Pointer(tris)), n)
+	copy(out, cSlice)
+	return out, nil
 }
 
 // Close 释放 XCAF 会话及其持有的形状，可重复调用。

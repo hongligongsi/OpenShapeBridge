@@ -216,6 +216,21 @@ export function cancelSplitJob(id: string): Promise<{ split: SplitJob }> {
   return request<{ split: SplitJob }>(`/api/split/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
 }
 
+/** 请求整体联动网格（OSBPART1：全部零件的三角面按顺序排列，供装配体画布一次加载）。 */
+export async function fetchSplitAssembly(jobId: string): Promise<ArrayBuffer> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/split/${encodeURIComponent(jobId)}/assembly`, {
+      cache: 'no-store',
+      headers: authHeaders(),
+    });
+  } catch {
+    throw new ApiError('E_NETWORK', '无法连接本机服务，请确认应用仍在运行。', '', 0);
+  }
+  if (!response.ok) throw await binaryError(response);
+  return response.arrayBuffer();
+}
+
 /** 请求单个零件的预览网格（后端统一返回二进制 STL，供 ViewerStage 渲染）。 */
 export async function fetchSplitPartPreview(jobId: string, partId: string): Promise<ArrayBuffer> {
   let response: Response;

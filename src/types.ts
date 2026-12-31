@@ -215,6 +215,14 @@ export interface SplitPart {
   faces?: number;
   /** STL 零件的三角面数（仅 stl）。 */
   triangles?: number;
+  /** 包围盒（模型原始坐标，mm），旧任务记录可能缺省。 */
+  bbox?: { min: [number, number, number]; max: [number, number, number] };
+  /** 质心（模型原始坐标，mm）。 */
+  centroid?: [number, number, number];
+  /** 体积（mm³，STEP 由 BRepGProp 精确计算，网格为散度定理近似）。 */
+  volume?: number;
+  /** 表面积（mm²）。 */
+  area?: number;
 }
 
 /** 一次装配体拆分任务的完整状态（后端 server.SplitJob）。 */
@@ -235,6 +243,8 @@ export interface SplitJob {
   splitMode?: 'structure' | 'components' | string;
   outputLabel?: string;
   totalTriangles?: number;
+  /** 是否存在整体联动网格 assembly.bin（OSBPART1），用于装配体多零件画布。 */
+  hasAssembly?: boolean;
   error?: JobError;
   createdAt: number;
   finishedAt?: number;

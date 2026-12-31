@@ -665,6 +665,110 @@ int occt_split_step_export_part(void* sessionPtr, int index, const char* outPath
   }
 }
 
+// 取第 index 个零件的包围盒、质心、体积与表面积；out 为长度 11 的数组：
+// [minx,miny,minz,maxx,maxy,maxz,cx,cy,cz,volume,area]。成功返回 0。
+// 体积/表面积交给 OCCT 的 BRepGProp 按 B-Rep 精确计算（不是三角化估算），单位与模型一致（mm）。
+int occt_split_step_part_props(void* sessionPtr, int index, double* out, char* err, int errLen) {
+  if (!sessionPtr || !out) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 1;
+  }
+  StepSplitSession* session = static_cast<StepSplitSession*>(sessionPtr);
+  if (index < 0 || index >= static_cast<int>(session->shapes.size())) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 1;
+  }
+  try {
+    const TopoDS_Shape& shape = session->shapes[static_cast<size_t>(index)];
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box, Standard_False);
+    for (int i = 0; i < 6; ++i) out[i] = 0.0;
+    if (!box.IsVoid()) box.Get(out[0], out[1], out[2], out[3], out[4], out[5]);
+
+    GProp_GProps vprops;
+    BRepGProp::VolumeProperties(shape, vprops);
+    GProp_GProps sprops;
+    BRepGProp::SurfaceProperties(shape, sprops);
+    const double volume = std::abs(vprops.Mass());
+    const double area = sprops.Mass();
+    gp_Pnt c;
+    if (vprops.Mass() > 1e-9) {
+      c = vprops.CentreOfMass();
+    } else if (sprops.Mass() > 1e-9) {
+      c = sprops.CentreOfMass();
+    } else {
+      // 退化为无体积/无面积的线段等几何时，用包围盒中心兜底，保证前端爆炸方向有定义。
+      c = gp_Pnt((out[0] + out[3]) * 0.5, (out[1] + out[4]) * 0.5, (out[2] + out[5]) * 0.5);
+    }
+    out[6] = c.X();
+    out[7] = c.Y();
+    out[8] = c.Z();
+    out[9] = volume;
+    out[10] = area;
+    return 0;
+  } catch (const Standard_Failure&) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 5;
+  } catch (...) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 5;
+  }
+}
+
+// 三角化第 index 个零件并返回扁平三角面坐标（outCount 个三角面，每面 9 个 double：3 顶点 × xyz）。
+// 返回的缓冲由调用方用 occt_free_double_array 释放。线性偏转 0.5 mm 与预览一致。
+int occt_split_step_part_mesh(void* sessionPtr, int index, double** outTris, int* outCount, char* err, int errLen) {
+  if (outTris) *outTris = nullptr;
+  if (outCount) *outCount = 0;
+  if (!sessionPtr || !outTris || !outCount) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 1;
+  }
+  StepSplitSession* session = static_cast<StepSplitSession*>(sessionPtr);
+  if (index < 0 || index >= static_cast<int>(session->shapes.size())) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 1;
+  }
+  try {
+    const TopoDS_Shape& shape = session->shapes[static_cast<size_t>(index)];
+    BRepMesh_IncrementalMesh mesher(shape, 0.5, Standard_False, 0.5, Standard_True);
+    mesher.Perform();
+    std::vector<double> buf;
+    for (TopExp_Explorer exp(shape, TopAbs_FACE); exp.More(); exp.Next()) {
+      const TopoDS_Face face = TopoDS::Face(exp.Current());
+      TopLoc_Location loc;
+      Handle(Poly_Triangulation) tri = BRep_Tool::Triangulation(face, loc);
+      if (tri.IsNull()) continue;
+      const gp_Trsf trsf = loc.Transformation();
+      const bool flipped = (face.Orientation() == TopAbs_REVERSED);
+      for (Standard_Integer t = 1; t <= tri->NbTriangles(); ++t) {
+        Standard_Integer n1 = 0, n2 = 0, n3 = 0;
+        tri->Triangle(t).Get(n1, n2, n3);
+        if (flipped) std::swap(n2, n3);
+        const gp_Pnt p1 = tri->Node(n1).Transformed(trsf);
+        const gp_Pnt p2 = tri->Node(n2).Transformed(trsf);
+        const gp_Pnt p3 = tri->Node(n3).Transformed(trsf);
+        buf.push_back(p1.X()); buf.push_back(p1.Y()); buf.push_back(p1.Z());
+        buf.push_back(p2.X()); buf.push_back(p2.Y()); buf.push_back(p2.Z());
+        buf.push_back(p3.X()); buf.push_back(p3.Y()); buf.push_back(p3.Z());
+      }
+    }
+    const size_t count = buf.size() / 9;
+    if (count == 0) return 0;
+    double* arr = new double[buf.size()];
+    std::copy(buf.begin(), buf.end(), arr);
+    *outTris = arr;
+    *outCount = static_cast<int>(count);
+    return 0;
+  } catch (const Standard_Failure&) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 5;
+  } catch (...) {
+    cx_set_err(err, errLen, "E_STEP_SPLIT");
+    return 5;
+  }
+}
+
 void occt_split_step_close(void* sessionPtr) {
   delete static_cast<StepSplitSession*>(sessionPtr);
 }

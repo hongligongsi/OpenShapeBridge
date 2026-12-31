@@ -128,6 +128,24 @@ func TestSplitStepAssembly(t *testing.T) {
 	assertBBox(t, "BoxA", gotA, [3][2]float64{{0, 10}, {0, 20}, {0, 30}}, 0.6)
 	gotB := meshStepBBox(t, partPath(boxB.ID))
 	assertBBox(t, "BoxB", gotB, [3][2]float64{{100, 105}, {0, 5}, {0, 5}}, 0.6)
+
+	// 增强产物：每个零件带 B-Rep 包围盒 / 体积 / 面积，并写出整体联动网格。
+	if boxA.BBox == nil || boxB.BBox == nil {
+		t.Fatalf("STEP 零件应带包围盒元数据，实际 %+v / %+v", boxA.BBox, boxB.BBox)
+	}
+	if math.Abs(boxB.BBox.Min[0]-100) > 0.6 || math.Abs(boxB.BBox.Max[0]-105) > 0.6 {
+		t.Errorf("BoxB 包围盒 x 应约 [100,105]，实际 %+v", boxB.BBox)
+	}
+	if math.Abs(boxA.Volume-6000) > 1e-3 || math.Abs(boxB.Volume-125) > 1e-3 {
+		t.Errorf("BoxA/BoxB 体积应约 6000/125，实际 %g / %g", boxA.Volume, boxB.Volume)
+	}
+	if data["hasAssembly"] != true {
+		t.Errorf("STEP 拆分应生成整体联动网格，实际 %v", data["hasAssembly"])
+	}
+	asm := readSplitAssembly(t, filepath.Join(outDir, SplitAssemblyFileName))
+	if len(asm) != 2 || len(asm[1]) == 0 || len(asm[2]) == 0 {
+		t.Errorf("整体网格应包含两个非空零件，实际零件数 %d", len(asm))
+	}
 }
 
 // writeTwoCubeSTL 写出一个含两个分离立方体的二进制 STL fixture。
