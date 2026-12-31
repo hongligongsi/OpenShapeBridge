@@ -16,16 +16,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   Box,
-  Boxes,
   Camera,
   Check,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Crosshair,
   Eye,
   EyeOff,
-  HelpCircle,
   Home,
   Info,
   Layers,
@@ -35,11 +31,9 @@ import {
   MousePointer2,
   Move,
   Palette,
-  RotateCcw,
   RotateCw,
   Ruler,
   Scissors,
-  Settings,
   Sparkles,
   Trash2,
   X,
@@ -49,9 +43,36 @@ import { fetchSplitAssembly } from '../lib/api';
 import { parseSplitAssembly } from '../lib/splitAssembly';
 import { computeOBB } from '../lib/obb';
 import type { SplitPart } from '../types';
+import {
+  ASSEMBLY_SETTINGS_STORAGE_KEY,
+  DEFAULT_SETTINGS,
+  EFFECT_OPTIONS,
+  MATERIALS,
+  PAINT_COLORS,
+  SHARED_STR,
+  cloneSettings,
+  disposeObject,
+  formatLen,
+  formatMass,
+  formatVolume,
+  makeLabelSprite,
+  unitLabel,
+  useViewerSettings,
+} from './viewer/viewerShared';
+import type {
+  BBoxType,
+  EffectKey,
+  SectionAxis,
+  ViewerIcon,
+  ViewerSettings,
+} from './viewer/viewerShared';
+import { ViewerToolbar } from './viewer/ViewerToolbar';
+import type { ViewerTool } from './viewer/ViewerToolbar';
+import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
+import { ViewerModal } from './viewer/ViewerModal';
 
 /* ------------------------------------------------------------------ *
- *  类型与常量
+ *  组件对外类型
  * ------------------------------------------------------------------ */
 
 export interface AssemblyViewerStats {
@@ -75,115 +96,28 @@ export interface AssemblyViewerProps {
   onUnavailable?: (message: string) => void;
 }
 
-type Lang = 'zh' | 'en';
-type UnitKey = 'mm' | 'm' | 'inch';
-type OriginMode = 'bbox' | 'model' | 'world';
-type ZoomCenter = 'scene' | 'mouse';
-type MenuMode = 'standard' | 'compact';
-type CircleDisplay = 'd' | 'r' | 'D';
-type BBoxType = 'obb' | 'aabb';
-type EffectKey = 'standard' | 'metal' | 'plastic' | 'wire' | 'glass' | 'matte';
-type SectionAxis = 'x' | 'y' | 'z';
+/* ------------------------------------------------------------------ *
+ *  装配体专属文案（与共享文案合并后使用）
+ * ------------------------------------------------------------------ */
 
-interface ViewerSettings {
-  background: string;
-  modelColor: string;
-  language: Lang;
-  unit: UnitKey;
-  decimals: 1 | 2 | 3;
-  originMode: OriginMode;
-  zoomCenter: ZoomCenter;
-  menuMode: MenuMode;
-  circleDisplay: CircleDisplay;
-  bboxType: BBoxType;
-  materialKey: string;
-  effect: EffectKey;
-}
-
-interface MaterialPreset {
-  key: string;
-  zh: string;
-  en: string;
-  /** 密度 g/cm³ */
-  density: number;
-}
-
-const MATERIALS: MaterialPreset[] = [
-  { key: 'aluminum', zh: '铝合金（2.7 g/cm³）', en: 'Aluminum (2.7 g/cm³)', density: 2.7 },
-  { key: 'steel', zh: '不锈钢（7.85 g/cm³）', en: 'Stainless steel (7.85 g/cm³)', density: 7.85 },
-  { key: 'abs', zh: 'ABS 塑料（1.05 g/cm³）', en: 'ABS plastic (1.05 g/cm³)', density: 1.05 },
-  { key: 'titanium', zh: '钛合金（4.5 g/cm³）', en: 'Titanium alloy (4.5 g/cm³)', density: 4.5 },
-  { key: 'brass', zh: '黄铜（8.5 g/cm³）', en: 'Brass (8.5 g/cm³)', density: 8.5 },
-  { key: 'copper', zh: '紫铜（8.9 g/cm³）', en: 'Copper (8.9 g/cm³)', density: 8.9 },
-];
-
-const DEFAULT_SETTINGS: ViewerSettings = {
-  background: '#eef2f7',
-  modelColor: '#d9e0ea',
-  language: 'zh',
-  unit: 'mm',
-  decimals: 2,
-  originMode: 'bbox',
-  zoomCenter: 'scene',
-  menuMode: 'standard',
-  circleDisplay: 'd',
-  bboxType: 'obb',
-  materialKey: 'aluminum',
-  effect: 'standard',
-};
-
-const BACKGROUND_SWATCHES = ['#eef2f7', '#ffffff', '#f6efe3', '#dce9fb', '#cfe3fb', '#1f2937'];
-
-const PAINT_COLORS = ['#2f6bf0', '#e5484d', '#f59e0b', '#22a06b', '#8b5cf6', '#ec4899', '#111827', '#d9e0ea'];
-
-const SETTINGS_STORAGE_KEY = 'osb.split.viewer.settings.v1';
-
-const EFFECT_OPTIONS: { key: EffectKey; zh: string; en: string }[] = [
-  { key: 'standard', zh: '标准', en: 'Standard' },
-  { key: 'metal', zh: '金属', en: 'Metal' },
-  { key: 'plastic', zh: '塑料', en: 'Plastic' },
-  { key: 'matte', zh: '哑光', en: 'Matte' },
-  { key: 'glass', zh: '半透明', en: 'Glass' },
-  { key: 'wire', zh: '线框', en: 'Wireframe' },
-];
-
-const STR = {
+const ASM_STR = {
   zh: {
-    home: '回到原点', rotate: '旋转', pan: '平移', measure: '测量 (M)', section: '剖切', bbox: '包围盒',
-    explode: '爆炸', tree: '结构树', drag: '拖动', areaZoom: '局部放大', paint: '自由上色',
-    livePos: '实时位置', axes: '坐标轴', props: '模型属性', info: '基本信息', effect: '模型效果',
-    hide: '显示/隐藏', shot: '截图', fullscreen: '全屏', exitFullscreen: '退出全屏',
-    settings: '设置', collapse: '收起', expand: '展开',
-    hintDefault: '拖拽旋转 · 滚轮缩放 · 右键平移 · 点击零件选中',
-    hintMeasure: '测量：依次点击模型上两点，Esc 取消当前测量',
+    explode: '爆炸', drag: '拖动', paint: '自由上色',
     hintDrag: '拖动：按住选中的零件并移动鼠标，Esc 退出',
-    hintAreaZoom: '局部放大：在画布上框选要放大的区域',
     hintPaint: '自由上色：选择颜色后点击零件',
-    hintSection: '剖切：拖动滑块调整剖切位置',
     hintExplode: '爆炸：拖动滑块调整零件分离距离',
     loading: '正在加载装配体联动网格…',
     empty: '整体网格中没有可显示的零件',
-    settingsTitle: '设置', restoreDefaults: '恢复原始设置', basic: '基本设置', advanced: '高级设置',
-    bgColor: '背景色', modelColor: '模型颜色', language: '语言切换', langZh: '中文（简体）', langEn: 'English',
-    unit: '单位设置', unitMM: '公制单位(mm)', unitM: '公制单位(m)', unitInch: '英制单位(in)',
-    decimals: '测量小数位', decimals1: '保留1位小数', decimals2: '保留2位小数', decimals3: '保留3位小数',
-    originMode: '原点模式切换', originBbox: '包围盒中心点', originModel: '模型原点', originWorld: '世界原点',
-    zoomCenter: '缩放操作中心点设定', zoomScene: '场景为中心', zoomMouse: '鼠标位置',
-    menuMode: '功能菜单自定义', menuStandard: '标准菜单', menuCompact: '精简菜单',
-    circleDisplay: '圆心距显示默认值', circleD: 'd（圆心距）', circleR: 'R（半径）', circleDia: 'D（直径）',
-    bboxDefault: '默认包围盒子', obb: 'OBB', aabb: 'AABB',
-    material: '预设材料', help: '帮助', version: '版本号', close: '关闭',
     treeTitle: '结构树', showAll: '全部显示', hideAll: '全部隐藏',
-    partPrefix: '零件', noName: '未命名',
-    clearMeasure: '清除测量', clearPaint: '清除上色',
-    sectionAxis: '剖切方向', sectionPos: '剖切位置', sectionOff: '关闭剖切',
+    partPrefix: '零件', noName: '未命名', clearPaint: '清除上色',
     explodeAmount: '爆炸强度', explodeOff: '收起爆炸',
     propsTitle: '模型属性', propsFile: '文件名称', propsFormat: '源格式', propsParts: '零件数量',
     propsTriangles: '三角面总数', propsVertices: '顶点总数', propsDims: '包围盒尺寸', propsMesh: '画布网格',
     propsMeshValue: 'OSBPART1 整体联动网格（每件独立可选）', propsMode: '拆分方式', modeStructure: 'STEP 结构树',
     modeComponents: '网格连通分量',
     infoTitle: '基本信息', infoDims: '包围盒尺寸', infoVolume: '总体积', infoArea: '总表面积',
-    infoWeight: '估算质量', infoMaterial: '预设材料', infoParts: '零件数量', infoVolumeNote: '体积由各零件 B-Rep / 三角面统计累加',
+    infoWeight: '估算质量', infoMaterial: '预设材料', infoParts: '零件数量',
+    infoVolumeNote: '体积由各零件 B-Rep / 三角面统计累加',
     helpTitle: '操作帮助',
     helpLines: [
       '左键拖拽旋转，右键拖拽平移，滚轮缩放；点击零件可选中并高亮。',
@@ -193,44 +127,24 @@ const STR = {
       '拖动：选中零件后按住它移动鼠标（仅改变画布中的摆放，不会改写下载文件）。',
       '设置面板可调背景色、模型颜色、单位、小数位、原点模式、缩放中心、预设材料等。',
     ],
-    livePosTitle: '实时位置',
   },
   en: {
-    home: 'Home', rotate: 'Rotate', pan: 'Pan', measure: 'Measure (M)', section: 'Section', bbox: 'Bounding box',
-    explode: 'Explode', tree: 'Structure', drag: 'Drag', areaZoom: 'Zoom area', paint: 'Paint',
-    livePos: 'Live position', axes: 'Axes', props: 'Model properties', info: 'Basic info', effect: 'Material effect',
-    hide: 'Show / Hide', shot: 'Screenshot', fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen',
-    settings: 'Settings', collapse: 'Collapse', expand: 'Expand',
-    hintDefault: 'Drag to rotate · wheel to zoom · right-drag to pan · click a part to select',
-    hintMeasure: 'Measure: click two points on the model; Esc cancels the pending point',
+    explode: 'Explode', drag: 'Drag', paint: 'Paint',
     hintDrag: 'Drag: hold the selected part and move the mouse; Esc exits',
-    hintAreaZoom: 'Zoom area: drag a rectangle on the canvas',
     hintPaint: 'Paint: pick a color, then click a part',
-    hintSection: 'Section: drag the slider to change the cut position',
     hintExplode: 'Explode: drag the slider to separate parts',
     loading: 'Loading assembly mesh…',
     empty: 'No renderable parts in the assembly mesh',
-    settingsTitle: 'Settings', restoreDefaults: 'Restore defaults', basic: 'Basic', advanced: 'Advanced',
-    bgColor: 'Background', modelColor: 'Model color', language: 'Language', langZh: '中文（简体）', langEn: 'English',
-    unit: 'Unit', unitMM: 'Metric (mm)', unitM: 'Metric (m)', unitInch: 'Imperial (in)',
-    decimals: 'Decimals', decimals1: '1 decimal', decimals2: '2 decimals', decimals3: '3 decimals',
-    originMode: 'Origin mode', originBbox: 'Bounding box center', originModel: 'Model origin', originWorld: 'World origin',
-    zoomCenter: 'Zoom anchor', zoomScene: 'Scene center', zoomMouse: 'Mouse pointer',
-    menuMode: 'Toolbar style', menuStandard: 'Standard', menuCompact: 'Compact',
-    circleDisplay: 'Measure prefix', circleD: 'd (center distance)', circleR: 'R (radius)', circleDia: 'D (diameter)',
-    bboxDefault: 'Default bounding box', obb: 'OBB', aabb: 'AABB',
-    material: 'Material preset', help: 'Help', version: 'Version', close: 'Close',
     treeTitle: 'Structure tree', showAll: 'Show all', hideAll: 'Hide all',
-    partPrefix: 'Part', noName: 'Unnamed',
-    clearMeasure: 'Clear measurements', clearPaint: 'Clear colors',
-    sectionAxis: 'Section axis', sectionPos: 'Section position', sectionOff: 'Disable section',
+    partPrefix: 'Part', noName: 'Unnamed', clearPaint: 'Clear colors',
     explodeAmount: 'Explode amount', explodeOff: 'Disable explode',
     propsTitle: 'Model properties', propsFile: 'File', propsFormat: 'Source format', propsParts: 'Parts',
     propsTriangles: 'Triangles', propsVertices: 'Vertices', propsDims: 'Bounding box', propsMesh: 'Canvas mesh',
-    propsMeshValue: 'OSBPART1 linked assembly mesh (per-part selectable)', propsMode: 'Split mode', modeStructure: 'STEP structure tree',
-    modeComponents: 'Mesh connected components',
+    propsMeshValue: 'OSBPART1 linked assembly mesh (per-part selectable)', propsMode: 'Split mode',
+    modeStructure: 'STEP structure tree', modeComponents: 'Mesh connected components',
     infoTitle: 'Basic info', infoDims: 'Bounding box', infoVolume: 'Total volume', infoArea: 'Total area',
-    infoWeight: 'Estimated mass', infoMaterial: 'Material preset', infoParts: 'Parts', infoVolumeNote: 'Volume sums per-part B-Rep / triangle statistics',
+    infoWeight: 'Estimated mass', infoMaterial: 'Material preset', infoParts: 'Parts',
+    infoVolumeNote: 'Volume sums per-part B-Rep / triangle statistics',
     helpTitle: 'Help',
     helpLines: [
       'Left-drag to rotate, right-drag to pan, wheel to zoom; click a part to select it.',
@@ -240,72 +154,16 @@ const STR = {
       'Drag: hold the selected part and move the mouse (visual only; downloaded files are unchanged).',
       'Settings: background, model color, unit, decimals, origin mode, zoom anchor, material preset and more.',
     ],
-    livePosTitle: 'Position',
   },
 } as const;
 
+/** 合并共享文案与本页专属文案，得到完整的多语言字典。 */
+const STR = {
+  zh: { ...SHARED_STR.zh, ...ASM_STR.zh },
+  en: { ...SHARED_STR.en, ...ASM_STR.en },
+} as const;
+
 type StrKey = keyof typeof STR.zh;
-
-/* ------------------------------------------------------------------ *
- *  纯工具函数
- * ------------------------------------------------------------------ */
-
-function cloneSettings(s: ViewerSettings): ViewerSettings {
-  return { ...s };
-}
-
-/** 从 localStorage 读取设置并与默认值合并（字段类型不合法时回退默认值）。 */
-function loadSettings(): ViewerSettings {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return cloneSettings(DEFAULT_SETTINGS);
-    const parsed = JSON.parse(raw) as Partial<ViewerSettings>;
-    const merged = { ...DEFAULT_SETTINGS, ...parsed };
-    if (merged.language !== 'zh' && merged.language !== 'en') merged.language = 'zh';
-    if (!['mm', 'm', 'inch'].includes(merged.unit)) merged.unit = 'mm';
-    if (![1, 2, 3].includes(merged.decimals)) merged.decimals = 2;
-    if (!['bbox', 'model', 'world'].includes(merged.originMode)) merged.originMode = 'bbox';
-    if (!['scene', 'mouse'].includes(merged.zoomCenter)) merged.zoomCenter = 'scene';
-    if (!['standard', 'compact'].includes(merged.menuMode)) merged.menuMode = 'standard';
-    if (!['d', 'r', 'D'].includes(merged.circleDisplay)) merged.circleDisplay = 'd';
-    if (!['obb', 'aabb'].includes(merged.bboxType)) merged.bboxType = 'aabb';
-    if (!EFFECT_OPTIONS.some((e) => e.key === merged.effect)) merged.effect = 'standard';
-    if (!MATERIALS.some((m) => m.key === merged.materialKey)) merged.materialKey = 'aluminum';
-    return merged;
-  } catch {
-    return cloneSettings(DEFAULT_SETTINGS);
-  }
-}
-
-function unitFactor(unit: UnitKey): number {
-  if (unit === 'm') return 0.001;
-  if (unit === 'inch') return 1 / 25.4;
-  return 1;
-}
-
-function unitLabel(unit: UnitKey): string {
-  return unit === 'm' ? 'm' : unit === 'inch' ? 'in' : 'mm';
-}
-
-/** 把模型坐标（mm）格式化为当前单位与小数位。 */
-function formatLen(mm: number, settings: ViewerSettings): string {
-  return (mm * unitFactor(settings.unit)).toFixed(settings.decimals);
-}
-
-/** 体积（mm³）格式化：按当前单位显示 mm³ / cm³ / in³，保留 2 位。 */
-function formatVolume(mm3: number, unit: UnitKey): string {
-  if (unit === 'inch') return `${(mm3 / 25.4 ** 3).toFixed(2)} in³`;
-  if (unit === 'm') return `${(mm3 / 1e9).toFixed(4)} m³`;
-  return mm3 >= 1000 ? `${(mm3 / 1000).toFixed(2)} cm³` : `${mm3.toFixed(2)} mm³`;
-}
-
-/** 质量（mm³ × 密度 g/cm³）：自动 g / kg。 */
-function formatMass(mm3: number, density: number): string {
-  const grams = (mm3 / 1000) * density;
-  if (!Number.isFinite(grams) || grams <= 0) return '—';
-  if (grams >= 1000) return `${(grams / 1000).toFixed(2)} kg`;
-  return `${grams.toFixed(grams >= 10 ? 1 : 2)} g`;
-}
 
 /* ------------------------------------------------------------------ *
  *  Three.js 场景控制器
@@ -392,66 +250,6 @@ interface AssemblyController {
 const ACCENT = 0x2f6bf0;
 const ORANGE = 0xf97316;
 
-/** 生成带文字的 Sprite 标签（测量距离等），会随相机缩放保持屏幕可读尺寸。 */
-function makeLabelSprite(text: string, worldHeight: number): THREE.Sprite {
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  const font = '600 44px -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
-  if (!ctx) {
-    const mat = new THREE.SpriteMaterial({ color: 0xffffff });
-    return new THREE.Sprite(mat);
-  }
-  ctx.font = font;
-  const textWidth = Math.ceil(ctx.measureText(text).width);
-  const padX = 24;
-  const height = 76;
-  canvas.width = textWidth + padX * 2;
-  canvas.height = height;
-  ctx.font = font;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  // 圆角深色底 + 白字，与 Apple 风格界面一致。
-  const r = 20;
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.beginPath();
-  ctx.moveTo(r, 0);
-  ctx.arcTo(w, 0, w, h, r);
-  ctx.arcTo(w, h, 0, h, r);
-  ctx.arcTo(0, h, 0, 0, r);
-  ctx.arcTo(0, 0, w, 0, r);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
-  ctx.fill();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText(text, w / 2, h / 2 + 2);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.minFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
-  const sprite = new THREE.Sprite(material);
-  sprite.scale.set(worldHeight * (w / h), worldHeight, 1);
-  sprite.renderOrder = 999;
-  return sprite;
-}
-
-/** 释放一个 Object3D 子树里的几何体 / 材质 / 贴图。 */
-function disposeObject(root: THREE.Object3D): void {
-  root.traverse((node) => {
-    const anyNode = node as THREE.Mesh;
-    if (anyNode.geometry) anyNode.geometry.dispose();
-    const mat = anyNode.material as THREE.Material | THREE.Material[] | undefined;
-    if (Array.isArray(mat)) mat.forEach((m) => disposeMaterial(m));
-    else if (mat) disposeMaterial(mat);
-  });
-}
-
-function disposeMaterial(mat: THREE.Material): void {
-  const anyMat = mat as THREE.MeshStandardMaterial & { map?: THREE.Texture | null };
-  if (anyMat.map) anyMat.map.dispose();
-  mat.dispose();
-}
 
 /** 创建装配体场景控制器并返回句柄。 */
 function createAssemblyScene(
@@ -1279,7 +1077,7 @@ export default function AssemblyViewer({
   const onUnavailableRef = useRef(onUnavailable);
   onUnavailableRef.current = onUnavailable;
 
-  const [settings, setSettings] = useState<ViewerSettings>(() => loadSettings());
+  const [settings, setSettings] = useViewerSettings(ASSEMBLY_SETTINGS_STORAGE_KEY);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -1331,15 +1129,6 @@ export default function AssemblyViewer({
     setNotice(message);
     window.setTimeout(() => setNotice((cur) => (cur === message ? '' : cur)), 2200);
   }, []);
-
-  // 持久化设置。
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
-    } catch {
-      /* localStorage 不可用（隐私模式）时忽略，设置仅在本次会话生效 */
-    }
-  }, [settings]);
 
   // 供场景加载回调读取的最新值（画布选中 / 上色颜色）。
   const selectedPartIdRef = useRef<string | null>(selectedPartId);
@@ -1602,16 +1391,8 @@ export default function AssemblyViewer({
     setSettings((prev) => ({ ...prev, [key]: value }));
   };
 
-  /* ---------- 工具栏定义 ---------- */
-  interface ToolDef {
-    key: string;
-    icon: typeof Home;
-    label: string;
-    active?: boolean;
-    compactHidden?: boolean;
-    onClick: () => void;
-  }
-  const tools: ToolDef[] = [
+  /* ---------- 工具栏定义（菜单精简规则由 ViewerToolbar 内部处理） ---------- */
+  const tools: ViewerTool[] = [
     { key: 'home', icon: Home, label: t('home'), onClick: () => { controllerRef.current?.home(); } },
     { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, onClick: () => setAutoRotate((v) => !v) },
     {
@@ -1635,7 +1416,6 @@ export default function AssemblyViewer({
     { key: 'shot', icon: Camera, label: t('shot'), onClick: takeScreenshot },
     { key: 'fullscreen', icon: fullscreen ? Minimize2 : Maximize2, label: fullscreen ? t('exitFullscreen') : t('fullscreen'), onClick: toggleFullscreen },
   ];
-  const visibleTools = settings.menuMode === 'compact' ? tools.filter((tool) => !tool.compactHidden) : tools;
 
   const hint = measureOn ? t('hintMeasure')
     : areaZoomOn ? t('hintAreaZoom')
@@ -1684,45 +1464,15 @@ export default function AssemblyViewer({
 
       {/* 顶部工具栏 */}
       {phase === 'ready' ? (
-        <div className={`av-toolbar-wrap ${collapsed ? 'is-collapsed' : ''}`}>
-          {collapsed ? (
-            <button type="button" className="av-toolbar-expand" onClick={() => setCollapsed(false)}>
-              <ChevronDown size={15} /> {t('expand')}
-            </button>
-          ) : (
-            <div className="av-toolbar">
-              <div className="av-toolbar-row">
-                {visibleTools.map((tool) => {
-                  const Icon = tool.icon;
-                  return (
-                    <button
-                      key={tool.key}
-                      type="button"
-                      className={`av-tool ${tool.active ? 'is-active' : ''}`}
-                      onClick={tool.onClick}
-                      title={tool.label}
-                    >
-                      <Icon size={18} strokeWidth={1.8} />
-                      <span>{tool.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="av-toolbar-row av-toolbar-row--secondary">
-                <button
-                  type="button"
-                  className={`av-tool av-tool--plain ${settingsOpen ? 'is-active' : ''}`}
-                  onClick={() => { setSettingsOpen((v) => !v); setEffectOpen(false); }}
-                >
-                  <Settings size={15} strokeWidth={1.8} /><span>{t('settings')}</span>
-                </button>
-                <button type="button" className="av-tool av-tool--plain" onClick={() => setCollapsed(true)}>
-                  <ChevronUp size={15} strokeWidth={1.8} /><span>{t('collapse')}</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
+        <ViewerToolbar
+          tools={tools}
+          menuMode={settings.menuMode}
+          collapsed={collapsed}
+          onCollapsedChange={setCollapsed}
+          settingsOpen={settingsOpen}
+          onToggleSettings={() => { setSettingsOpen((v) => !v); setEffectOpen(false); }}
+          t={t}
+        />
       ) : null}
 
       {/* 工具参数面板：剖切 / 爆炸 */}
@@ -1853,134 +1603,17 @@ export default function AssemblyViewer({
         </aside>
       ) : null}
 
-      {/* 设置面板 */}
+      {/* 设置面板（共享组件：字段与参考截图一致，存储键沿用装配体页） */}
       {settingsOpen ? (
-        <div className="av-settings" role="dialog" aria-label={t('settingsTitle')}>
-          <div className="av-panel-head">
-            <strong>{t('settingsTitle')}</strong>
-            <button type="button" className="av-icon-btn" onClick={() => setSettingsOpen(false)} aria-label={t('close')}><X size={15} /></button>
-          </div>
-          <div className="av-settings-body">
-            <div className="av-settings-reset-row">
-              <button type="button" className="av-link-btn" onClick={resetSettings}>
-                <RotateCcw size={13} /> {t('restoreDefaults')}
-              </button>
-            </div>
-
-            <h4>{t('basic')}</h4>
-            <div className="av-field">
-              <label>{t('bgColor')}</label>
-              <div className="av-bg-colors">
-                {BACKGROUND_SWATCHES.map((color) => (
-                  <button
-                    key={color}
-                    type="button"
-                    className={`av-bg-swatch ${settings.background.toLowerCase() === color.toLowerCase() ? 'is-active' : ''}`}
-                    style={{ background: color }}
-                    onClick={() => updateSetting('background', color)}
-                    aria-label={color}
-                  />
-                ))}
-                <input
-                  type="color"
-                  className="av-color-input"
-                  value={settings.background}
-                  onChange={(ev) => updateSetting('background', ev.target.value)}
-                  aria-label={t('bgColor')}
-                />
-              </div>
-            </div>
-            <div className="av-field">
-              <label>{t('modelColor')}</label>
-              <div className="av-model-color">
-                <input
-                  type="color"
-                  className="av-color-input"
-                  value={settings.modelColor}
-                  onChange={(ev) => updateSetting('modelColor', ev.target.value)}
-                  aria-label={t('modelColor')}
-                />
-                <span>{settings.modelColor}</span>
-              </div>
-            </div>
-            <div className="av-field">
-              <label>{t('language')}</label>
-              <select value={settings.language} onChange={(ev) => updateSetting('language', ev.target.value as Lang)}>
-                <option value="zh">{t('langZh')}</option>
-                <option value="en">{t('langEn')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('unit')}</label>
-              <select value={settings.unit} onChange={(ev) => updateSetting('unit', ev.target.value as UnitKey)}>
-                <option value="mm">{t('unitMM')}</option>
-                <option value="m">{t('unitM')}</option>
-                <option value="inch">{t('unitInch')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('decimals')}</label>
-              <select value={settings.decimals} onChange={(ev) => updateSetting('decimals', Number(ev.target.value) as 1 | 2 | 3)}>
-                <option value={1}>{t('decimals1')}</option>
-                <option value={2}>{t('decimals2')}</option>
-                <option value={3}>{t('decimals3')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('originMode')}</label>
-              <select value={settings.originMode} onChange={(ev) => updateSetting('originMode', ev.target.value as OriginMode)}>
-                <option value="bbox">{t('originBbox')}</option>
-                <option value="model">{t('originModel')}</option>
-                <option value="world">{t('originWorld')}</option>
-              </select>
-            </div>
-
-            <h4>{t('advanced')}</h4>
-            <div className="av-field">
-              <label>{t('zoomCenter')}</label>
-              <select value={settings.zoomCenter} onChange={(ev) => updateSetting('zoomCenter', ev.target.value as ZoomCenter)}>
-                <option value="scene">{t('zoomScene')}</option>
-                <option value="mouse">{t('zoomMouse')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('menuMode')}</label>
-              <select value={settings.menuMode} onChange={(ev) => updateSetting('menuMode', ev.target.value as MenuMode)}>
-                <option value="standard">{t('menuStandard')}</option>
-                <option value="compact">{t('menuCompact')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('circleDisplay')}</label>
-              <select value={settings.circleDisplay} onChange={(ev) => updateSetting('circleDisplay', ev.target.value as CircleDisplay)}>
-                <option value="d">{t('circleD')}</option>
-                <option value="r">{t('circleR')}</option>
-                <option value="D">{t('circleDia')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('bboxDefault')}</label>
-              <select value={settings.bboxType} onChange={(ev) => updateSetting('bboxType', ev.target.value as BBoxType)}>
-                <option value="obb">{t('obb')}</option>
-                <option value="aabb">{t('aabb')}</option>
-              </select>
-            </div>
-            <div className="av-field">
-              <label>{t('material')}</label>
-              <select value={settings.materialKey} onChange={(ev) => updateSetting('materialKey', ev.target.value)}>
-                {MATERIALS.map((m) => (
-                  <option key={m.key} value={m.key}>{settings.language === 'en' ? m.en : m.zh}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="av-settings-foot">
-            <button type="button" className="av-link-btn" onClick={() => { setSettingsOpen(false); setModal('help'); }}>
-              <HelpCircle size={14} /> {t('help')}
-            </button>
-            <span>{t('version')} v{appVersion}</span>
-          </div>
-        </div>
+        <ViewerSettingsPanel
+          settings={settings}
+          onChange={updateSetting}
+          onReset={resetSettings}
+          onClose={() => setSettingsOpen(false)}
+          onHelp={() => { setSettingsOpen(false); setModal('help'); }}
+          appVersion={appVersion}
+          t={t}
+        />
       ) : null}
 
       {/* 底部提示条 */}
@@ -1995,48 +1628,44 @@ export default function AssemblyViewer({
 
       {/* 弹窗：模型属性 / 基本信息 / 帮助 */}
       {modal ? (
-        <div className="av-modal-mask" onClick={() => setModal(null)}>
-          <div className="av-modal" role="dialog" aria-label={modal === 'props' ? t('propsTitle') : modal === 'info' ? t('infoTitle') : t('helpTitle')} onClick={(ev) => ev.stopPropagation()}>
-            <div className="av-panel-head">
-              <strong>
-                {modal === 'props' ? t('propsTitle') : modal === 'info' ? t('infoTitle') : t('helpTitle')}
-              </strong>
-              <button type="button" className="av-icon-btn" onClick={() => setModal(null)} aria-label={t('close')}><X size={15} /></button>
-            </div>
-            {modal === 'props' ? (
+        <ViewerModal
+          title={modal === 'props' ? t('propsTitle') : modal === 'info' ? t('infoTitle') : t('helpTitle')}
+          closeLabel={t('close')}
+          onClose={() => setModal(null)}
+        >
+          {modal === 'props' ? (
+            <dl className="av-kv">
+              <dt>{t('propsFile')}</dt><dd>{sourceName}</dd>
+              <dt>{t('propsFormat')}</dt><dd>{formatLabel || '—'}</dd>
+              <dt>{t('propsMode')}</dt><dd>{splitModeLabel}</dd>
+              <dt>{t('propsParts')}</dt><dd>{stats?.partCount ?? parts.length}</dd>
+              <dt>{t('propsTriangles')}</dt><dd>{(stats?.triangles ?? 0).toLocaleString()}</dd>
+              <dt>{t('propsVertices')}</dt><dd>{(stats?.vertices ?? 0).toLocaleString()}</dd>
+              <dt>{t('propsDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
+              <dt>{t('propsMesh')}</dt><dd>{t('propsMeshValue')}</dd>
+            </dl>
+          ) : null}
+          {modal === 'info' ? (
+            <>
               <dl className="av-kv">
+                <dt>{t('infoDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
+                <dt>{t('infoParts')}</dt><dd>{stats?.partCount ?? parts.length}</dd>
+                <dt>{t('infoVolume')}</dt><dd>{totalVolume > 0 ? formatVolume(totalVolume, settings.unit) : '—'}</dd>
+                <dt>{t('infoArea')}</dt>
+                <dd>{totalArea > 0 ? `${(totalArea / (settings.unit === 'inch' ? 645.16 : settings.unit === 'm' ? 1e6 : 1)).toFixed(2)} ${settings.unit === 'inch' ? 'in²' : settings.unit === 'm' ? 'm²' : 'mm²'}` : '—'}</dd>
+                <dt>{t('infoMaterial')}</dt><dd>{settings.language === 'en' ? material.en : material.zh}</dd>
+                <dt>{t('infoWeight')}</dt><dd>{totalVolume > 0 ? formatMass(totalVolume, material.density) : '—'}</dd>
                 <dt>{t('propsFile')}</dt><dd>{sourceName}</dd>
-                <dt>{t('propsFormat')}</dt><dd>{formatLabel || '—'}</dd>
-                <dt>{t('propsMode')}</dt><dd>{splitModeLabel}</dd>
-                <dt>{t('propsParts')}</dt><dd>{stats?.partCount ?? parts.length}</dd>
-                <dt>{t('propsTriangles')}</dt><dd>{(stats?.triangles ?? 0).toLocaleString()}</dd>
-                <dt>{t('propsVertices')}</dt><dd>{(stats?.vertices ?? 0).toLocaleString()}</dd>
-                <dt>{t('propsDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
-                <dt>{t('propsMesh')}</dt><dd>{t('propsMeshValue')}</dd>
               </dl>
-            ) : null}
-            {modal === 'info' ? (
-              <>
-                <dl className="av-kv">
-                  <dt>{t('infoDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
-                  <dt>{t('infoParts')}</dt><dd>{stats?.partCount ?? parts.length}</dd>
-                  <dt>{t('infoVolume')}</dt><dd>{totalVolume > 0 ? formatVolume(totalVolume, settings.unit) : '—'}</dd>
-                  <dt>{t('infoArea')}</dt>
-                  <dd>{totalArea > 0 ? `${(totalArea / (settings.unit === 'inch' ? 645.16 : settings.unit === 'm' ? 1e6 : 1)).toFixed(2)} ${settings.unit === 'inch' ? 'in²' : settings.unit === 'm' ? 'm²' : 'mm²'}` : '—'}</dd>
-                  <dt>{t('infoMaterial')}</dt><dd>{settings.language === 'en' ? material.en : material.zh}</dd>
-                  <dt>{t('infoWeight')}</dt><dd>{totalVolume > 0 ? formatMass(totalVolume, material.density) : '—'}</dd>
-                  <dt>{t('propsFile')}</dt><dd>{sourceName}</dd>
-                </dl>
-                <p className="av-modal-note">{t('infoVolumeNote')}{totalVolume > 0 ? '' : `（${settings.language === 'en' ? 'no volume data' : '当前没有体积数据'}）`}</p>
-              </>
-            ) : null}
-            {modal === 'help' ? (
-              <ul className="av-help-list">
-                {STR[settings.language].helpLines.map((line) => <li key={line}>{line}</li>)}
-              </ul>
-            ) : null}
-          </div>
-        </div>
+              <p className="av-modal-note">{t('infoVolumeNote')}{totalVolume > 0 ? '' : `（${settings.language === 'en' ? 'no volume data' : '当前没有体积数据'}）`}</p>
+            </>
+          ) : null}
+          {modal === 'help' ? (
+            <ul className="av-help-list">
+              {STR[settings.language].helpLines.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          ) : null}
+        </ViewerModal>
       ) : null}
 
       {/* 底部工具状态角标：仅在隐藏了部分零件时提示 */}

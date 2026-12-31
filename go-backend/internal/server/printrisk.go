@@ -196,9 +196,11 @@ func clonePrintRiskJobLocked(job *PrintRiskJob) *PrintRiskJob {
 	}
 	if job.Result != nil {
 		r := *job.Result
-		r.Bins = append([]engine.PrintRiskBin(nil), job.Result.Bins...)
-		r.Regions = append([]engine.PrintRiskRegion(nil), job.Result.Regions...)
-		r.Warnings = append([]string(nil), job.Result.Warnings...)
+		// 用非 nil 的空切片承接拷贝：append([]T(nil), 空...) 会得到 nil，
+		// 序列化后变成 JSON null，而前端按数组渲染（regions.length）会直接报错。
+		r.Bins = append([]engine.PrintRiskBin{}, job.Result.Bins...)
+		r.Regions = append([]engine.PrintRiskRegion{}, job.Result.Regions...)
+		r.Warnings = append([]string{}, job.Result.Warnings...)
 		cp.Result = &r
 	}
 	return &cp

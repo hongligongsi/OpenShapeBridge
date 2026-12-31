@@ -8,7 +8,6 @@ import {
   FileText,
   Info,
   Layers3,
-  RotateCw,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -21,7 +20,6 @@ import {
   cancelPrintRiskJob,
   createPrintRiskJob,
   fetchPreview,
-  fetchPrintRiskMesh,
   fetchRawFile,
   getPrintRiskJob,
   listPrintRiskJobs,
@@ -34,6 +32,8 @@ import type { FileRecord, PrintRiskJob, PrintRiskListItem, PrintRiskThinWallSett
 import type { ViewerSource, ViewerStats } from '../components/ViewerStage';
 
 const ViewerStage = lazy(() => import('../components/ViewerStage').then((m) => ({ default: m.ViewerStage })));
+// 分析完成后的风险画布：自带完整工具栏、设置面板与色标图示（与装配体拆分页同一套外壳）。
+const PrintRiskViewer = lazy(() => import('../components/PrintRiskViewer'));
 
 const RISK_EXTS = ['stp', 'step', 'stl', '3mf', 'obj'];
 const DEFAULT_MAX_MB = 100;
@@ -84,6 +84,7 @@ export default function PrintRisk() {
   const { caps, notify } = useApp();
   const maxMB = caps?.printRisk?.maxFileMB ?? DEFAULT_MAX_MB;
   const maxBytes = caps?.printRisk?.maxFileBytes ?? DEFAULT_MAX_MB * 1024 * 1024;
+  const appVersion = caps?.app?.version ?? '';
 
   const [dragActive, setDragActive] = useState(false);
   const dragDepth = useRef(0);
@@ -94,15 +95,9 @@ export default function PrintRisk() {
   const [job, setJob] = useState<PrintRiskJob | null>(null);
   const [error, setError] = useState<{ message: string; hint: string } | null>(null);
 
+  // 分析进行中先用通用 ViewerStage 预览原始模型；完成后改用 PrintRiskViewer 渲染风险着色网格。
   const [source, setSource] = useState<ViewerSource | null>(null);
-  const [meshLoading, setMeshLoading] = useState(false);
-  const [meshError, setMeshError] = useState('');
-
   const [recent, setRecent] = useState<PrintRiskListItem[]>([]);
-
-  const [wireframe, setWireframe] = useState(false);
-  const [autoRotate, setAutoRotate] = useState(true);
-  const [fitSignal, setFitSignal] = useState(0);
   const [stats, setStats] = useState<ViewerStats | null>(null);
 
   // 「薄壁区间设置」弹窗：保存后由服务端基于分析快照重算 pcs，并同步到结果卡片与 HTML 报告。
@@ -111,7 +106,6 @@ export default function PrintRisk() {
   const [savingThinSettings, setSavingThinSettings] = useState(false);
 
   const runSeq = useRef(0);
-  const meshLoadedJob = useRef('');
 
   const refreshRecent = async () => {
     try {
@@ -137,10 +131,7 @@ export default function PrintRisk() {
     setJob(null);
     setError(null);
     setSource(null);
-    setMeshLoading(false);
-    setMeshError('');
     setStats(null);
-    meshLoadedJob.current = '';
     window.history.replaceState(null, '', window.location.pathname);
   };
 
@@ -148,10 +139,8 @@ export default function PrintRisk() {
   const openJob = async (id: string, silent = false) => {
     const seq = ++runSeq.current;
     setError(null);
-    setMeshError('');
     setSource(null);
     setStats(null);
-    meshLoadedJob.current = '';
     try {
       const res = await getPrintRiskJob(id);
       if (runSeq.current !== seq) return;
@@ -174,10 +163,7 @@ export default function PrintRisk() {
     setFileName(file.name);
     setUploadPct(0);
     setSource(null);
-    setMeshLoading(false);
-    setMeshError('');
     setStats(null);
-    meshLoadedJob.current = '';
     window.history.replaceState(null, '', window.location.pathname);
 
     const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
@@ -263,36 +249,11 @@ export default function PrintRisk() {
     return () => { cancelled = true; clearInterval(timer); };
   }, [job?.id, job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 分析完成后加载风险着色网格，并刷新最近记录。
+  // 分析完成后刷新最近记录；风险着色网格由 PrintRiskViewer 自行加载（加载失败在画布内提示）。
   useEffect(() => {
     if (!job || job.status !== 'done') return;
     void refreshRecent();
-    if (meshLoadedJob.current === job.id) return;
-    meshLoadedJob.current = job.id;
-    let cancelled = false;
-    setMeshLoading(true);
-    setMeshError('');
-    fetchPrintRiskMesh(job.id)
-      .then((buffer) => {
-        if (cancelled) return;
-        setSource({
-          name: job.sourceName, formatKey: 'STL', sourceKind: 'risk-mesh',
-          data: buffer, hintTriangles: job.result?.summary.faces,
-        });
-        setFitSignal((v) => v + 1);
-      })
-      .catch((meshErr) => {
-        if (cancelled) return;
-        meshLoadedJob.current = '';
-        setMeshError(toPublicError(meshErr, '风险着色网格加载失败').message);
-      })
-      .finally(() => {
-        if (!cancelled) setMeshLoading(false);
-      });
-    return () => { cancelled = true; };
   }, [job]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 如果直接打开已完成的记录（刷新恢复），上面的 effect 会加载网格；无需额外处理。
 
   const onPickFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files || []);
@@ -337,6 +298,8 @@ export default function PrintRisk() {
   const result = job?.status === 'done' ? job.result : undefined;
   const sum = result?.summary;
   const thin = result?.thinWall;
+  // 服务端在「没有薄壁区域」时会把空切片序列化为 null，这里统一兜底成空数组，避免渲染崩溃。
+  const regions = result?.regions ?? [];
 
   /** 打开「薄壁区间设置」弹窗，用当前结果中的设置作为初值。 */
   const openThinSettings = () => {
@@ -490,49 +453,49 @@ export default function PrintRisk() {
                 <strong>{job.sourceName}</strong>
                 {stats?.triangles ? <span className="measure-chip">{stats.triangles.toLocaleString()} 三角面</span> : null}
                 {stats?.dims ? <span className="measure-chip">{stats.dims.map((v) => v.toFixed(1)).join(' × ')}</span> : null}
-              </div>
-              <div className="split-canvas-actions">
-                <button type="button" className={`button button--ghost button--sm ${wireframe ? 'is-toggled' : ''}`} onClick={() => setWireframe((v) => !v)} disabled={!source}>线框</button>
-                <button type="button" className={`button button--ghost button--sm ${autoRotate ? 'is-toggled' : ''}`} onClick={() => setAutoRotate((v) => !v)} disabled={!source}><RotateCw size={14} /> 自动旋转</button>
-                <button type="button" className="button button--ghost button--sm" onClick={() => setFitSignal((v) => v + 1)} disabled={!source}>适配视图</button>
+                {/* 完成后的风险画布自带完整工具栏（旋转 / 测量 / 剖切 / 截图…），这里只保留模型信息与模式标识。 */}
+                {result ? <span className="measure-chip measure-chip--accent">风险着色</span> : null}
               </div>
             </div>
-            <div className="split-canvas-body">
-              {source ? (
+            <div className="split-canvas-body split-canvas-body--assembly">
+              {result ? (
+                // 分析完成：交给风险画布解析 OSBRISK1 网格并渲染三档着色（自带工具栏 / 设置 / 色标图示）。
+                <Suspense fallback={<div className="split-canvas-empty"><div className="spinner" /><span>正在加载打印风险画布…</span></div>}>
+                  <PrintRiskViewer
+                    jobId={job.id}
+                    sourceName={job.sourceName}
+                    formatLabel={job.formatLabel}
+                    appVersion={appVersion}
+                    result={result}
+                    onStats={(s) => setStats({ mode: '3d', triangles: s.triangles, vertices: s.vertices, dims: s.dims })}
+                  />
+                </Suspense>
+              ) : source ? (
+                // 分析进行中：先预览原始模型，完成后自动切换到风险着色网格。
                 <Suspense fallback={<div className="split-canvas-empty">正在加载三维预览组件…</div>}>
                   <ViewerStage
-                    source={source} mode="3d" wireframe={wireframe}
-                    autoRotate={autoRotate} fitSignal={fitSignal} onStats={setStats}
+                    source={source} mode="3d" wireframe={false}
+                    autoRotate={false} fitSignal={0} onStats={setStats}
                   />
                 </Suspense>
               ) : (
                 <div className="split-canvas-empty">
-                  {meshError ? (
+                  {job.status === 'error' ? (
                     <>
                       <AlertTriangle size={22} />
-                      <strong>风险着色预览加载失败</strong>
-                      <span>{meshError}</span>
+                      <strong>分析未完成</strong>
+                      <span>分析失败后没有可查看的风险色谱。</span>
                     </>
-                  ) : meshLoading ? (
+                  ) : job.status === 'cancelled' ? (
+                    <span>分析已取消，没有生成结果与报告。</span>
+                  ) : (
                     <>
                       <div className="spinner" />
-                      <span>正在加载风险着色网格…</span>
+                      <span>分析进行中，完成后将在此显示风险色谱</span>
                     </>
-                  ) : (
-                    <span>分析进行中，完成后将在此显示风险色谱</span>
                   )}
                 </div>
               )}
-              {source && result ? (
-                <div className="pr-legend-overlay">
-                  <span><i className="pr-dot pr-dot--low" />低风险 ≥ {thresholds.mediumMM.toFixed(1)} mm</span>
-                  <span><i className="pr-dot pr-dot--medium" />中风险 {thresholds.highMM.toFixed(1)}–{thresholds.mediumMM.toFixed(1)} mm</span>
-                  <span><i className="pr-dot pr-dot--high" />高风险 &lt; {thresholds.highMM.toFixed(1)} mm</span>
-                </div>
-              ) : null}
-              {source && meshLoading ? (
-                <div className="split-canvas-loading"><div className="spinner" /><span>正在加载风险着色网格…</span></div>
-              ) : null}
               {job.status === 'queued' || job.status === 'analyzing' ? (
                 <div className="split-canvas-overlay">
                   <div className="split-overlay-card">
@@ -603,7 +566,7 @@ export default function PrintRisk() {
                             <i className="pr-thin-swatch" style={{ background: band.color }} />
                             {band.label}
                           </span>
-                          <strong>{thin.bandCounts[band.key] ?? 0} pcs</strong>
+                          <strong>{thin.bandCounts?.[band.key] ?? 0} pcs</strong>
                         </div>
                       ))}
                     </div>
@@ -684,16 +647,16 @@ export default function PrintRisk() {
                 <div className="split-parts-card">
                   <div className="split-parts-head">
                     <strong>薄壁区域明细</strong>
-                    <span>{sum.thinWallCount > 0 ? `共 ${sum.thinWallCount} 处${sum.thinWallCount > result.regions.length ? `，列出前 ${result.regions.length} 处` : ''}` : '未检测到薄壁'}</span>
+                    <span>{sum.thinWallCount > 0 ? `共 ${sum.thinWallCount} 处${sum.thinWallCount > regions.length ? `，列出前 ${regions.length} 处` : ''}` : '未检测到薄壁'}</span>
                   </div>
-                  {result.regions.length === 0 ? (
+                  {regions.length === 0 ? (
                     <div className="pr-clear">
                       <CheckCircle2 size={18} />
                       <span>未检测到薄壁区域：所有已测厚面片的壁厚均不低于 {thresholds.mediumMM.toFixed(1)} mm。</span>
                     </div>
                   ) : (
                     <div className="pr-regions">
-                      {result.regions.map((region) => (
+                      {regions.map((region) => (
                         <div className="pr-region" key={region.id}>
                           <div className="pr-region-head">
                             <span className="pr-region-id">#{region.id}</span>

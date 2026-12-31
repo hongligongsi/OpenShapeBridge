@@ -4,6 +4,7 @@ package server
 // 上传 OBJ → 创建分析 → 轮询完成 → 获取风险着色网格 / 最近记录 / 一键生成 HTML 报告；以及不支持格式的拒绝。
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"openshapebridge/internal/engine"
 )
 
 func waitPrintRiskJob(t *testing.T, id string) map[string]any {
@@ -196,5 +199,21 @@ func TestPrintRiskRejectsUnsupportedFormat(t *testing.T) {
 	}
 	if body["code"] != "E_PRINT_RISK_UNSUPPORTED" {
 		t.Errorf("期望 E_PRINT_RISK_UNSUPPORTED，实际 %v", body["code"])
+	}
+}
+
+// 没有薄壁区域时，拷贝出去的任务结果必须仍把 regions / bins 序列化为 []，
+// 否则前端按数组渲染（result.regions.length）会在结果页崩溃。
+func TestClonePrintRiskJobKeepsEmptySlicesAsJSONArray(t *testing.T) {
+	job := &PrintRiskJob{ID: "pr-empty", Result: &engine.PrintRiskResult{}}
+	cloned := clonePrintRiskJobLocked(job)
+	raw, err := json.Marshal(cloned.Result)
+	if err != nil {
+		t.Fatalf("序列化结果失败: %v", err)
+	}
+	for _, field := range []string{`"regions":[]`, `"bins":[]`} {
+		if !strings.Contains(string(raw), field) {
+			t.Errorf("空列表应序列化为 %s，实际 %s", field, raw)
+		}
 	}
 }
