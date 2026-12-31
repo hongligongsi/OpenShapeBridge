@@ -71,6 +71,7 @@ import { ViewerToolbar } from './viewer/ViewerToolbar';
 import type { ViewerTool } from './viewer/ViewerToolbar';
 import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
 import { ViewerModal } from './viewer/ViewerModal';
+import { ViewerPropsDialog } from './viewer/ViewerPropsDialog';
 
 /* ------------------------------------------------------------------ *
  *  组件对外类型
@@ -116,10 +117,8 @@ const ASM_STR = {
     treeTitle: '结构树', showAll: '全部显示', hideAll: '全部隐藏',
     partPrefix: '零件', noName: '未命名', clearPaint: '清除上色',
     explodeAmount: '爆炸强度', explodeOff: '收起爆炸',
-    propsTitle: '模型属性', propsFile: '文件名称', propsFormat: '源格式', propsParts: '零件数量',
-    propsTriangles: '三角面总数', propsVertices: '顶点总数', propsDims: '包围盒尺寸', propsMesh: '画布网格',
-    propsMeshValue: 'OSBPART1 整体联动网格（每件独立可选）', propsMode: '拆分方式', modeStructure: 'STEP 结构树',
-    modeComponents: '网格连通分量',
+    propsTitle: '模型属性', propsFile: '文件名称',
+    modeStructure: 'STEP 结构树', modeComponents: '网格连通分量',
     infoTitle: '基本信息', infoDims: '包围盒尺寸', infoVolume: '总体积', infoArea: '总表面积',
     infoWeight: '估算质量', infoMaterial: '预设材料', infoParts: '零件数量',
     infoVolumeNote: '体积由各零件 B-Rep / 三角面统计累加',
@@ -147,9 +146,7 @@ const ASM_STR = {
     treeTitle: 'Structure tree', showAll: 'Show all', hideAll: 'Hide all',
     partPrefix: 'Part', noName: 'Unnamed', clearPaint: 'Clear colors',
     explodeAmount: 'Explode amount', explodeOff: 'Disable explode',
-    propsTitle: 'Model properties', propsFile: 'File', propsFormat: 'Source format', propsParts: 'Parts',
-    propsTriangles: 'Triangles', propsVertices: 'Vertices', propsDims: 'Bounding box', propsMesh: 'Canvas mesh',
-    propsMeshValue: 'OSBPART1 linked assembly mesh (per-part selectable)', propsMode: 'Split mode',
+    propsTitle: 'Model properties', propsFile: 'File',
     modeStructure: 'STEP structure tree', modeComponents: 'Mesh connected components',
     infoTitle: 'Basic info', infoDims: 'Bounding box', infoVolume: 'Total volume', infoArea: 'Total area',
     infoWeight: 'Estimated mass', infoMaterial: 'Material preset', infoParts: 'Parts',
@@ -1793,16 +1790,21 @@ export default function AssemblyViewer({
           onClose={() => setModal(null)}
         >
           {modal === 'props' ? (
-            <dl className="av-kv">
-              <dt>{t('propsFile')}</dt><dd>{sourceName}</dd>
-              <dt>{t('propsFormat')}</dt><dd>{formatLabel || '—'}</dd>
-              <dt>{t('propsMode')}</dt><dd>{splitModeLabel}</dd>
-              <dt>{t('propsParts')}</dt><dd>{stats?.partCount ?? parts.length}</dd>
-              <dt>{t('propsTriangles')}</dt><dd>{(stats?.triangles ?? 0).toLocaleString()}</dd>
-              <dt>{t('propsVertices')}</dt><dd>{(stats?.vertices ?? 0).toLocaleString()}</dd>
-              <dt>{t('propsDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
-              <dt>{t('propsMesh')}</dt><dd>{t('propsMeshValue')}</dd>
-            </dl>
+            <ViewerPropsDialog
+              settings={settings}
+              onChange={updateSetting}
+              stats={{
+                volumeMM3: totalVolume,
+                areaMM2: totalArea,
+                dims: stats?.dims,
+                // 装配体画布里每个零件就是一个可选实体；纯三角网格场景没有线条对象，线条数记 0。
+                solids: stats?.partCount ?? parts.length,
+                vertices: stats?.vertices ?? 0,
+                lines: 0,
+                triangles: stats?.triangles ?? 0,
+              }}
+              t={t}
+            />
           ) : null}
           {modal === 'info' ? (
             <>

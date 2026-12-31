@@ -65,6 +65,7 @@ import { ViewerToolbar } from './viewer/ViewerToolbar';
 import type { ViewerTool } from './viewer/ViewerToolbar';
 import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
 import { ViewerModal } from './viewer/ViewerModal';
+import { ViewerPropsDialog } from './viewer/ViewerPropsDialog';
 
 /* ------------------------------------------------------------------ *
  *  类型与常量
@@ -75,6 +76,8 @@ export type RiskBandKey = 'high' | 'medium' | 'low';
 export interface RiskViewerStats {
   triangles: number;
   vertices: number;
+  /** 模型总表面积（mm²），由风险着色网格逐面累加。 */
+  areaMM2: number;
   dims?: [number, number, number];
   /** 每档风险实际渲染的三角面数（用于结构树与提示条）。 */
   bandFaces: Record<RiskBandKey, number>;
@@ -111,10 +114,7 @@ const RISK_STR = {
     riskShowAllHint: '已恢复显示全部风险区域',
     loading: '正在加载风险着色网格…',
     errorTitle: '风险着色预览不可用',
-    propsTitle: '模型属性', propsFile: '文件名称', propsFormat: '源格式',
-    propsTriangles: '三角面总数', propsVertices: '顶点总数', propsDims: '包围盒尺寸',
-    propsMesh: '画布网格', propsMeshValue: 'OSBRISK1 风险着色网格（低 / 中 / 高三档着色）',
-    propsThreshold: '判定阈值', propsThin: '薄壁区域',
+    propsTitle: '模型属性', propsFile: '文件名称',
     infoTitle: '基本信息', infoDims: '包围盒尺寸', infoVolume: '模型体积',
     infoWeight: '估算质量', infoMaterial: '预设材料', infoTriangles: '三角面数',
     infoRiskFaces: '风险面片', infoThreshold: '风险阈值', infoThin: '薄壁区域',
@@ -138,10 +138,7 @@ const RISK_STR = {
     riskShowAllHint: 'All risk layers visible again',
     loading: 'Loading risk-colored mesh…',
     errorTitle: 'Risk preview unavailable',
-    propsTitle: 'Model properties', propsFile: 'File', propsFormat: 'Source format',
-    propsTriangles: 'Triangles', propsVertices: 'Vertices', propsDims: 'Bounding box',
-    propsMesh: 'Canvas mesh', propsMeshValue: 'OSBRISK1 risk-colored mesh (low / medium / high)',
-    propsThreshold: 'Thresholds', propsThin: 'Thin-wall regions',
+    propsTitle: 'Model properties', propsFile: 'File',
     infoTitle: 'Basic info', infoDims: 'Bounding box', infoVolume: 'Volume',
     infoWeight: 'Estimated mass', infoMaterial: 'Material preset', infoTriangles: 'Triangles',
     infoRiskFaces: 'Risk faces', infoThreshold: 'Thresholds', infoThin: 'Thin-wall regions',
@@ -201,6 +198,24 @@ function parseRiskMesh(buffer: ArrayBuffer): ParsedRiskMesh {
     levels: new Uint8Array(buffer, levelOffset, count),
     count,
   };
+}
+
+/** 计算三角网格总表面积（mm²）：逐面用两边叉积的一半累加。 */
+function meshAreaMM2(positions: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < positions.length; i += 9) {
+    const ax = positions[i + 3] - positions[i];
+    const ay = positions[i + 4] - positions[i + 1];
+    const az = positions[i + 5] - positions[i + 2];
+    const bx = positions[i + 6] - positions[i];
+    const by = positions[i + 7] - positions[i + 1];
+    const bz = positions[i + 8] - positions[i + 2];
+    const cx = ay * bz - az * by;
+    const cy = az * bx - ax * bz;
+    const cz = ax * by - ay * bx;
+    sum += Math.sqrt(cx * cx + cy * cy + cz * cz) * 0.5;
+  }
+  return sum;
 }
 
 /** 把网格按风险等级拆成三组顶点数组（每组只保留该档的三角面，供独立显隐）。 */
@@ -784,6 +799,7 @@ function createRiskScene(
     stats: {
       triangles: totalTriangles,
       vertices: totalTriangles * 3,
+      areaMM2: meshAreaMM2(mesh.positions),
       dims: [dimsVec.x, dimsVec.y, dimsVec.z],
       bandFaces,
     },
@@ -1413,16 +1429,22 @@ export default function PrintRiskViewer({
           onClose={() => setModal(null)}
         >
           {modal === 'props' ? (
-            <dl className="av-kv">
-              <dt>{t('propsFile')}</dt><dd>{sourceName}</dd>
-              <dt>{t('propsFormat')}</dt><dd>{formatLabel || result.sourceFormat || '—'}</dd>
-              <dt>{t('propsTriangles')}</dt><dd>{(stats?.triangles ?? sum.faces).toLocaleString()}</dd>
-              <dt>{t('propsVertices')}</dt><dd>{(stats?.vertices ?? sum.vertices).toLocaleString()}</dd>
-              <dt>{t('propsDims')}</dt><dd>{formatDims(stats?.dims)}</dd>
-              <dt>{t('propsMesh')}</dt><dd>{t('propsMeshValue')}</dd>
-              <dt>{t('propsThreshold')}</dt><dd>{thresholdText}</dd>
-              <dt>{t('propsThin')}</dt><dd>{thin ? `${thin.thinWallCount} pcs` : '—'}</dd>
-            </dl>
+            <ViewerPropsDialog
+              settings={settings}
+              onChange={updateSetting}
+              stats={{
+                volumeMM3,
+                areaMM2: stats?.areaMM2 ?? 0,
+                dims: stats?.dims ?? sum.sizeMM,
+                // 风险画布是一份整体网格（源文件不论含多少壳体都合并显示），实体数记 1；
+                // 纯三角网格场景没有线条对象，线条数记 0。
+                solids: 1,
+                vertices: stats?.vertices ?? sum.vertices,
+                lines: 0,
+                triangles: stats?.triangles ?? sum.faces,
+              }}
+              t={t}
+            />
           ) : null}
           {modal === 'info' ? (
             <>

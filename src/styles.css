@@ -2035,6 +2035,31 @@ svg { flex: none; }
 .av-kv dt { color: var(--muted); }
 .av-kv dd { color: var(--ink); margin: 0; word-break: break-word; }
 .av-modal-note { margin: 12px 18px 0; font-size: 11px; color: var(--muted); line-height: 1.55; }
+
+/* 模型属性弹窗：基础属性（可复制数值 + 预设材料下拉）与场景属性两组 */
+.av-props { padding: 2px 18px 0; }
+.av-props__section + .av-props__section { margin-top: 12px; }
+.av-props__title { margin: 0 0 4px; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.av-props__row {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) 22px; align-items: center;
+  gap: 8px; min-height: 28px;
+}
+.av-props__row--plain { grid-template-columns: 92px minmax(0, 1fr); }
+.av-props__row--material { grid-template-columns: 92px minmax(0, 1fr); align-items: center; }
+.av-props__label { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.av-props__val { font-size: 12.5px; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.av-props__help { display: inline-flex; align-items: center; color: var(--muted); cursor: help; }
+.av-props__select {
+  width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line-strong);
+  background: var(--surface); color: var(--ink); font-size: 12px; cursor: pointer; outline: none;
+}
+.av-props__select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 240, 0.14); }
+.av-copy-btn {
+  width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+}
+button.av-copy-btn:hover { background: rgba(15, 23, 42, 0.06); color: var(--ink); }
+.av-copy-btn.is-done { color: var(--accent); }
 .av-help-list { display: flex; flex-direction: column; gap: 6px; padding: 4px 18px 0; }
 .av-help-list li { position: relative; padding-left: 14px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
 .av-help-list li::before { content: '•'; position: absolute; left: 2px; color: var(--accent); }

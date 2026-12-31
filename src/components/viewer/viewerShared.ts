@@ -56,14 +56,24 @@ export interface MaterialPreset {
   density: number;
 }
 
+/**
+ * 预设材料（密度 g/cm³），用于按体积估算重量。
+ * 清单与模型属性弹窗的「预设材料」下拉一致，设置面板与弹窗共用同一份 materialKey。
+ */
 export const MATERIALS: MaterialPreset[] = [
-  { key: 'aluminum', zh: '铝合金（2.7 g/cm³）', en: 'Aluminum (2.7 g/cm³)', density: 2.7 },
-  { key: 'steel', zh: '不锈钢（7.85 g/cm³）', en: 'Stainless steel (7.85 g/cm³)', density: 7.85 },
-  { key: 'abs', zh: 'ABS 塑料（1.05 g/cm³）', en: 'ABS plastic (1.05 g/cm³)', density: 1.05 },
-  { key: 'titanium', zh: '钛合金（4.5 g/cm³）', en: 'Titanium alloy (4.5 g/cm³)', density: 4.5 },
-  { key: 'brass', zh: '黄铜（8.5 g/cm³）', en: 'Brass (8.5 g/cm³)', density: 8.5 },
-  { key: 'copper', zh: '紫铜（8.9 g/cm³）', en: 'Copper (8.9 g/cm³)', density: 8.9 },
+  { key: 'aluminum', zh: '铝合金(2.7g/cm³)', en: 'Aluminum (2.7 g/cm³)', density: 2.7 },
+  { key: 'carbonSteel', zh: '碳钢(7.85g/cm³)', en: 'Carbon steel (7.85 g/cm³)', density: 7.85 },
+  { key: 'stainlessSteel', zh: '不锈钢(7.93g/cm³)', en: 'Stainless steel (7.93 g/cm³)', density: 7.93 },
+  { key: 'copper', zh: '铜材(8.9g/cm³)', en: 'Copper (8.9 g/cm³)', density: 8.9 },
+  { key: 'brass', zh: '黄铜(8.5g/cm³)', en: 'Brass (8.5 g/cm³)', density: 8.5 },
+  { key: 'abs', zh: '工程塑料(ABS)(1.05g/cm³)', en: 'Engineering plastic (ABS) (1.05 g/cm³)', density: 1.05 },
+  { key: 'nylon', zh: '尼龙(PA12)(1.02g/cm³)', en: 'Nylon (PA12) (1.02 g/cm³)', density: 1.02 },
 ];
+
+/** 旧版本存储过的材料 key → 现行 key：v1 的 steel（7.85 g/cm³）密度与碳钢一致，直接归到碳钢。 */
+const LEGACY_MATERIAL_KEYS: Record<string, string> = {
+  steel: 'carbonSteel',
+};
 
 export const DEFAULT_SETTINGS: ViewerSettings = {
   background: '#eef2f7',
@@ -118,6 +128,11 @@ export const SHARED_STR = {
     circleDisplay: '圆心距显示默认值', circleD: 'd（圆心距）', circleR: 'R（半径）', circleDia: 'D（直径）',
     bboxDefault: '默认包围盒子', obb: 'OBB', aabb: 'AABB',
     material: '预设材料', help: '帮助', version: '版本号',
+    propsBasic: '基础属性', propsScene: '场景属性',
+    propVolume: '体积', propArea: '表面积', propBbox: '包围盒', propBboxVolume: '包围盒体积', propWeight: '重量',
+    propSolids: '实体数', propVertices: '顶点数', propLines: '线条数', propTriangles: '三角面数',
+    materialTip: '重量按体积 × 材料密度估算，仅供选材与用料参考',
+    copy: '复制', copied: '已复制',
     clearMeasure: '清除测量', sectionAxis: '剖切方向', sectionPos: '剖切位置', sectionOff: '关闭剖切',
     hintDefault: '拖拽旋转 · 滚轮缩放 · 右键平移',
     hintMeasure: '测量：依次点击模型上两点，Esc 取消当前测量',
@@ -141,6 +156,11 @@ export const SHARED_STR = {
     circleDisplay: 'Measure prefix', circleD: 'd (center distance)', circleR: 'R (radius)', circleDia: 'D (diameter)',
     bboxDefault: 'Default bounding box', obb: 'OBB', aabb: 'AABB',
     material: 'Material preset', help: 'Help', version: 'Version',
+    propsBasic: 'Basic properties', propsScene: 'Scene properties',
+    propVolume: 'Volume', propArea: 'Surface area', propBbox: 'Bounding box', propBboxVolume: 'Bounding box volume', propWeight: 'Weight',
+    propSolids: 'Solids', propVertices: 'Vertices', propLines: 'Lines', propTriangles: 'Triangles',
+    materialTip: 'Weight = volume × material density, for reference only',
+    copy: 'Copy', copied: 'Copied',
     clearMeasure: 'Clear measurements', sectionAxis: 'Section axis', sectionPos: 'Section position', sectionOff: 'Disable section',
     hintDefault: 'Drag to rotate · wheel to zoom · right-drag to pan',
     hintMeasure: 'Measure: click two points on the model; Esc cancels the pending point',
@@ -179,6 +199,9 @@ export function loadSettings(storageKey: string = ASSEMBLY_SETTINGS_STORAGE_KEY)
     if (!['d', 'r', 'D'].includes(merged.circleDisplay)) merged.circleDisplay = 'd';
     if (!['obb', 'aabb'].includes(merged.bboxType)) merged.bboxType = 'aabb';
     if (!EFFECT_OPTIONS.some((e) => e.key === merged.effect)) merged.effect = 'standard';
+    if (typeof merged.materialKey === 'string' && LEGACY_MATERIAL_KEYS[merged.materialKey]) {
+      merged.materialKey = LEGACY_MATERIAL_KEYS[merged.materialKey];
+    }
     if (!MATERIALS.some((m) => m.key === merged.materialKey)) merged.materialKey = 'aluminum';
     return merged;
   } catch {
