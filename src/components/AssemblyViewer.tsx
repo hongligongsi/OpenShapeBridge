@@ -126,7 +126,7 @@ const ASM_STR = {
     helpLines: [
       '左键拖拽旋转，右键拖拽平移，滚轮缩放；点击零件可选中并高亮。',
       '快捷键：M 切换测量；Esc 退出当前工具 / 关闭弹窗。',
-      '测量：开启后依次点击模型上两点，显示两点距离；再次点击「测量」或清除按钮可清空。',
+      '测量：开启后依次点击模型上两点，显示两点距离（标签前缀按圆心距显示默认值 d / dmin / dmax，小数位 2–5 位可调）；再次点击「测量」或清除按钮可清空。',
       '剖切 / 爆炸：开启后在画布下方拖动滑块调整；结构树可逐件显示或隐藏。',
       '拖动：按住零件移动鼠标；二级条可撤销、单个复位或全部复位（仅改变画布中的摆放，不会改写下载文件）。',
       '设置面板可调背景色、模型颜色、单位、小数位、原点模式、缩放中心、预设材料等。',
@@ -155,7 +155,7 @@ const ASM_STR = {
     helpLines: [
       'Left-drag to rotate, right-drag to pan, wheel to zoom; click a part to select it.',
       'Shortcuts: M toggles Measure; Esc exits the active tool or closes dialogs.',
-      'Measure: click two points on the model to see the distance; clear from the panel.',
+      'Measure: click two points on the model to see the distance (label prefix follows the center-distance display: d / dmin / dmax; 2–5 decimals); clear from the panel.',
       'Section / Explode: adjust with the slider at the bottom; toggle visibility in the structure tree.',
       'Drag: hold a part to move it; the sub-bar can undo, reset one or reset all (visual only; downloaded files are unchanged).',
       'Settings: background, model color, unit, decimals, origin mode, zoom anchor, material preset and more.',

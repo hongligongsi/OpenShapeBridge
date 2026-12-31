@@ -123,7 +123,7 @@ const RISK_STR = {
     helpLines: [
       '左键拖拽旋转，右键拖拽平移，滚轮缩放；滚轮缩放中心可在设置里切换为鼠标位置。',
       '快捷键：M 切换测量；Esc 退出当前工具 / 关闭弹窗。',
-      '测量：开启后依次点击模型上两点，显示两点距离；再次点击「测量」或清除按钮可清空。',
+      '测量：开启后依次点击模型上两点，显示两点距离（标签前缀按圆心距显示默认值 d / dmin / dmax，小数位 2–5 位可调）；再次点击「测量」或清除按钮可清空。',
       '色标图示：显示 / 隐藏左下角的风险色标与薄壁区间图例（与侧栏结果卡片一致）。',
       '剖切：开启后在画布下方拖动滑块，可查看模型内部薄壁；结构树可按高 / 中 / 低风险逐档显示或隐藏。',
       '显示/隐藏：一键隐藏低风险面片只看中高风险区域，再点一次恢复；设置面板可调背景色、单位、小数位、原点模式、模型效果等。',
@@ -147,7 +147,7 @@ const RISK_STR = {
     helpLines: [
       'Left-drag to rotate, right-drag to pan, wheel to zoom; the zoom anchor can be switched to the pointer in Settings.',
       'Shortcuts: M toggles Measure; Esc exits the active tool or closes dialogs.',
-      'Measure: click two points on the model to see the distance; clear from the panel.',
+      'Measure: click two points on the model to see the distance (label prefix follows the center-distance display: d / dmin / dmax; 2–5 decimals); clear from the panel.',
       'Legend: show / hide the risk color legend and thin-wall bands in the lower-left corner.',
       'Section: drag the bottom slider to inspect internal thin walls; the structure panel toggles high / medium / low risk layers.',
       'Show / Hide: hides low-risk faces to focus on risky areas, click again to restore; Settings covers background, unit, decimals, origin mode and effects.',

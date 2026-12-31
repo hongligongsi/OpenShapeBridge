@@ -24,7 +24,8 @@ export type UnitKey = 'mm' | 'm' | 'inch';
 export type OriginMode = 'bbox' | 'model' | 'world';
 export type ZoomCenter = 'scene' | 'mouse';
 export type MenuMode = 'standard' | 'compact';
-export type CircleDisplay = 'd' | 'r' | 'D';
+/** 测量标签的圆心距显示口径：d 圆心距、dmin 圆心距的最短距离、dmax 圆心距的最大距离。 */
+export type CircleDisplay = 'd' | 'dmin' | 'dmax';
 export type BBoxType = 'obb' | 'aabb';
 export type EffectKey = 'standard' | 'metal' | 'plastic' | 'matte' | 'glass' | 'wire';
 export type SectionAxis = 'x' | 'y' | 'z';
@@ -38,7 +39,8 @@ export interface ViewerSettings {
   modelColor: string;
   language: Lang;
   unit: UnitKey;
-  decimals: 1 | 2 | 3;
+  /** 测量小数位：与设置面板一致，可选 2 / 3 / 4 / 5 位。 */
+  decimals: 2 | 3 | 4 | 5;
   originMode: OriginMode;
   zoomCenter: ZoomCenter;
   menuMode: MenuMode;
@@ -121,11 +123,13 @@ export const SHARED_STR = {
     settingsTitle: '设置', restoreDefaults: '恢复原始设置', basic: '基本设置', advanced: '高级设置',
     bgColor: '背景色', modelColor: '模型颜色', language: '语言切换', langZh: '中文（简体）', langEn: 'English',
     unit: '单位设置', unitMM: '公制单位(mm)', unitM: '公制单位(m)', unitInch: '英制单位(in)',
-    decimals: '测量小数位', decimals1: '保留1位小数', decimals2: '保留2位小数', decimals3: '保留3位小数',
+    decimals: '测量小数位', decimals2: '保留2位小数', decimals3: '保留3位小数',
+    decimals4: '保留4位小数', decimals5: '保留5位小数',
     originMode: '原点模式切换', originBbox: '包围盒中心点', originModel: '模型原点', originWorld: '世界原点',
     zoomCenter: '缩放操作中心点设定', zoomScene: '场景为中心', zoomMouse: '鼠标位置',
     menuMode: '功能菜单自定义', menuStandard: '标准菜单', menuCompact: '精简菜单',
-    circleDisplay: '圆心距显示默认值', circleD: 'd（圆心距）', circleR: 'R（半径）', circleDia: 'D（直径）',
+    circleDisplay: '圆心距显示默认值', circleD: 'd（圆心距）',
+    circleDmin: 'dmin（圆心距的最短距离）', circleDmax: 'dmax（圆心距的最大距离）',
     bboxDefault: '默认包围盒子', obb: 'OBB', aabb: 'AABB',
     material: '预设材料', help: '帮助', version: '版本号',
     propsBasic: '基础属性', propsScene: '场景属性',
@@ -149,11 +153,13 @@ export const SHARED_STR = {
     settingsTitle: 'Settings', restoreDefaults: 'Restore defaults', basic: 'Basic', advanced: 'Advanced',
     bgColor: 'Background', modelColor: 'Model color', language: 'Language', langZh: '中文（简体）', langEn: 'English',
     unit: 'Unit', unitMM: 'Metric (mm)', unitM: 'Metric (m)', unitInch: 'Imperial (in)',
-    decimals: 'Decimals', decimals1: '1 decimal', decimals2: '2 decimals', decimals3: '3 decimals',
+    decimals: 'Decimals', decimals2: '2 decimals', decimals3: '3 decimals',
+    decimals4: '4 decimals', decimals5: '5 decimals',
     originMode: 'Origin mode', originBbox: 'Bounding box center', originModel: 'Model origin', originWorld: 'World origin',
     zoomCenter: 'Zoom anchor', zoomScene: 'Scene center', zoomMouse: 'Mouse pointer',
     menuMode: 'Toolbar style', menuStandard: 'Standard', menuCompact: 'Compact',
-    circleDisplay: 'Measure prefix', circleD: 'd (center distance)', circleR: 'R (radius)', circleDia: 'D (diameter)',
+    circleDisplay: 'Center-distance display', circleD: 'd (center distance)',
+    circleDmin: 'dmin (shortest distance between circles)', circleDmax: 'dmax (longest distance between circles)',
     bboxDefault: 'Default bounding box', obb: 'OBB', aabb: 'AABB',
     material: 'Material preset', help: 'Help', version: 'Version',
     propsBasic: 'Basic properties', propsScene: 'Scene properties',
@@ -192,11 +198,13 @@ export function loadSettings(storageKey: string = ASSEMBLY_SETTINGS_STORAGE_KEY)
     const merged = { ...DEFAULT_SETTINGS, ...parsed };
     if (merged.language !== 'zh' && merged.language !== 'en') merged.language = 'zh';
     if (!['mm', 'm', 'inch'].includes(merged.unit)) merged.unit = 'mm';
-    if (![1, 2, 3].includes(merged.decimals)) merged.decimals = 2;
+    // 旧版本存的 1 位小数已下线，统一回落到默认 2 位。
+    if (![2, 3, 4, 5].includes(merged.decimals)) merged.decimals = 2;
     if (!['bbox', 'model', 'world'].includes(merged.originMode)) merged.originMode = 'bbox';
     if (!['scene', 'mouse'].includes(merged.zoomCenter)) merged.zoomCenter = 'scene';
     if (!['standard', 'compact'].includes(merged.menuMode)) merged.menuMode = 'standard';
-    if (!['d', 'r', 'D'].includes(merged.circleDisplay)) merged.circleDisplay = 'd';
+    // 旧版本的 r / D 选项已替换为 dmin / dmax，旧值回落到默认 d。
+    if (!['d', 'dmin', 'dmax'].includes(merged.circleDisplay)) merged.circleDisplay = 'd';
     if (!['obb', 'aabb'].includes(merged.bboxType)) merged.bboxType = 'aabb';
     if (!EFFECT_OPTIONS.some((e) => e.key === merged.effect)) merged.effect = 'standard';
     if (typeof merged.materialKey === 'string' && LEGACY_MATERIAL_KEYS[merged.materialKey]) {

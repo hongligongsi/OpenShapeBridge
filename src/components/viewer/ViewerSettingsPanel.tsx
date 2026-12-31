@@ -115,10 +115,11 @@ export function ViewerSettingsPanel({
         </div>
         <div className="av-field">
           <label>{t('decimals')}</label>
-          <select value={settings.decimals} onChange={(ev) => onChange('decimals', Number(ev.target.value) as 1 | 2 | 3)}>
-            <option value={1}>{t('decimals1')}</option>
+          <select value={settings.decimals} onChange={(ev) => onChange('decimals', Number(ev.target.value) as 2 | 3 | 4 | 5)}>
             <option value={2}>{t('decimals2')}</option>
             <option value={3}>{t('decimals3')}</option>
+            <option value={4}>{t('decimals4')}</option>
+            <option value={5}>{t('decimals5')}</option>
           </select>
         </div>
         <div className="av-field">
@@ -149,8 +150,8 @@ export function ViewerSettingsPanel({
           <label>{t('circleDisplay')}</label>
           <select value={settings.circleDisplay} onChange={(ev) => onChange('circleDisplay', ev.target.value as CircleDisplay)}>
             <option value="d">{t('circleD')}</option>
-            <option value="r">{t('circleR')}</option>
-            <option value="D">{t('circleDia')}</option>
+            <option value="dmin">{t('circleDmin')}</option>
+            <option value="dmax">{t('circleDmax')}</option>
           </select>
         </div>
         <div className="av-field">
