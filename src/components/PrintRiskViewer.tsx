@@ -63,6 +63,7 @@ import type {
 } from './viewer/viewerShared';
 import { ViewerToolbar } from './viewer/ViewerToolbar';
 import type { ViewerTool } from './viewer/ViewerToolbar';
+import { ViewerRotateDock } from './viewer/ViewerRotateDock';
 import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
 import { ViewerModal } from './viewer/ViewerModal';
 import { ViewerPropsDialog } from './viewer/ViewerPropsDialog';
@@ -122,6 +123,7 @@ const RISK_STR = {
     helpTitle: '操作帮助',
     helpLines: [
       '左键拖拽旋转，右键拖拽平移，滚轮缩放；滚轮缩放中心可在设置里切换为鼠标位置。',
+      '底部 ↺ / ↻ 悬浮按钮：点击向左 / 向右步进旋转 45°。',
       '快捷键：M 切换测量；Esc 退出当前工具 / 关闭弹窗。',
       '测量：开启后依次点击模型上两点，显示两点距离（标签前缀按圆心距显示默认值 d / dmin / dmax，小数位 2–5 位可调）；再次点击「测量」或清除按钮可清空。',
       '色标图示：显示 / 隐藏左下角的风险色标与薄壁区间图例（与侧栏结果卡片一致）；结构树可按高 / 中 / 低风险逐档显示或隐藏，也可全部显示 / 全部隐藏。',
@@ -149,6 +151,7 @@ const RISK_STR = {
     helpTitle: 'Help',
     helpLines: [
       'Left-drag to rotate, right-drag to pan, wheel to zoom; the zoom anchor can be switched to the pointer in Settings.',
+      'The ↺ / ↻ dock at the bottom rotates the view 45° per click (left / right).',
       'Shortcuts: M toggles Measure; Esc exits the active tool or closes dialogs.',
       'Measure: click two points on the model to see the distance (label prefix follows the center-distance display: d / dmin / dmax; 2–5 decimals); clear from the panel.',
       'Legend: show / hide the risk color legend and thin-wall bands in the lower-left corner; the structure panel toggles high / medium / low layers individually or all at once.',
@@ -281,6 +284,8 @@ interface RiskSceneHooks {
 interface RiskController {
   stats: RiskViewerStats;
   home: () => void;
+  /** 左右旋转：相机绕目标点竖直轴步进（正值向右 / 负值向左，弧度）。 */
+  rotate: (angle: number) => void;
   setSettings: (s: ViewerSettings) => void;
   setHiddenBands: (keys: RiskBandKey[]) => void;
   setSection: (on: boolean, axis: SectionAxis, offset: number) => void;
@@ -466,6 +471,13 @@ function createRiskScene(
   const home = () => {
     const v = computeHomeView(settings);
     flyTo(v.position, v.target, 420);
+  };
+
+  /** 左右旋转：相机位置绕目标点的竖直轴（世界 Y 轴）步进，复用 flyTo 缓动；视觉上即模型左右转动。 */
+  const rotateStep = (angle: number) => {
+    const offset = camera.position.clone().sub(controls.target);
+    offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+    flyTo(controls.target.clone().add(offset), controls.target.clone(), 300);
   };
 
   /** 在屏幕框选矩形内放大（局部放大工具）。 */
@@ -849,6 +861,9 @@ function createRiskScene(
       bandFaces,
     },
     home,
+    rotate(angle) {
+      rotateStep(angle);
+    },
     setSettings(next) {
       const prev = settings;
       settings = cloneSettings(next);
@@ -1279,6 +1294,11 @@ export default function PrintRiskViewer({
   return (
     <div className={`av-root ${fullscreen ? 'is-fullscreen' : ''}`} ref={rootRef}>
       <div className="av-stage" ref={stageRef} />
+
+      {/* 底部悬浮左右旋转按钮（模型加载完成后显示） */}
+      {phase === 'ready' ? (
+        <ViewerRotateDock onRotate={(angle) => controllerRef.current?.rotate(angle)} t={t} />
+      ) : null}
 
       {phase === 'loading' ? (
         <div className="av-overlay"><div className="spinner" /><span>{t('loading')}</span></div>

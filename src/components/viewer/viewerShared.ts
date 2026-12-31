@@ -122,6 +122,7 @@ export const ASSEMBLY_SETTINGS_STORAGE_KEY = 'osb.split.viewer.settings.v1';
 export const SHARED_STR = {
   zh: {
     home: '回到原点', rotate: '旋转', pan: '平移', measure: '测量 (M)', section: '剖切',
+    rotateLeft: '向左旋转', rotateRight: '向右旋转',
     bbox: '包围盒', tree: '结构树', areaZoom: '局部放大', livePos: '实时位置', axes: '坐标轴',
     props: '模型属性', info: '基本信息', effect: '模型效果', hide: '显示/隐藏', shot: '截图',
     fullscreen: '全屏', exitFullscreen: '退出全屏',
@@ -154,6 +155,7 @@ export const SHARED_STR = {
   },
   en: {
     home: 'Home', rotate: 'Rotate', pan: 'Pan', measure: 'Measure (M)', section: 'Section',
+    rotateLeft: 'Rotate left', rotateRight: 'Rotate right',
     bbox: 'Bounding box', tree: 'Structure', areaZoom: 'Zoom area', livePos: 'Live position', axes: 'Axes',
     props: 'Model properties', info: 'Basic info', effect: 'Material effect', hide: 'Show / Hide', shot: 'Screenshot',
     fullscreen: 'Fullscreen', exitFullscreen: 'Exit fullscreen',

@@ -1966,6 +1966,23 @@ svg { flex: none; }
 }
 .av-hidden-pill:hover { color: var(--ink); border-color: var(--line-strong); }
 
+/* ---------- 底部悬浮旋转按钮（↺ / ↻，三画布共用 ViewerRotateDock） ---------- */
+/* 两枚白色圆形按钮并排悬浮在画布底部居中（模型正下方），与底部提示条中间的空档对齐。 */
+.av-rotate-dock {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 16;
+  display: flex; align-items: center; gap: 10px; pointer-events: none;
+}
+.av-rotate-btn {
+  pointer-events: auto; width: 38px; height: 38px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.92); color: var(--ink-2);
+  border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px); cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.av-rotate-btn:hover { background: #fff; color: var(--accent); transform: translateY(-1px); box-shadow: var(--shadow-lg); }
+.av-rotate-btn:active { transform: translateY(0); }
+
 /* ---------- 模型效果菜单 ---------- */
 /* 装配体页：单行胶囊弹层（撤销 + 透明 / 轮廓线 / 线框模式 / 无阴影），居中悬浮在工具栏下方 */
 .av-effect-pill {

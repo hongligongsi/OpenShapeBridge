@@ -22,6 +22,7 @@ import {
 import type { ViewerSettings } from './viewer/viewerShared';
 import { ViewerToolbar } from './viewer/ViewerToolbar';
 import type { ViewerTool } from './viewer/ViewerToolbar';
+import { ViewerRotateDock } from './viewer/ViewerRotateDock';
 import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
 import { ViewerModal } from './viewer/ViewerModal';
 
@@ -84,6 +85,8 @@ interface StageToolProps {
   hiddenLayers?: Set<string>;
   /** 底部提示文案（由父组件按工具与语言生成）。 */
   hint?: string;
+  /** 是否显示底部悬浮的左右旋转按钮（仅三维画布）。 */
+  rotateDock?: boolean;
   /** 二维图纸解析出的图层列表（供图层面板展示）。 */
   onLayers?: (layers: { name: string; count: number }[]) => void;
   /** 画布内的临时提示（区域识别结果、未命中模型等）。 */
@@ -127,6 +130,7 @@ const VIEWER_STR = {
     hintRegion2d: '区域识别：框选要识别的图纸区域',
     helpLines: [
       '左键拖拽平移、右键拖拽旋转（激活「平移」时左键平移、右键旋转；未激活工具时左键旋转、右键平移），滚轮缩放；缩放中心可在设置里切换为场景中心或鼠标位置。',
+      '三维模型底部 ↺ / ↻ 悬浮按钮：点击向左 / 向右步进旋转 45°。',
       '还原：恢复初始视角 / 图纸适配视图。',
       '测量（M）：依次点击模型或图纸上两点显示距离（标签前缀按圆心距显示默认值 d / dmin / dmax，小数位 2–5 位可调）；再次点击「测量」或按 Esc 退出并清除本次测量。',
       '缩放 / 区域识别：框选矩形区域放大查看；区域识别统计选区内图元（二维）或顶点数与范围（三维）。',
@@ -158,6 +162,7 @@ const VIEWER_STR = {
     hintRegion2d: 'Region inspect: drag a rectangle on the drawing',
     helpLines: [
       'Left-drag pans and right-drag rotates (with Pan active: left-drag pans, right-drag rotates; with no tool: left-drag rotates, right-drag pans); wheel zooms. The zoom anchor can be set to scene centre or mouse pointer in Settings.',
+      'For 3D models, the ↺ / ↻ dock at the bottom rotates the view 45° per click (left / right).',
       'Reset view: restore the initial camera / fit the drawing.',
       'Measure (M): click two points on the model or drawing to see the distance (prefix follows d / dmin / dmax, 2–5 decimals); click Measure again or press Esc to exit and clear this measurement.',
       'Zoom / Region inspect: drag a rectangle to zoom into it; Region inspect reports the entities (2D) or vertices and extent (3D) inside the selection.',
@@ -395,7 +400,7 @@ function disposeSprite(sprite: THREE.Sprite): void {
  */
 function ThreeStage({
   source, wireframe, autoRotate, fitSignal, onStats,
-  tool, settings, annotationsVisible, showBBox, hint, onNotice, clearMeasureSignal,
+  tool, settings, annotationsVisible, showBBox, hint, onNotice, clearMeasureSignal, rotateDock,
 }: ThreeStageProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -409,6 +414,8 @@ function ThreeStage({
   const modelRef = useRef<THREE.Group | null>(null);
   const radiusRef = useRef(1);
   const fitRef = useRef<() => void>(() => {});
+  /** 左右旋转：相机绕目标点竖直轴步进（初始化闭包内实现，source 重建时刷新）。 */
+  const rotateStageRef = useRef<(angle: number) => void>(() => {});
 
   /* —— 画布工具相关 —— */
   const pendingRef = useRef<{ point: THREE.Vector3; dot: THREE.Mesh } | null>(null);
@@ -573,6 +580,14 @@ function ThreeStage({
         const fit = () => {
           camera.position.set(radius * 1.75, radius * 1.35, radius * 2.05);
           controls.target.set(0, -radius * 0.04, 0);
+          controls.update();
+        };
+
+        /** 左右旋转：相机位置绕目标点的竖直轴（世界 Y 轴）步进；视觉上即模型左右转动。 */
+        const rotateStage = (angle: number) => {
+          const offset = camera.position.clone().sub(controls.target);
+          offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+          camera.position.copy(controls.target).add(offset);
           controls.update();
         };
 
@@ -909,6 +924,7 @@ function ThreeStage({
 
         fit();
         fitRef.current = fit;
+        rotateStageRef.current = rotateStage;
         sceneRef.current = scene;
         cameraRef.current = camera;
         controlsRef.current = controls;
@@ -1037,6 +1053,12 @@ function ThreeStage({
         <div className="viewer-overlay viewer-overlay--error"><AlertTriangle size={22} /><span>{message}</span></div>
       ) : null}
       {phase === 'ready' ? <div className="viewer-hint">{hint ?? '拖拽旋转 · 滚轮缩放 · 右键平移'}</div> : null}
+      {phase === 'ready' && rotateDock ? (
+        <ViewerRotateDock
+          onRotate={(angle) => rotateStageRef.current(angle)}
+          t={(key) => SHARED_STR[settings?.language === 'en' ? 'en' : 'zh'][key]}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1732,6 +1754,7 @@ function TooledViewerStage(props: StageProps) {
     showBBox,
     hiddenLayers,
     hint,
+    rotateDock: mode === '3d',
     onLayers: handleLayers,
     onNotice: showNotice,
     clearMeasureSignal,

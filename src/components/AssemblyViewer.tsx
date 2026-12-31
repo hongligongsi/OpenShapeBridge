@@ -71,6 +71,7 @@ import type {
 } from './viewer/viewerShared';
 import { ViewerToolbar } from './viewer/ViewerToolbar';
 import type { ViewerTool } from './viewer/ViewerToolbar';
+import { ViewerRotateDock } from './viewer/ViewerRotateDock';
 import { ViewerSettingsPanel } from './viewer/ViewerSettingsPanel';
 import { ViewerModal } from './viewer/ViewerModal';
 import { ViewerPropsDialog } from './viewer/ViewerPropsDialog';
@@ -129,6 +130,7 @@ const ASM_STR = {
     helpTitle: '操作帮助',
     helpLines: [
       '左键拖拽旋转，右键拖拽平移，滚轮缩放；点击零件可选中并高亮。',
+      '底部 ↺ / ↻ 悬浮按钮：点击向左 / 向右步进旋转 45°。',
       '快捷键：M 切换测量；Esc 退出当前工具 / 关闭弹窗。',
       '测量：开启后依次点击模型上两点，显示两点距离（标签前缀按圆心距显示默认值 d / dmin / dmax，小数位 2–5 位可调）；再次点击「测量」或清除按钮可清空。',
       '剖切 / 爆炸：开启后在画布下方拖动滑块调整；结构树可逐件显示或隐藏，也可全部显示 / 全部隐藏。',
@@ -163,6 +165,7 @@ const ASM_STR = {
     helpTitle: 'Help',
     helpLines: [
       'Left-drag to rotate, right-drag to pan, wheel to zoom; click a part to select it.',
+      'The ↺ / ↻ dock at the bottom rotates the view 45° per click (left / right).',
       'Shortcuts: M toggles Measure; Esc exits the active tool or closes dialogs.',
       'Measure: click two points on the model to see the distance (label prefix follows the center-distance display: d / dmin / dmax; 2–5 decimals); clear from the panel.',
       'Section / Explode: adjust with the slider at the bottom; the structure tree toggles parts individually or all at once.',
@@ -265,6 +268,8 @@ interface AssemblyController {
   totalArea: number;
   hasMetaVolume: boolean;
   home: () => void;
+  /** 左右旋转：相机绕目标点竖直轴步进（正值向右 / 负值向左，弧度）。 */
+  rotate: (angle: number) => void;
   focusPart: (partId: string) => void;
   setSettings: (s: ViewerSettings) => void;
   setSelection: (partId: string | null, focus: boolean) => void;
@@ -568,6 +573,13 @@ function createAssemblyScene(
   const home = () => {
     const v = computeHomeView(settings);
     flyTo(v.position, v.target, 420);
+  };
+
+  /** 左右旋转：相机位置绕目标点的竖直轴（世界 Y 轴）步进，复用 flyTo 缓动；视觉上即模型左右转动。 */
+  const rotateStep = (angle: number) => {
+    const offset = camera.position.clone().sub(controls.target);
+    offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+    flyTo(controls.target.clone().add(offset), controls.target.clone(), 300);
   };
 
   const focusPart = (partId: string) => {
@@ -1087,6 +1099,9 @@ function createAssemblyScene(
     totalArea,
     hasMetaVolume,
     home,
+    rotate(angle) {
+      rotateStep(angle);
+    },
     focusPart,
     setSettings(next) {
       const prev = settings;
@@ -1689,6 +1704,11 @@ export default function AssemblyViewer({
           <strong>{settings.language === 'en' ? 'Assembly preview unavailable' : '装配体联动预览不可用'}</strong>
           <span>{errorMsg}</span>
         </div>
+      ) : null}
+
+      {/* 底部悬浮左右旋转按钮（模型加载完成后显示） */}
+      {phase === 'ready' ? (
+        <ViewerRotateDock onRotate={(angle) => controllerRef.current?.rotate(angle)} t={t} />
       ) : null}
 
       {/* 框选放大矩形 */}
