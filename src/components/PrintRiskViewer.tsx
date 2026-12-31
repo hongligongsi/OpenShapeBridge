@@ -1191,8 +1191,8 @@ export default function PrintRiskViewer({
 
   /* ---------- 工具栏定义 ---------- */
   const tools: ViewerTool[] = [
-    { key: 'home', icon: Home, label: t('home'), onClick: () => { controllerRef.current?.home(); } },
-    { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, onClick: () => setAutoRotate((v) => !v) },
+    { key: 'home', icon: Home, label: t('home'), primary: true, onClick: () => { controllerRef.current?.home(); } },
+    { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, groupStart: true, primary: true, onClick: () => setAutoRotate((v) => !v) },
     {
       key: 'pan', icon: Move, label: t('pan'), active: panMode,
       onClick: () => {
@@ -1200,11 +1200,11 @@ export default function PrintRiskViewer({
         setMeasureOn(false); setAreaZoomOn(false); setLivePosOn(false);
       },
     },
-    { key: 'legend', icon: SwatchBook, label: t('riskLegend'), active: legendOn, onClick: () => setLegendOn((v) => !v) },
-    { key: 'measure', icon: Ruler, label: t('measure'), active: measureOn, onClick: () => toggleExclusiveTool('measure') },
+    { key: 'legend', icon: SwatchBook, label: t('riskLegend'), active: legendOn, groupStart: true, onClick: () => setLegendOn((v) => !v) },
+    { key: 'measure', icon: Ruler, label: t('measure'), active: measureOn, primary: true, onClick: () => toggleExclusiveTool('measure') },
     { key: 'props', icon: Info, label: t('props'), onClick: () => setModal('props') },
-    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, onClick: () => setSectionOn((v) => !v) },
-    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, onClick: () => setBBoxOn((v) => !v) },
+    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, primary: true, onClick: () => setSectionOn((v) => !v) },
+    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, primary: true, onClick: () => setBBoxOn((v) => !v) },
     { key: 'tree', icon: ListTree, label: t('tree'), active: treeOpen, onClick: () => setTreeOpen((v) => !v) },
     { key: 'areaZoom', icon: ZoomIn, label: t('areaZoom'), active: areaZoomOn, compactHidden: true, onClick: () => toggleExclusiveTool('areaZoom') },
     {

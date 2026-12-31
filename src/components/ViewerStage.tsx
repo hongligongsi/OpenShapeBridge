@@ -135,7 +135,7 @@ const VIEWER_STR = {
       '包围盒：显示 / 隐藏模型包围盒（按设置 OBB / AABB）或图纸范围框。',
       '背景色：快速切换画布背景色；语言、单位、测量小数位、原点模式、模型颜色、模型效果、预设材料、菜单样式与默认包围盒在「设置」面板里。',
       '全屏：画布全屏显示，Esc 退出；分享：复制当前页面链接。',
-      '收起：折叠工具栏，点击「展开」按钮恢复。',
+      '收起：折叠为只保留常用工具的精简工具条，点击「更多 »」恢复全部工具。',
     ],
   },
   en: {
@@ -166,7 +166,7 @@ const VIEWER_STR = {
       'Bounding box: show / hide the model bounding box (OBB / AABB from Settings) or the drawing extents.',
       'Background: quickly change the canvas background; language, unit, decimals, origin mode, model colour, effect, material preset, toolbar style and default bounding box live in Settings.',
       'Fullscreen: show the canvas fullscreen, Esc exits; Share: copy the current page link.',
-      'Collapse: fold the toolbar; click Expand to restore it.',
+      'Collapse: fold the toolbar into a compact bar with the key tools; click More » to show all tools.',
     ],
   },
 } as const;
@@ -1639,10 +1639,10 @@ function TooledViewerStage(props: StageProps) {
             : t('hint3dRotate');
 
   const tools: ViewerTool[] = [
-    { key: 'restore', icon: Home, label: t('restore'), onClick: () => setLocalFit((n) => n + 1) },
-    { key: 'measure', icon: Ruler, label: t('measure'), active: tool === 'measure', groupStart: true, onClick: () => toggleTool('measure') },
-    { key: 'pan', icon: Hand, label: t('pan'), active: tool === 'pan', onClick: () => toggleTool('pan') },
-    { key: 'zoom', icon: ZoomIn, label: t('zoom'), active: tool === 'zoom', onClick: () => toggleTool('zoom') },
+    { key: 'restore', icon: Home, label: t('restore'), primary: true, onClick: () => setLocalFit((n) => n + 1) },
+    { key: 'measure', icon: Ruler, label: t('measure'), active: tool === 'measure', groupStart: true, primary: true, onClick: () => toggleTool('measure') },
+    { key: 'pan', icon: Hand, label: t('pan'), active: tool === 'pan', primary: true, onClick: () => toggleTool('pan') },
+    { key: 'zoom', icon: ZoomIn, label: t('zoom'), active: tool === 'zoom', primary: true, onClick: () => toggleTool('zoom') },
     { key: 'bg', icon: Palette, label: t('bgColor'), active: colorOpen, groupStart: true, onClick: () => { setColorOpen((v) => !v); setLayerOpen(false); setSettingsOpen(false); } },
     { key: 'annotations', icon: EyeOff, label: t('hideAnnotations'), active: !annotationsVisible, compactHidden: true, onClick: () => setAnnotationsVisible((v) => !v) },
     {
@@ -1654,7 +1654,7 @@ function TooledViewerStage(props: StageProps) {
     },
     { key: 'region', icon: Scan, label: t('region'), active: tool === 'region', onClick: () => toggleTool('region') },
     { key: 'info', icon: Info, label: t('info'), groupStart: true, onClick: () => { setModal('info'); setSettingsOpen(false); } },
-    { key: 'bbox', icon: SquareDashed, label: t('bbox'), active: showBBox, compactHidden: true, onClick: () => setShowBBox((v) => !v) },
+    { key: 'bbox', icon: SquareDashed, label: t('bbox'), active: showBBox, compactHidden: true, primary: true, onClick: () => setShowBBox((v) => !v) },
     { key: 'fullscreen', icon: Maximize2, label: t(fullscreen ? 'exitFullscreen' : 'fullscreen'), onClick: toggleFullscreen },
   ];
 
@@ -1707,7 +1707,6 @@ function TooledViewerStage(props: StageProps) {
         settingsOpen={settingsOpen}
         onToggleSettings={() => { setSettingsOpen((v) => !v); setColorOpen(false); setLayerOpen(false); }}
         t={t}
-        inline
         trailing={shareButton}
       />
 

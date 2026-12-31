@@ -1508,16 +1508,16 @@ export default function AssemblyViewer({
 
   /* ---------- 工具栏定义（菜单精简规则由 ViewerToolbar 内部处理） ---------- */
   const tools: ViewerTool[] = [
-    { key: 'home', icon: Home, label: t('home'), onClick: () => { controllerRef.current?.home(); } },
-    { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, onClick: () => setAutoRotate((v) => !v) },
+    { key: 'home', icon: Home, label: t('home'), primary: true, onClick: () => { controllerRef.current?.home(); } },
+    { key: 'rotate', icon: RotateCw, label: t('rotate'), active: autoRotate, groupStart: true, primary: true, onClick: () => setAutoRotate((v) => !v) },
     {
       key: 'pan', icon: Move, label: t('pan'), active: panMode,
       onClick: () => { setPanMode((v) => !v); setMeasureOn(false); setPaintOn(false); setAreaZoomOn(false); setDragOn(false); setLivePosOn(false); },
     },
-    { key: 'measure', icon: Ruler, label: t('measure'), active: measureOn, onClick: () => toggleExclusiveTool('measure') },
+    { key: 'measure', icon: Ruler, label: t('measure'), active: measureOn, groupStart: true, primary: true, onClick: () => toggleExclusiveTool('measure') },
     { key: 'props', icon: Info, label: t('props'), onClick: () => setModal('props') },
-    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, onClick: () => setSectionOn((v) => !v) },
-    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, onClick: () => setBBoxOn((v) => !v) },
+    { key: 'section', icon: Scissors, label: t('section'), active: sectionOn, primary: true, onClick: () => setSectionOn((v) => !v) },
+    { key: 'bbox', icon: Box, label: t('bbox'), active: bboxOn, primary: true, onClick: () => setBBoxOn((v) => !v) },
     { key: 'explode', icon: Sparkles, label: t('explode'), active: explodeOn, onClick: () => setExplodeOn((v) => !v) },
     { key: 'tree', icon: ListTree, label: t('tree'), active: treeOpen, onClick: () => setTreeOpen((v) => !v) },
     { key: 'drag', icon: MousePointer2, label: t('drag'), active: dragOn, compactHidden: true, onClick: () => toggleExclusiveTool('drag') },
