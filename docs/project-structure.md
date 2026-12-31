@@ -194,6 +194,7 @@ OpenShapeBridge/
 | `Workbench.tsx` | **核心** | 模型格式转换（主页），最复杂的页面。流程：选文件 / 拖拽 / 文件夹 / 压缩包 → **本机校验**（格式、空文件、大小、重复、数量、STL 面数）→ 大文件确认 → 串行上传 → 创建任务 → SSE 驱动进度 → 预览 / 下载 / 定位 / 重试 / 取消 / 打包 ZIP。 | `resolveView()` 决定每行用哪份状态（SSE 的 job 优先于创建时的 snapshot）；`handleFiles()` 是校验总入口；`retryItem()` 有三条路径（直接重排 / 暂存丢失时自动重传 / 重新上传）；`collectDroppedFiles()` 递归展开拖入的文件夹（限 6 层） |
 | `History.tsx` | 核心 | 任务工作记录页：全部任务的列表，按状态筛选、按文件名 / 格式搜索、重新下载、定位输出。数据全部来自 `AppContext.jobs`。 | 文案与按钮按每个任务**实际的输出格式**显示（同一列表可能混有 STP / IGES / STL） |
 | `Privacy.tsx` | 核心 | 隐私与安全页：读取 `GET /api/security/posture`，展示运行时姿态（绑定地址、CSP、遥测）、策略上限、检查项、认证状态（如实显示「待认证机构签发」）、本地数据占用统计，以及带确认框的「一键彻底清除」。 | — |
+| `Split.tsx` | **核心** | 装配体拆分页：点击或拖拽上传（≤ 150 MB）→ 创建拆分任务 → 轮询进度（画布预览整体装配体或整体网格）→ 零件列表逐件预览 / 下载。拆分完成后优先挂载 `AssemblyViewer`（`hasAssembly` 为真）；整体网格不可用时自动回退到 `ViewerStage` 整体 / 单件预览。 | `useAssembly` 决定画布模式；`selectedPartId` 由零件列表、结构树与画布点击共同驱动；`onUnavailable` 置位 `assemblyFailed` 触发回退 |
 
 ### 3.4 `components/` —— 可复用 UI 组件
 
@@ -209,6 +210,7 @@ OpenShapeBridge/
 | `MeshToSolidArt.tsx` | 核心 | 首屏主视觉：网格宝石 → 流动箭头 → 光滑方块。纯内联 SVG。 |
 | `Sidebar.tsx` | 核心 | 左侧导航：模型格式转换 / 任务工作记录 / 隐私与安全 三个入口 + 「本机处理」信任提示。 |
 | `ToastViewport.tsx` | 核心 | 右下角通知浮层，`aria-live` 保证读屏软件可读。 |
+| `AssemblyViewer.tsx` | **核心** | 装配体联动画布（懒加载，约 51 KB）：解析 `OSBPART1` 为每零件 `BufferGeometry` 并逐件着色；19 项工具栏（回到原点 / 旋转 / 平移 / 测量 M / 模型属性 / 剖切 / 包围盒 OBB·AABB / 爆炸 / 结构树 / 拖动 / 局部放大 / 自由上色 / 实时位置 / 坐标轴 / 基本信息 / 模型效果 / 显示·隐藏 / 截图 PNG / 全屏）与完整设置面板（背景色、模型颜色、语言、单位、小数位、原点模式、缩放中心、功能菜单标准·精简、圆心距、包围盒默认、预设材料、恢复默认，`localStorage` 持久化）。与零件列表双向联动：选中高亮并平滑聚焦、显隐/隔离、爆炸按质心方向散开、测量标注重绘。 | 内部通过 `fetchSplitAssembly` 取整体网格；每件保留 `centerRaw / partRadius / centroid / volume / area`；`focusPart()` 按外接球 3.9 倍距离飞行；`flyTo()` 动画可被用户交互打断 |
 
 ### 3.5 `lib/` —— 纯函数工具
 
@@ -217,6 +219,8 @@ OpenShapeBridge/
 | `api.ts` | **契约** | 全部 HTTP 接口的封装。`request()` 是统一出口：成功返回 JSON，失败抛 `ApiError`（带 `code / message / hint / status`）。网络错误归一为 `E_NETWORK`，非 JSON 响应归一为 `E_BAD_RESPONSE`。上传用 XHR（唯一能拿到稳定 `upload.onprogress` 的方式）。**前端靠 `ApiError.code` 做分支，例如 `E_FILE_NOT_FOUND` 触发重新上传。** |
 | `format.ts` | 核心 | 展示用格式化：字节数、时长、日期、扩展名提取、`triggerDownload()`；以及 `quickBinaryStlTriangles()`——只读二进制 STL 头部 84 字节算出面数，用于上传前拦截超密网格。 |
 | `zip.ts` | 核心 | 极简 ZIP 打包器（仅 Store 不压缩，基于 fflate）：把多个已完成的输出合并成一个包下载。STEP 是文本格式已经很大，不压缩反而更快。 |
+| `splitAssembly.ts` | 核心 | 解析整体联动网格 `OSBPART1`（小端：magic 8B + partCount uint32 + 每件 `index/triCount` + float32 坐标），带长度校验与最大零件数上限，损坏时抛出中文可读错误。与后端 `engine/split_assembly.go` 的写出格式一一对应。 |
+| `obb.ts` | 核心 | 旋转包围盒（OBB）求解：对零件顶点做 PCA 求主轴方向，供「包围盒」工具在 OBB 与 AABB 间切换时绘制。 |
 
 ---
 
@@ -244,7 +248,8 @@ OpenShapeBridge/
 | `stl.go` | **核心** | `ParseSTL()`：自动识别二进制 / ASCII STL，返回每 9 个 float64 为一个三角面的连续切片；检查面数上限。 |
 | `ply.go` | **核心** | `ParsePLY()`：内置 PLY 解析器（OCCT 7.9 不支持 PLY 读取），支持 ASCII / binary_little_endian / binary_big_endian，按属性名读取 x/y/z，多边形面扇形三角化；点云明确报 `E_PLY_NO_FACE`。 |
 | `mesh_step.go` | **核心** | 网格类格式（STL / OBJ / PLY / GLB / GLTF）转 STEP 的公共收尾 `finishFacetedStep()`：回读校验、告警、OCCT 内核复核与结果组装；`produceSTLStep()`、`produceMeshStep()` 是各格式前半段。 |
-| `split.go` | **核心** | 装配体拆分引擎：STEP 走 XCAF 结构树（`OpenStepAssembly`）逐零件导出 STEP AP214；3MF / OBJ / STL 走焊点 + 共享边并查集拆连通壳体并输出二进制 STL；由 `--worker` 的 `Operation=split` 调用。 |
+| `split.go` | **核心** | 装配体拆分引擎：STEP 走 XCAF 结构树（`OpenStepAssembly`）逐零件导出 STEP AP214，并用 `PartProps` 取 B-Rep 精确包围盒 / 质心 / 体积 / 面积；3MF / OBJ / STL 走焊点 + 共享边并查集拆连通壳体，输出二进制 STL 并按三角面统计属性；全部零件三角面同时写入 `OSBPART1` 整体联动网格；由 `--worker` 的 `Operation=split` 调用。 |
+| `split_assembly.go` | **核心** | 整体联动网格写出器：边拆边写 `OSBPART1`（魔数 + 零件数 + 每件 `index/triCount/坐标`），单件 / 总计超过上限或写盘失败时标记 `Overflow()` 并跳过，前端据此回退逐件预览；配套 `SplitAssemblyFileName` 常量与零件几何属性结构。 |
 | `three_mf.go` | **核心** | 内置 3MF 几何读取：ZIP + `3D/3dmodel.model` XML，支持对象网格、组件与 build item 的 4×3 变换、单位换算，展平为毫米制三角面供拆分使用。 |
 | `printrisk.go` | **核心** | 打印风险分析引擎（Go）：STEP/STL/3MF/OBJ 读取 → 焊点拓扑 → BVH 射线壁厚检测（最多 4 协程）→ 低/中/高风险分级 → 薄壁区域并查集聚类与壁厚直方图 → 「薄壁检测结果」（默认 `0~0.5` / `0.5~1.2` / `1.2+` mm 三档面积阈值统计，可配置保存并基于 `thinwall.bin` / `OSBTHK01` 壁厚快照即时重算）→ `OSBRISK1` 风险着色网格写出。 |
 | `cnc.go` | **核心** | CNC 制造分析引擎（Go + OCCT）：调用 `ExtractStepCNCFeatures` 获取面级 B-Rep 描述/凹棱/封闭内腔（装配体拒绝），按 `cnc_rules.go` 组合孔/圆角/槽/薄壁/螺纹/Logo/倒扣特征，执行 19 项检查并输出问题清单、修改建议与 `OSBRISK1` 问题着色网格（0 正常 / 1 中 / 2 高）；由 `--worker` 的 `Operation=cnc-analysis` 调用。 |
@@ -266,7 +271,7 @@ OpenShapeBridge/
 | --- | --- | --- |
 | `app.go` | **核心** | HTTP 容器与全部路由。`Handler()` 是全局安全中间件：**Host 白名单**（只放行 127.0.0.1 / localhost / ::1，防 DNS 重绑定）+ 一组安全响应头（严格 CSP、nosniff、frame-ancestors none、Permissions-Policy…）。各 `handle*` 方法对应 README 的 API 表。`streamUpload()` 流式接收请求体，边读边算 SHA-256 并做 200 MB 硬限制。`handleEvents()` 是 SSE 端点（hello → 事件流 → 20s 心跳）。`handleStatic()` 托管前端并做 SPA 回落。`broadcast()` 对消费过慢的客户端丢最旧事件而不阻塞队列。 |
 | `manager.go` | **核心** | 任务管理器——整个系统的调度心脏。数据流：`files`（暂存）→ `CreateJobs` → `queue` → `pumpLocked` → `startLocked` → `runWorker`（子进程）→ `finishJob / failJobLocked / CancelJob`。串行设计保证最多一个 `active` 任务。负责：历史持久化到 `history.json`（先写 `.tmp` 再 rename）、保留期清理 `cleanupExpired`（每小时）、启动恢复 `loadHistory`（未完成任务标 `E_INTERRUPTED`）、`ClearAll` 一键清除。文件头部有完整的锁约定与生命周期说明。 |
-| `split.go` | **核心** | 装配体拆分子系统：`SplitManager` 单并发队列、任务元数据持久化（`splits/<id>/meta.json`）、保留期清理与取消；通过 `--worker`（`Operation=split`）子进程执行拆分；提供 `/api/split` 创建 / 查询 / 取消 / 逐件下载 / 逐件预览（STEP 零件用 `--preview` 子进程按需三角化）。 |
+| `split.go` | **核心** | 装配体拆分子系统：`SplitManager` 单并发队列、任务元数据持久化（`splits/<id>/meta.json`，含 `hasAssembly` 与零件几何属性）、保留期清理与取消；通过 `--worker`（`Operation=split`）子进程执行拆分；提供 `/api/split` 创建 / 查询 / 取消 / 逐件下载 / 逐件预览（STEP 零件用 `--preview` 子进程按需三角化）/ 整体联动网格（`GET /api/split/{id}/assembly`，`OSBPART1`）。 |
 | `printrisk.go` | **核心** | 打印风险分析子系统：`PrintRiskManager` 单并发队列、结果持久化（`risks/<id>/meta.json` + `riskmesh.bin` + `thinwall.bin`）、保留期清理与最近记录；提供 `/api/print-risk` 创建 / 查询 / 列表 / 取消 / 风险网格 / HTML 报告（含薄壁检测结果，自包含可打印报告模板），以及 `POST /api/print-risk/{id}/thin-wall` 保存薄壁区间设置并基于快照重算。 |
 | `cnc.go` | **核心** | CNC 制造分析子系统：`CNCManager` 单并发队列、结果持久化（`cnc/<id>/meta.json` + `cncmesh.bin`）、保留期清理与最近记录；提供 `/api/cnc-analysis` 创建 / 查询 / 列表 / 取消 / 问题着色网格 / HTML 报告（含检查汇总、问题位置与修改建议）。 |
 | `archive.go` | **核心** | `ExtractArchive()`：解包 ZIP / RAR / 7Z，逐条目校验（路径穿越、加密、嵌套、数量、总字节防炸弹），解出的模型登记为普通上传文件。**ZIP 用 Go 标准库 `archive/zip`，无需外部组件；RAR / 7Z 需要 7-Zip 的 `7za.exe`**，查找顺序：`CX_7ZA_CMD` → exe 同目录（`7za.exe` / `7zz.exe` / `tools/`）→ 工作目录的 `tools/` 或 `node_modules/7zip-bin/win/x64/` → `PATH`。找不到时报 `E_ARCHIVE_ENGINE` 并明确提示，ZIP 不受影响。 |
@@ -275,7 +280,7 @@ OpenShapeBridge/
 | `certificate.json` | 合规 | 内嵌的认证登记默认副本（`not_certified`）。**外层 `compliance/certificate.json` 优先**，这样更新证书状态不需要重新编译。 |
 | `webdist/` | **产物·已入库** | 前端构建产物的副本，由 `scripts/build-go.ps1` 从 `dist/` 同步而来。**这是唯一被 git 追踪的构建产物**——因为 `go build` 需要它存在才能编译。改了前端必须 `npm run build:go` 同步并一起提交，否则仓库里的 Go 源码嵌入的是旧页面。 |
 | `api_test.go` | 测试 | HTTP 接口回归（Go 版）：上传限额、STL / IGES / STEP 转换、桥接、单位换算、取消、压缩包、彻底清除。通过 `CX_WORKER_BIN` 指向已编译的 exe 做子进程转换，**所以要先 `build:go`**。 |
-| `split_api_test.go` | 测试 | 装配体拆分接口端到端：上传 STEP 装配体 → 创建 → 轮询完成 → 逐件下载 / 预览；不支持格式返回 `E_SPLIT_UNSUPPORTED`。 |
+| `split_api_test.go` | 测试 | 装配体拆分接口端到端：上传 STEP 装配体 → 创建 → 轮询完成 → 逐件下载 / 预览 / 整体联动网格（`OSBPART1` 魔数与长度）→ 不支持格式返回 `E_SPLIT_UNSUPPORTED`。 |
 | `printrisk_api_test.go` | 测试 | 打印风险分析接口端到端：上传 OBJ → 创建 → 轮询完成 → 风险网格 / 最近记录 / HTML 报告、薄壁区间设置重算与持久化、非法区间拒绝；PLY 返回 `E_PRINT_RISK_UNSUPPORTED`。 |
 | `cnc_api_test.go` | 测试 | CNC 制造分析接口端到端：上传单零件 STEP → 创建 → 轮询完成 → 问题与建议 / 着色网格 / 最近记录 / HTML 报告；OBJ 返回 `E_CNC_UNSUPPORTED`；装配体返回 `E_CNC_ASSEMBLY_UNSUPPORTED`。 |
 | `manager_test.go` | 测试 | Manager 级回归：失败 / 取消时清理临时文件、tmp 目录按保留期过期、暂存文件缺失时返回 410。不依赖子进程。 |

@@ -83,11 +83,15 @@
 | STEP / STP | 按产品结构树（XCAF） | `.stp`（STEP AP214） | 逐叶子零件导出，实例位置 / 嵌套装配体位置已应用到世界坐标；每件经 `VerifyStepFile` 回读校验后才列出 |
 | 3MF、OBJ、STL | 按可拆解连通壳体 | `.stl`（二进制） | 焊点（容差感知 27 邻格）后按共享边并查集划分连通分量；3MF 解析 `<components>` 与 `<build><item>` 的 4×3 变换，单位换算为毫米；OBJ 由 OCCT `RWObj_CafReader` 读取 |
 
+- **装配体拆分说明**：自动将装配体拆分为独立零件文件，生成文件列表逐件预览 / 下载；拆分过程中画布显示整个装配体预览；完成后画布切换为装配体联动画布（`OSBPART1` 整体网格），零件列表、结构树与画布双向联动（选中高亮并定位、显示/隐藏、隔离、爆炸、测量、剖切、包围盒 OBB/AABB、自由上色、实时位置、截图、全屏等 19 项工具与完整设置面板）。
 - **限额**：单文件 ≤ 150 MB（`config.SplitMaxFileMB`），单次拆分零件数上限 2000（`E_SPLIT_TOO_MANY_PARTS`），单任务超时 15 分钟（`E_SPLIT_TIMEOUT`）；单并发队列，与格式转换队列相互独立。
-- **预览**：拆分过程中画布通过 `/api/preview?fileId=`（STEP）或 `/api/files/:id/raw`（网格）显示整体装配体；完成后 `/api/split/:id/parts/:partId/preview` 统一返回二进制 STL（`.stl` 零件直接返回，`.stp` 零件由 `--preview` 子进程按需三角化）。
-- **错误码**：`E_SPLIT_UNSUPPORTED`（415，格式不在拆分范围）、`E_SPLIT_TOO_LARGE`（413，超过 150 MB）、`E_SPLIT_TOO_MANY_PARTS`（400）、`E_SPLIT_EMPTY`（400，无有效几何）、`E_SPLIT_TIMEOUT`（504）、`E_SPLIT_NOT_FOUND`（404）、`E_SPLIT_EXPIRED`（410，产物已过保留期清理）。
+- **零件元数据**：`SplitPartInfo` 增加 `bbox`（min/max）、`centroid`、`volume`、`area`；STEP 零件优先取 B-Rep 精确属性（`occt_split_step_part_props`：包围盒 / 质心 / 体积 / 表面积），失败时回退三角面统计；网格零件按三角面统计（散度定理体积 / 面积）。旧任务记录缺少这些字段时前端按缺失处理（`omitempty` 兼容）。
+- **整体联动网格**：`assembly.bin`（魔数 `OSBPART1`，8B + uint32 零件数 + 每件 `index uint32 + triCount uint32 + float32 坐标 × triCount × 9`），单个零件网格超过上限时跳过写出并使 `hasAssembly=false`，前端回退为「逐件预览」模式；接口 `GET /api/split/:id/assembly`（`hasAssembly` 为真时提供，二进制 `application/octet-stream`）。
+- **预览**：拆分过程中画布通过 `/api/preview?fileId=`（STEP）或 `/api/files/:id/raw`（网格）显示整体装配体；完成后 `/api/split/:id/assembly` 提供多零件整体网格（缺失时回退 `/api/preview?fileId=` 的整体预览或逐件预览）；`/api/split/:id/parts/:partId/preview` 统一返回二进制 STL（`.stl` 零件直接返回，`.stp` 零件由 `--preview` 子进程按需三角化）。
+- **前端画布**：`AssemblyViewer` 解析 `OSBPART1` 建立每零件 `BufferGeometry`，支持 19 项工具栏（回到原点、旋转、平移、测量 M（点两点测距，支持 `d/r/D` 圆心距显示与小数位）、模型属性、剖切（X/Y/Z 滑杆）、包围盒（OBB/AABB）、爆炸（滑杆）、结构树、拖动（按住零件在屏幕平面移动）、局部放大（框选）、自由上色、实时位置、坐标轴、基本信息（含体积/表面积/材料估算质量）、模型效果（金属/塑料/哑光等）、显示/隐藏、截图下载 PNG、全屏）与设置面板（背景色、模型颜色、语言中/英、单位 mm/m/inch、小数位 1/2/3、原点模式、缩放中心、功能菜单标准/精简、圆心距、包围盒默认、预设材料、恢复默认），设置写入 `localStorage`。
+- **错误码**：`E_SPLIT_UNSUPPORTED`（415，格式不在拆分范围）、`E_SPLIT_TOO_LARGE`（413，超过 150 MB）、`E_SPLIT_TOO_MANY_PARTS`（400）、`E_SPLIT_EMPTY`（400，无有效几何）、`E_SPLIT_TIMEOUT`（504）、`E_SPLIT_NOT_FOUND`（404）、`E_SPLIT_EXPIRED`（410，产物已过保留期清理）；`GET /api/split/:id/assembly` 在未完成时返回 409 `E_SPLIT_NOT_READY`，旧记录 / 三角面超限 / 写出失败时为 410 `E_SPLIT_NO_ASSEMBLY`（前端收到后置 `assemblyFailed`，回退到逐件预览）。
 - **Node 回退后端**：`/api/split*` 返回 `501 E_SPLIT_BACKEND_REQUIRED`，拆分需要默认 Go 后端内置引擎。
-- **测试**：`engine/split_test.go`（STEP 结构树名称与位置、STL/OBJ/3MF 连通分量、单件提示、非法格式）、`server/split_api_test.go`（上传 → 拆分 → 轮询 → 下载 / 预览 → 415 拒绝）。
+- **测试**：`engine/split_test.go`（STEP 结构树名称与位置、STL/OBJ/3MF 连通分量、单件提示、非法格式）、`engine/split_assembly_test.go`（零件包围盒/质心/体积/面积、`OSBPART1` 写出与截断、超限降级）、`server/split_api_test.go`（上传 → 拆分 → 轮询 → 下载 / 预览 / 整体网格 → 415 拒绝）。
 
 ## 6. 打印风险分析（`/print-risk`，`/api/print-risk`）
 

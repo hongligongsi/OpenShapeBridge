@@ -66,6 +66,7 @@ AppContext ◄──SSE── /api/events ◄─│ SSE 广播                  
 - **原生 CAD 格式**：SLDPRT、SLDASM、PRT、X_T、JT、SAT 由用户自备的合法授权桥接引擎（如 DATKIT CrossManager Advanced）转换，未接入时明确报 `E_BRIDGE_REQUIRED` 并提供接入指引。
 - **批量与压缩包导入**：一次最多 24 个文件，支持整个文件夹拖入；ZIP / RAR / 7Z 压缩包自动解包入列（包内不超过 50 个文件）。
 - **实时进度与三维预览**：SSE 推送每个任务的阶段与进度；STL 结果可在浏览器内三维预览（three.js）。
+- **装配体拆分（`/split`）**：上传 STEP / STP（按产品结构树）或 3MF / OBJ / STL（按可拆解连通壳体）装配体（≤ 150 MB，免费不限次数），一键拆出独立零件文件并逐件预览 / 下载；拆分过程中画布显示整个装配体预览，完成后进入**装配体联动画布**（`OSBPART1` 整体网格 + 每件包围盒 / 质心 / 体积 / 面积）：零件列表、结构树与画布双向联动（选中高亮定位、显示/隐藏、隔离），内置 19 项画布工具（回到原点、旋转、平移、测量 M、模型属性、剖切、包围盒 OBB/AABB、爆炸、结构树、拖动、局部放大、自由上色、实时位置、坐标轴、基本信息、模型效果、显示/隐藏、截图、全屏）与完整设置面板（背景色、模型颜色、语言、单位、小数位、原点模式、缩放中心、菜单自定义、圆心距、包围盒默认、预设材料、恢复默认，设置本地持久化）。
 - **单位换算**：STL 源坐标单位可选 mm / cm / m / in，输出统一为毫米。
 - **打印风险分析与薄壁检测结果**：`/print-risk` 上传 STEP / STL / 3MF / OBJ（≤ 100 MB），对每个三角面做 BVH 射线壁厚检测并着色低 / 中 / 高风险面片；「薄壁检测结果」给出有无风险、三档壁厚区间数量（`(0, 0.5)` / `(0.5, 1.2)` / `(1.2, 以上)` mm，单位 pcs）、最大 / 最小壁厚与面积 > 1 mm² 的薄壁区域数量；「薄壁区间设置」可调整三档边界与颜色并保存重算（基于壁厚快照，无需重跑射线），结果同步至自包含 HTML 报告。
 - **任务管理**：单个或整批取消、失败项重试（暂存副本已清理的会自动重新上传）、输出目录定位、打包下载 ZIP、任务工作记录。
@@ -288,6 +289,7 @@ docker compose pull && docker compose up -d
 | `GET /api/security/posture` | 运行时安全姿态、证书状态与本地数据概览 | 200 |
 | `POST /api/maintenance/clear` | 一键彻底清除本机输入、输出、临时文件与历史 | 200 |
 | `POST /api/print-risk/{id}/thin-wall` | 保存薄壁区间设置（三档边界/颜色与面积阈值），基于壁厚快照重算薄壁检测结果并写回任务结果 | 200 |
+| `GET /api/split/{id}/assembly` | 获取拆分整体联动网格（`OSBPART1` 二进制：按零件分组的三角面，供多零件画布联动；旧记录或超限时返回 410 `E_SPLIT_NO_ASSEMBLY`） | 200 |
 | `GET /api/work-records` | 聚合格式转换 / 装配体拆分 / 打印风险 / CNC 四类任务记录，按创建时间倒序返回（仅 Go；Node 回退版返回 501） | 200 |
 
 ### 7.3 调用示例
@@ -496,6 +498,7 @@ Three key design decisions:
 - **Native CAD formats**: SLDPRT, SLDASM, PRT, X_T, JT and SAT are converted by a bridge engine you own and are licensed to use (for example DATKIT CrossManager Advanced). Without one, the task fails explicitly with `E_BRIDGE_REQUIRED` and a setup guide.
 - **Batch and archive import**: up to 24 files at a time, including whole folders; ZIP / RAR / 7Z archives are unpacked and queued automatically (at most 50 files per archive).
 - **Live progress and 3D preview**: SSE pushes the stage and progress of every task; STL results can be previewed in 3D in the browser (three.js).
+- **Assembly splitting (`/split`)**: upload a STEP / STP assembly (split by product structure tree) or a 3MF / OBJ / STL model (split by connected shells) up to 150 MB, free and unlimited; one click produces independent part files with per-part preview and download. While splitting, the canvas previews the whole assembly; afterwards it switches to the linked **assembly canvas** (`OSBPART1` whole-assembly mesh plus per-part bounding box / centroid / volume / area): the part list, structure tree and canvas are linked both ways (select to highlight and focus, show/hide, isolate), with 19 canvas tools (home, rotate, pan, measure M, model properties, section plane, bounding box OBB/AABB, explode, structure tree, drag, area zoom, free painting, live coordinates, axes, basic info, model effects, show/hide, screenshot, fullscreen) and a full settings panel (background colour, model colour, language, unit, decimals, origin mode, zoom centre, toolbar mode, circle display, default bounding box, material preset, restore defaults) persisted locally.
 - **Unit conversion**: choose the STL source unit from mm / cm / m / in; output is always in millimetres.
 - **Print-risk analysis and thin-wall results**: `/print-risk` accepts STEP / STL / 3MF / OBJ (≤ 100 MB), measures per-triangle wall thickness with BVH ray casting and colours low / medium / high-risk faces. The "thin-wall results" card reports risk presence, region counts (`pcs`) in three bands `(0, 0.5)` / `(0.5, 1.2)` / `(1.2, above)` mm, maximum / minimum wall thickness and the number of thin-wall regions with area > 1 mm². Band boundaries and colours can be edited in the "thin-wall interval settings" dialog and recomputed instantly from a saved thickness snapshot without re-running ray casting; results are mirrored in the self-contained HTML report.
 - **Task management**: cancel a task or the whole batch, retry failed items (automatically re-uploading files whose staged copy was already cleaned up), reveal the output folder, download all outputs as a ZIP, and a conversion history.
@@ -705,6 +708,7 @@ Full steps, placeholders and the format mapping are in [`docs/bridge-engine.md`]
 | `GET /api/security/posture` | Runtime security posture, certificate status and local data overview | 200 |
 | `POST /api/maintenance/clear` | Erase all local inputs, outputs, temporary files and history in one go | 200 |
 | `POST /api/print-risk/{id}/thin-wall` | Save thin-wall interval settings (three band boundaries/colours and area threshold), recompute thin-wall results from the saved thickness snapshot and persist them into the job result | 200 |
+| `GET /api/split/{id}/assembly` | Fetch the whole-assembly linked mesh (`OSBPART1` binary: triangles grouped by part for the multi-part canvas; legacy records or over-limit meshes return 410 `E_SPLIT_NO_ASSEMBLY`) | 200 |
 | `GET /api/work-records` | Aggregate task records from conversion, assembly splitting, print-risk and CNC analysis in reverse chronological order (Go only; the Node fallback returns 501) | 200 |
 
 ### 7.3 Examples

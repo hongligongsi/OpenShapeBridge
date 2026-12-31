@@ -26,7 +26,8 @@ go-backend/
 │   ├── stl.go                   ASCII / 二进制 STL 解析与单位换算
 │   ├── ply.go                   内置 PLY 解析（ASCII / binary_little_endian / binary_big_endian）
 │   ├── mesh_step.go             网格类格式（STL / OBJ / PLY / GLB / GLTF）→ STEP 公共写出与校验
-│   ├── split.go                 装配体拆分：STEP 结构树（XCAF）→ 零件 .stp；3MF/OBJ/STL 连通壳体 → 零件 .stl
+│   ├── split.go                 装配体拆分：STEP 结构树（XCAF）→ 零件 .stp；3MF/OBJ/STL 连通壳体 → 零件 .stl；每件包围盒/质心/体积/面积
+│   ├── split_assembly.go        整体联动网格：`OSBPART1` 写出（按零件分组的三角面）与超限降级
 │   ├── printrisk.go             打印风险分析：BVH 射线壁厚检测、低/中/高风险分级、薄壁区域聚类、薄壁检测结果（可配置三档区间 + OSBTHK01 壁厚快照）、OSBRISK1 风险网格
 │   ├── cnc.go                   CNC 制造分析：19 项检查（尺寸/R角/深腔槽孔/圆角/窄槽/薄壁/尖角边/倒扣/螺纹/Logo/STL网格/相同特征/内部结构）与 OSBRISK1 着色
 │   ├── cnc_rules.go             CNC 特征组合：面级 B-Rep → 孔/圆角/槽/薄壁/螺纹/Logo/倒扣
